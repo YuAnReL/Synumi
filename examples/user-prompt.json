@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "example-session",
+  "turn_id": "example-turn",
+  "cwd": "/mnt/d/word-refiner",
+  "prompt": "First I think we should get the every time input of users"
+}

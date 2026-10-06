@@ -1,0 +1,21 @@
+{
+  "name": "word-refiner-review",
+  "displayName": "Word Refiner Message Review",
+  "description": "Choose whether to send each submitted Codex message after reviewing it in VS Code.",
+  "version": "0.3.1",
+  "publisher": "word-refiner",
+  "engines": { "vscode": "^1.96.0" },
+  "categories": ["Other"],
+  "activationEvents": ["workspaceContains:hooks/word_refiner.py", "onCommand:wordRefinerReview.start"],
+  "extensionKind": ["workspace"],
+  "main": "./extension.js",
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
+  "contributes": {
+    "commands": [
+      { "command": "wordRefinerReview.start", "title": "Word Refiner: Start Message Review" },
+      { "command": "wordRefinerReview.enableDirect", "title": "Word Refiner: Enable Direct Refinement" },
+      { "command": "wordRefinerReview.disableDirect", "title": "Word Refiner: Disable Direct Refinement" }
+    ]
+  },
+  "scripts": { "test": "node --test test/*.test.js" }
+}
