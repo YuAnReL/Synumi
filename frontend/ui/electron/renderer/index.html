@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Word Refiner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <header><span class="brand">Aa <span>Word Refiner</span></span><div class="window-actions">
+      <button id="settings" class="icon" aria-label="Settings">⚙</button>
+      <button id="close" class="icon" aria-label="Close">×</button>
+    </div></header>
+    <section id="review" aria-live="polite">
+      <h1 id="title">Refine your next message</h1>
+      <p id="status" class="muted"></p>
+      <textarea id="refined" rows="4" maxlength="131072" aria-label="Edit refined wording" spellcheck="true" hidden></textarea>
+      <details id="comparison" hidden><summary>Show original</summary><pre id="original" tabindex="0" aria-label="Original wording"></pre></details>
+    </section>
+    <form id="configuration" novalidate hidden>
+      <h1>Settings</h1>
+      <div class="settings-tabs" role="tablist" aria-label="Settings">
+        <button id="model-tab" type="button" role="tab" aria-selected="true" aria-controls="model-panel">Model provider</button>
+        <button id="refine-tab" type="button" role="tab" aria-selected="false" aria-controls="refine-panel" tabindex="-1">General</button>
+      </div>
+      <div id="settings-content">
+        <section id="model-panel" role="tabpanel" aria-labelledby="model-tab">
+          <label class="stacked">Provider<select id="model-provider">
+            <option value="openai_chatgpt">ChatGPT account</option>
+            <option value="openai_api">OpenAI API</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai_compatible">OpenAI compatible</option>
+            <option value="anthropic">Claude / Anthropic compatible</option>
+            <option value="codex" hidden>Codex CLI (legacy)</option>
+          </select></label>
+          <section id="chatgpt-connection" class="settings-section" aria-label="ChatGPT account">
+            <p id="account-status" role="status" class="muted">Connect your ChatGPT plan for direct refinement.</p>
+            <label class="stacked">Connection<select id="account-profile"><option value="">Add a connection</option></select></label>
+            <div class="form-actions account-actions"><button id="account-signin" type="button" class="secondary">Continue with ChatGPT</button><button id="account-usage" type="button" class="quiet">Manage usage</button><button id="account-signout" type="button" class="quiet" disabled>Sign out</button><button id="account-cancel" type="button" class="quiet" hidden>Cancel sign-in</button></div>
+            <p id="account-message" role="status" class="muted"></p>
+          </section>
+          <label class="stacked">Model<input id="model-name" maxlength="256" required spellcheck="false" placeholder="Model ID from your provider"></label>
+          <div id="api-connection" hidden>
+            <label class="stacked">Base URL<input id="model-base-url" type="url" maxlength="4096" spellcheck="false" required></label>
+            <label class="stacked">API key<input id="model-api-key" type="password" maxlength="32768" autocomplete="new-password" spellcheck="false" aria-describedby="api-key-status"></label>
+            <p id="api-key-status" class="muted">Enter a key, or configure the provider's environment variable.</p>
+          </div>
+          <details id="model-advanced" class="settings-disclosure">
+            <summary>Model options</summary>
+            <label id="reasoning-label">Reasoning<select id="model-reasoning"><option value="">Provider default</option><option value="none">Off</option><option value="minimal">Minimal</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option><option value="ultra">Ultra</option></select></label>
+            <label>Timeout (seconds)<input id="model-timeout" type="number" min="1" max="120" value="60" required></label>
+            <div id="api-model-options" hidden>
+              <label>Max output tokens<input id="model-max-tokens" type="number" min="256" max="65536" value="16384" required></label>
+              <label id="output-format-label">JSON output<select id="model-output-format"><option value="prompt">Prompted JSON</option><option value="json_object">JSON object</option><option value="json_schema">JSON schema</option></select></label>
+              <label>API key variable<input id="model-key-env" maxlength="256" pattern="[A-Za-z_][A-Za-z0-9_]*" spellcheck="false"></label>
+            </div>
+          </details>
+        </section>
+        <section id="refine-panel" role="tabpanel" aria-labelledby="refine-tab" hidden>
+          <section class="settings-section">
+            <h2>Startup</h2>
+            <label class="toggle"><input id="start-at-login" type="checkbox" aria-describedby="startup-help startup-status" disabled>Start Word Refiner when I sign in</label>
+            <p id="startup-help" class="muted">Start in the tray after Windows sign-in. Changes are saved immediately.</p>
+            <p id="startup-status" role="status" class="muted"></p>
+          </section>
+          <section class="settings-section" aria-labelledby="language-title">
+            <h2 id="language-title">Language</h2>
+            <label class="toggle"><input id="refine-translate" type="checkbox">Convert to a target language</label>
+            <label class="stacked">Target language<select id="refine-language" disabled>
+              <option value="en">English</option><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option>
+              <option value="ja">日本語</option><option value="ko">한국어</option><option value="es">Español</option>
+              <option value="fr">Français</option><option value="de">Deutsch</option><option value="pt">Português</option>
+              <option value="it">Italiano</option><option value="ru">Русский</option><option value="ar">العربية</option>
+            </select></label>
+            <p class="muted">Off: refine English and keep other languages unchanged. Code, links and paths stay protected.</p>
+          </section>
+          <label class="stacked">Refinement style<select id="refine-style"><option value="preserve">Keep original tone</option><option value="concise">Concise</option><option value="professional">Professional</option><option value="friendly">Friendly</option><option value="technical">Technical</option></select></label>
+          <label class="stacked">Keyboard shortcut<input id="refinement-shortcut" name="shortcut" required maxlength="100" aria-describedby="shortcut-help"></label>
+          <p id="shortcut-help" class="muted">Focus a text input, then press this shortcut to refine it.</p>
+          <details id="advanced-settings" class="settings-disclosure">
+            <summary>Advanced settings <span class="muted">Runtime &amp; troubleshooting</span></summary>
+            <label>Backend runtime<select name="runtime"><option value="native">On this machine</option><option value="wsl">Windows → WSL</option></select></label>
+            <label>Python executable<input name="python" required></label>
+            <label>Backend folder<input name="root" required></label>
+            <label>Model settings file<input name="settings" required></label>
+            <label id="distribution-label">WSL distribution<input name="distribution"></label>
+            <div class="form-actions"><button id="provider" type="button" class="quiet">Open model settings file</button><button id="check" type="button" class="secondary">Check backend</button></div>
+          </details>
+        </section>
+      </div>
+      <div class="settings-footer">
+        <p id="model-status" role="status" class="muted"></p>
+        <p id="config-status" role="status" class="muted"></p>
+        <div class="form-actions"><button id="save-settings" type="submit" class="primary">Save provider</button></div>
+      </div>
+    </form>
+    <footer id="actions">
+      <p id="hint" class="muted">Your draft stays unsent. Send it from the original app when you’re ready.</p>
+      <div class="buttons"><button id="cancel" class="quiet">Cancel</button><button id="keep" class="secondary" hidden>Keep original</button><button id="apply" class="primary" hidden>Apply refinement <span aria-hidden="true">↗</span></button></div>
+    </footer>
+  </main>
+  <script src="renderer.js"></script>
+</body>
+</html>

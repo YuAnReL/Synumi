@@ -1,1 +1,1 @@
-"""Codex prompt capture, refinement, and submission hooks."""
+"""Compatibility launchers for pre-migration Codex hook paths."""

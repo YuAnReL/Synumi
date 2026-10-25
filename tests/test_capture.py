@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from hooks import word_refiner
+from frontend.adapters.codex import word_refiner
 
 
 SCRIPT = Path(word_refiner.__file__).resolve()
@@ -17,6 +17,8 @@ class CaptureTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.database = Path(self.temporary.name) / "data" / "messages.sqlite3"
+        self.settings = Path(self.temporary.name) / "settings.json"
+        self.settings.write_text(json.dumps({"interaction_mode": "submit"}), encoding="utf-8")
         self.payload = {
             "hook_event_name": "UserPromptSubmit",
             "session_id": "session-one",
@@ -27,7 +29,7 @@ class CaptureTests(unittest.TestCase):
 
     def invoke(self, raw_input, database=None):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "capture", "--db", str(database or self.database)],
+            [sys.executable, str(SCRIPT), "capture", "--db", str(database or self.database), "--settings", str(self.settings)],
             input=raw_input, capture_output=True, text=True, encoding="utf-8", timeout=10,
         )
 
@@ -51,7 +53,7 @@ class CaptureTests(unittest.TestCase):
         processes = []
         for index in range(12):
             process = subprocess.Popen(
-                [sys.executable, str(SCRIPT), "capture", "--db", str(self.database)],
+                [sys.executable, str(SCRIPT), "capture", "--db", str(self.database), "--settings", str(self.settings)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8",
             )
@@ -112,15 +114,19 @@ class CaptureTests(unittest.TestCase):
 
     def test_generated_hook_runs_from_another_working_directory(self):
         hook = word_refiner.hook_config()["hooks"]["UserPromptSubmit"][0]["hooks"][0]
-        # Supply an explicit temporary database to keep test data out of the project.
+        # Isolate capture mode and storage from the user's project settings.
         import os
         import shlex
         database_argument = (
             subprocess.list2cmdline([str(self.database)])
             if os.name == "nt" else shlex.quote(str(self.database))
         )
+        settings_argument = (
+            subprocess.list2cmdline([str(self.settings)])
+            if os.name == "nt" else shlex.quote(str(self.settings))
+        )
         result = subprocess.run(
-            hook["command"] + " --db " + database_argument,
+            hook["command"] + " --db " + database_argument + " --settings " + settings_argument,
             shell=True, cwd=self.temporary.name, input=json.dumps(self.payload),
             text=True, encoding="utf-8", capture_output=True, timeout=10,
         )

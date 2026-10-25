@@ -4,5 +4,6 @@
   "model": "gpt-6.1-sol",
   "timeout_seconds": 60,
   "debug": true,
-  "include_ide_context": false
+  "include_ide_context": false,
+  "interaction_mode": "shortcut"
 }

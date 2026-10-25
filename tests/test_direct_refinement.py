@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hooks import direct_refinement as direct
-from hooks import word_refiner
+from frontend.adapters.codex import direct_refinement as direct
+from frontend.adapters.codex import word_refiner
 
 
 class DirectRefinementTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class DirectRefinementTests(unittest.TestCase):
         def refine(prompt, database, message_id, settings, include_ide_context=True):
             original = direct.split_prompt(prompt)[1]
             return {"status": "success", "original_text": original, "refined_text": original.replace("checks", "check")}
-        with patch("hooks.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("hooks.direct_refinement.prepare_refinement", side_effect=refine), patch("hooks.direct_refinement.request_review", return_value=decision):
+        with patch("frontend.adapters.codex.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("frontend.adapters.codex.direct_refinement.prepare_refinement", side_effect=refine), patch("frontend.adapters.codex.direct_refinement.request_review", return_value=decision):
             return direct.prepare_submission(message or self.message, self.cwd, database=self.db, settings=self.settings)
 
     def test_selected_revision_replaces_only_the_text(self):
@@ -61,7 +61,7 @@ class DirectRefinementTests(unittest.TestCase):
             self.assertNotIn("code.py", draft)
             self.assertNotIn("Context from my IDE", draft)
             return {"refined_text": "Can you check this?"}
-        with patch("hooks.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("hooks.model_provider.configured_generator", return_value=generate), patch("hooks.direct_refinement.request_review", return_value="replace"):
+        with patch("frontend.adapters.codex.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("backend.providers.configured_generator", return_value=generate), patch("frontend.adapters.codex.direct_refinement.request_review", return_value="replace"):
             revised = direct.prepare_submission(self.message, self.cwd, database=self.db, settings=self.settings)
         self.assertEqual(revised["params"]["input"][0]["text"], "Can you check this?")
         stored, = word_refiner.read_messages(self.db)
@@ -70,8 +70,8 @@ class DirectRefinementTests(unittest.TestCase):
         self.assertEqual(stored["refinement_status"], "success")
 
     def test_failed_refinement_can_send_original_without_ide_context(self):
-        from hooks.model_provider import RefinementError
-        with patch("hooks.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("hooks.model_provider.configured_generator", side_effect=RefinementError("unavailable")), patch("hooks.direct_refinement.request_review", return_value="send"):
+        from backend.providers import RefinementError
+        with patch("frontend.adapters.codex.direct_refinement.review_endpoint", return_value={"protocol_version": 3}), patch("backend.providers.configured_generator", side_effect=RefinementError("unavailable")), patch("frontend.adapters.codex.direct_refinement.request_review", return_value="send"):
             revised = direct.prepare_submission(self.message, self.cwd, database=self.db, settings=self.settings)
         self.assertEqual(revised["params"]["input"][0]["text"], "Can you checks this?")
         self.assertEqual(word_refiner.read_messages(self.db)[0]["review_decision"], "approved")
@@ -121,7 +121,7 @@ class DirectRefinementTests(unittest.TestCase):
     def test_adapter_owned_hook_skips_background_inputs_without_storage_or_review(self):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "thread-one", "turn_id": "background-turn", "cwd": self.cwd, "prompt": "Summarize the title."}
         output = io.StringIO()
-        with patch.dict("os.environ", {"WORD_REFINER_DIRECT_ROOT": self.cwd, "WORD_REFINER_REVIEW_OWNER": "adapter"}), patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("hooks.word_refiner.prepare_refinement") as refine, patch("hooks.word_refiner.request_review") as review, redirect_stdout(output):
+        with patch.dict("os.environ", {"WORD_REFINER_DIRECT_ROOT": self.cwd, "WORD_REFINER_REVIEW_OWNER": "adapter"}), patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("frontend.adapters.codex.word_refiner.prepare_refinement") as refine, patch("frontend.adapters.codex.word_refiner.request_review") as review, redirect_stdout(output):
             result = word_refiner.main(["capture", "--refine", "--db", str(self.db), "--settings", str(self.settings)])
         self.assertEqual(result, 0)
         self.assertEqual(output.getvalue(), "")
@@ -144,14 +144,14 @@ class DirectRefinementTests(unittest.TestCase):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "thread-one", "turn_id": "turn", "cwd": self.cwd, "prompt": "Unapproved draft."}
         output = io.StringIO()
         with patch.dict("os.environ", {"WORD_REFINER_DIRECT_ROOT": self.cwd, "WORD_REFINER_REVIEW_OWNER": ""}), patch("sys.stdin", io.StringIO(json.dumps(payload))), redirect_stdout(output):
-            self.assertEqual(word_refiner.main(["capture", "--refine", "--db", str(self.db)]), 0)
+            self.assertEqual(word_refiner.main(["capture", "--refine", "--db", str(self.db), "--settings", str(self.settings)]), 0)
         self.assertEqual(json.loads(output.getvalue())["decision"], "block")
 
     def test_legacy_hook_leaves_structured_question_answers_untouched(self):
         answer = {"questionItemId": "question-1", "question": "Which?", "answer": "First"}
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "thread-one", "turn_id": "turn", "cwd": self.cwd, "prompt": "<send_user_message_question_reply>\n" + json.dumps([answer]) + "\n</send_user_message_question_reply>"}
-        with patch.dict("os.environ", {"WORD_REFINER_DIRECT_ROOT": "", "WORD_REFINER_REVIEW_OWNER": ""}), patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("hooks.word_refiner.request_review") as review:
-            self.assertEqual(word_refiner.main(["capture", "--refine", "--db", str(self.db)]), 0)
+        with patch.dict("os.environ", {"WORD_REFINER_DIRECT_ROOT": "", "WORD_REFINER_REVIEW_OWNER": ""}), patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("frontend.adapters.codex.word_refiner.request_review") as review:
+            self.assertEqual(word_refiner.main(["capture", "--refine", "--db", str(self.db), "--settings", str(self.settings)]), 0)
         review.assert_not_called()
         self.assertFalse(self.db.exists())
 

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Codex</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'none'">
+</head>
+<body>
+  <div role="group" aria-label="Chat view">
+    <div role="group" aria-label="Conversation header"><h1 id="title">Synthetic conversation A</h1></div>
+    <div role="group" aria-label="Conversation"><p id="history">Synthetic assistant response</p></div>
+    <div role="status" id="status">Waiting</div>
+    <div role="group" aria-label="Composer">
+      <div id="draft" class="ProseMirror" role="textbox" aria-multiline="true" contenteditable="true">Can you helps me?</div>
+      <span id="attachment">synthetic-file.txt</span>
+      <span role="status" id="composer-status">Draft focused</span>
+      <button id="send">Send</button>
+    </div>
+  </div>
+</body>
+</html>

@@ -7,7 +7,7 @@ import tempfile
 import threading
 import unittest
 
-from hooks import word_refiner
+from frontend.adapters.codex import word_refiner
 
 
 class AdapterTransportTests(unittest.TestCase):
@@ -30,6 +30,13 @@ for line in sys.stdin:
         result={{'echo': m}}
     else:
         result={{'echo': m}}
+    if p.get('emitUserItems'):
+        item={{'type': 'userMessage', 'id': 'server-user-message', 'clientId': p.get('clientUserMessageId'), 'content': p['input']}}
+        for part in item['content']:
+            if part['type'] == 'text': part.setdefault('text_elements', [])
+            if part['type'] == 'image': part.setdefault('detail', None)
+        for method in ('item/started', 'item/completed'):
+            print(json.dumps({{'method': method, 'params': {{'threadId': p['threadId'], 'turnId': 'server-turn', 'item': item}}}}), flush=True)
     print(json.dumps({{'id': m.get('id'), 'result': result}}), flush=True)
 """)
         runtime.chmod(0o700)
@@ -38,9 +45,10 @@ for line in sys.stdin:
         harness.write_text(f"""import copy, sys, time
 from pathlib import Path
 sys.path.insert(0, {str(word_refiner.PROJECT_ROOT)!r})
-from hooks import codex_adapter as adapter
-from hooks.direct_refinement import SubmissionBlocked
+from frontend.adapters.codex import codex_adapter as adapter
+from frontend.adapters.codex.direct_refinement import SubmissionBlocked
 adapter.load_settings = lambda path: {{'codex_path': {str(runtime)!r}}}
+adapter.interaction_mode = lambda path: 'shortcut' if Path({str(self.root / 'shortcut-mode')!r}).exists() else 'submit'
 def prepare(message, cwd, cancelled):
     if message['params']['input'][0]['text'] == 'cancel':
         raise SubmissionBlocked('cancelled by user')
@@ -99,6 +107,32 @@ adapter.main(['app-server'])
         self.assertEqual(result["id"], 2)
         self.assertEqual(result["error"]["code"], -32001)
         self.assertNotIn("result", result)
+
+    def test_shortcut_mode_forwards_the_native_message_without_review_or_rewriting(self):
+        (self.root / "shortcut-mode").touch()
+        request = self.submission("Keep the native draft.")
+        self.send(request)
+        self.assertEqual(self.receive()["result"]["echo"], request)
+        self.assertFalse(self.gate.exists())
+
+    def test_backend_user_items_pass_through_without_extension_ui_markers(self):
+        self.send({"id": 1, "method": "thread/start", "params": {"cwd": str(word_refiner.PROJECT_ROOT)}})
+        self.receive()
+        self.gate.touch()
+        for method in ("turn/start", "turn/steer"):
+            request = self.submission("I has a question.")
+            request["method"] = method
+            request["params"].update(clientUserMessageId="draft-" + method, emitUserItems=True)
+            self.send(request)
+            for event_method in ("item/started", "item/completed"):
+                event = self.receive()
+                self.assertEqual(event["method"], event_method)
+                self.assertEqual(event["params"], {"threadId": "thread", "turnId": "server-turn", "item": {
+                    "type": "userMessage", "id": "server-user-message", "clientId": request["params"]["clientUserMessageId"],
+                    "content": [{"type": "text", "text": "Revised sentence.", "text_elements": []},
+                                {"type": "image", "url": "data:image", "detail": None}]}})
+            forwarded = self.receive()["result"]["echo"]
+            self.assertNotIn("wordRefinerApproved", json.dumps(forwarded), "UI markers cannot be submitted to the model")
 
     def test_another_workspace_is_forwarded_without_review(self):
         request = self.submission("Other workspace", "/tmp")

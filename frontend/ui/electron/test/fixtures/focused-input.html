@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Generic input fixture</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head>
+<body>
+  <h1 id="context">Synthetic form A</h1>
+  <div id="form" role="group" aria-label="Synthetic form">
+    <label>Single line <input id="single" value="Can you helps me?"></label>
+    <label>Multiline <textarea id="multi" rows="3">Can you helps me?
+中文保持不变。</textarea></label>
+    <div id="editable" role="textbox" aria-label="Plain editable text" contenteditable="true">Can you helps me?</div>
+    <label>Read only <input id="readonly" readonly value="Synthetic read-only text"></label>
+    <label>Password <input id="password" type="password" value="synthetic-placeholder"></label>
+    <label>Disabled <input id="disabled" disabled value="Synthetic disabled text"></label>
+    <div id="embedded" role="textbox" aria-label="Editor with attachment" contenteditable="true"><span role="img" aria-label="Synthetic attachment">attachment</span> Can you helps me?</div>
+    <button id="send">Send</button>
+    <div id="status" role="status">Synthetic status</div>
+  </div>
+  <label>Ungrouped field <input id="ungrouped" value="Can you helps me?"></label>
+  <section id="background" aria-label="Unrelated page content">Synthetic background</section>
+</body>
+</html>

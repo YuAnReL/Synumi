@@ -2,7 +2,7 @@ import copy
 import json
 import unittest
 
-from hooks.submission_filter import should_review, thread_metadata
+from frontend.adapters.codex.submission_filter import should_review, thread_metadata
 
 
 class SubmissionFilterTests(unittest.TestCase):

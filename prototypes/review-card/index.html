@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self';">
+  <title>Word Refiner · Card preview</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="chat-shell">
+    <header class="preview-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">Aa</span><div><h1>Word Refiner</h1><p>Review before you send</p></div></div>
+      <span class="preview-badge">Interaction preview</span>
+    </header>
+    <div class="preview-note">Local demo with sample wording. Nothing is sent to Codex, and no LLM is called.</div>
+    <section class="conversation" aria-label="Preview conversation">
+      <div class="empty-state" id="empty-state">
+        <div class="empty-mark" aria-hidden="true">Aa</div>
+        <h2>Your words, a little clearer.</h2>
+        <p>Press Enter to review your message.<br>You choose which version to send.</p>
+      </div>
+      <div id="messages" aria-live="polite"></div>
+    </section>
+    <div class="composer-area">
+      <div class="example-picker"><label for="example">Try an example</label><select id="example"><option value="grammar">Grammar correction</option><option value="unchanged">Already clear</option><option value="error">Refinement unavailable</option></select></div>
+      <section class="review-card" id="review-card" aria-labelledby="review-title" hidden>
+        <header class="card-header"><div class="card-title"><span class="card-mark" aria-hidden="true">Aa</span><h2 id="review-title">Refined message</h2></div><button class="icon-button" id="close-review" type="button" aria-label="Keep editing">×</button></header>
+        <div class="card-scroll">
+          <p class="card-status" id="review-status" role="status"></p>
+          <pre class="refined-text" id="refined-text" tabindex="0"><span id="refined-content"></span></pre>
+          <details class="original-details" id="original-details"><summary>Show original</summary><pre class="original-text"><span id="original-content"></span></pre></details>
+        </div>
+        <footer class="card-actions" id="card-actions"><button class="text-button" id="keep-editing" type="button">Keep editing</button><div class="send-options"><button class="secondary-button" id="send-original" type="button">Send original</button><button class="primary-button" id="send-refined" type="button">Send refined <span aria-hidden="true">↗</span></button></div></footer>
+      </section>
+      <form class="composer" id="composer">
+        <label class="visually-hidden" for="draft">Your message</label>
+        <textarea id="draft" rows="3" placeholder="Write a message…" spellcheck="false"></textarea>
+        <div class="composer-bottom"><span id="composer-status">Enter to review · Shift+Enter for a new line</span><button class="review-button" id="review-button" type="submit" aria-label="Review message"><span aria-hidden="true">↑</span></button></div>
+      </form>
+      <p class="footer-note" id="footer-note">A review never sends a message automatically.</p>
+    </div>
+  </main>
+  <script src="script.js"></script>
+</body>
+</html>

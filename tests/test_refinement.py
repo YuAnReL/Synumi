@@ -1,6 +1,6 @@
 import unittest
 
-from hooks.refinement import refine_prompt, split_prompt
+from frontend.adapters.codex.refinement import refine_prompt, split_prompt
 
 
 class RefinementTests(unittest.TestCase):

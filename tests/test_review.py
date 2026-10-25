@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hooks import word_refiner
+from frontend.adapters.codex import word_refiner
 
 
 class ReviewFailureTests(unittest.TestCase):
@@ -19,6 +19,8 @@ class ReviewFailureTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.database = self.root / "data" / "messages.sqlite3"
         self.endpoint = self.database.parent / "review-server.json"
+        self.settings = self.root / "settings.json"
+        self.settings.write_text(json.dumps({"interaction_mode": "submit"}), encoding="utf-8")
         self.payload = {
             "hook_event_name": "UserPromptSubmit",
             "session_id": "review-session",
@@ -29,7 +31,7 @@ class ReviewFailureTests(unittest.TestCase):
 
     def invoke(self, payload=None, database=None):
         return subprocess.run(
-            [sys.executable, word_refiner.__file__, "capture", "--review", "--db", str(database or self.database)],
+            [sys.executable, word_refiner.__file__, "capture", "--review", "--db", str(database or self.database), "--settings", str(self.settings)],
             input=json.dumps(self.payload if payload is None else payload),
             capture_output=True, text=True, encoding="utf-8", timeout=10,
         )
@@ -74,12 +76,12 @@ class ReviewFailureTests(unittest.TestCase):
         self.endpoint.parent.mkdir()
         self.endpoint.write_text(json.dumps({"port": 1234, "token": "a" * 64}), encoding="utf-8")
         for response in ({"request_id": "another-message", "decision": "send"}, {"decision": "send"}, []):
-            with self.subTest(response=response), patch("hooks.word_refiner.http.client.HTTPConnection") as client:
+            with self.subTest(response=response), patch("frontend.shared.review_client.http.client.HTTPConnection") as client:
                 client.return_value.getresponse.return_value.status = 200
                 client.return_value.getresponse.return_value.read.return_value = json.dumps(response).encode()
                 output = io.StringIO()
                 with patch("sys.stdin", io.StringIO(json.dumps(self.payload))), redirect_stdout(output):
-                    code = word_refiner.main(["capture", "--review", "--db", str(self.database)])
+                    code = word_refiner.main(["capture", "--review", "--db", str(self.database), "--settings", str(self.settings)])
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(output.getvalue())["decision"], "block")
         self.assertTrue(all(row["review_decision"] == "error" for row in word_refiner.read_messages(self.database)))
@@ -88,8 +90,8 @@ class ReviewFailureTests(unittest.TestCase):
         self.endpoint.parent.mkdir()
         self.endpoint.write_text(json.dumps({"port": 1234, "token": "a" * 64}), encoding="utf-8")
         output = io.StringIO()
-        with patch("hooks.model_provider.configured_generator") as generator, patch("sys.stdin", io.StringIO(json.dumps(self.payload))), redirect_stdout(output):
-            code = word_refiner.main(["capture", "--refine", "--db", str(self.database)])
+        with patch("backend.providers.configured_generator") as generator, patch("sys.stdin", io.StringIO(json.dumps(self.payload))), redirect_stdout(output):
+            code = word_refiner.main(["capture", "--refine", "--db", str(self.database), "--settings", str(self.settings)])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output.getvalue())["decision"], "block")
         generator.assert_not_called()

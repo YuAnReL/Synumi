@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:word-refiner:review:3",
+  "title": "Word Refiner review request",
+  "x-protocol-version": 3,
+  "type": "object",
+  "required": ["request_id", "session_id", "turn_id", "cwd", "prompt", "timeout_seconds"],
+  "properties": {
+    "request_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "turn_id": { "type": "string" },
+    "cwd": { "type": "string" },
+    "prompt": { "type": "string" },
+    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+    "delivery_mode": { "type": "string", "description": "direct requests replacement; otherwise refinement uses clipboard delivery" },
+    "refinement": { "type": "object" }
+  },
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": ["request_id", "decision"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "decision": { "enum": ["send", "cancel", "copy", "replace"] }
+      }
+    }
+  }
+}
