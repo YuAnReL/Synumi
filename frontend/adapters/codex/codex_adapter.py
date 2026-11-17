@@ -13,8 +13,7 @@ if __package__ in (None, ""):
     __package__ = "frontend.adapters.codex"
 
 from .direct_refinement import SubmissionBlocked, in_project, prepare_submission
-from backend.providers import load_settings
-from backend.providers.codex import find_codex
+from .runtime import configured_runtime
 from .submission_filter import should_review, thread_metadata
 from .interaction import interaction_mode
 from backend.paths import PROJECT_ROOT
@@ -22,8 +21,7 @@ from backend.paths import PROJECT_ROOT
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    settings = load_settings(PROJECT_ROOT / "word-refiner-settings.json")
-    runtime = settings.get("codex_path") or find_codex()
+    runtime = configured_runtime(PROJECT_ROOT / "word-refiner-settings.json")
     if Path(runtime).resolve() in (Path(__file__).resolve(), PROJECT_ROOT / "hooks" / "codex_adapter.py"):
         raise RuntimeError("The underlying Codex runtime must not be the Word Refiner adapter.")
     if "app-server" not in arguments:

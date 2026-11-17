@@ -14,7 +14,7 @@ Electron must run on Windows for native input access. The remote coding workspac
 
 ## Run from source
 
-Requires Node.js 22.12+ for development, and Python 3.10+ wherever the backend runs. For refinement, connect a ChatGPT account or configure an API provider in Settings. The legacy `codex` provider can still use an authenticated Codex runtime on PATH, discovered in a VS Code installation, or selected by `codex_path`. No Word Refiner VS Code extension is required. Portable builds include Electron and do not require Node.js.
+Requires Node.js 22.12+ for development, and Python 3.10+ wherever the backend runs. For refinement, connect a ChatGPT account or configure an API provider in Settings. Portable builds include Electron and do not require Node.js.
 
 ```sh
 npm --prefix frontend/ui/electron ci
@@ -25,7 +25,9 @@ Run those commands on the machine where you type prompts. For a Windows composer
 
 The app opens **Settings** on first launch and then stays in the tray. Automatic startup is off by default. The tray menu provides Settings, usage instructions, and Quit. Closing the card cancels the review and keeps the app running. Settings are stored in Electron's user-data directory as `companion.json`; the default model file is `provider.json` in the same directory. The app does not modify Codex settings or install hooks.
 
-Settings has two tabs. **Model provider** selects **ChatGPT account**, **OpenAI API**, **OpenRouter**, **OpenAI compatible**, or **Claude / Anthropic compatible**, with model ID and the relevant account, Base URL and API key controls. **Save provider** writes only model/provider settings. It does not change the shortcut or refinement preferences. A working Python/backend setup is needed to load and save the model file, for native and WSL configurations alike. Existing legacy Codex configurations remain recognized.
+Settings has two tabs. **Model provider** selects **ChatGPT account**, **OpenAI API**, **OpenRouter**, **OpenAI compatible**, or **Claude / Anthropic compatible**, with model ID and the relevant account, Base URL and API key controls. **Save provider** writes only model/provider settings. It does not change the shortcut or refinement preferences. A working Python/backend setup is needed to load and save the model file, for native and WSL configurations alike.
+
+If the model file previously selected Codex CLI, **Model provider** shows a message and offers ChatGPT account with GPT-6 Luna and Reasoning Off as a starting point. Choose a provider and save it to switch. Saving keeps a backup of the previous file. When upgrading a portable build, check that **Backend folder** points to the new build's backend if you set it manually. See [Codex provider removal](../../../docs/2026-11-17-remove-codex-refinement-provider.md).
 
 **General** controls optional target-language conversion, style and shortcut. Translation is off by default: English is refined and non-English prose is retained. Enable it to translate ordinary prose into one of the twelve target languages; code, inline literals, links and paths stay protected. Styles are Keep original tone, Concise, Professional, Friendly and Technical. Meaning, questions, constraints and certainty must remain unchanged. **Save general settings** saves these preferences and the shortcut, leaving the provider unchanged. Tabs retain pending edits while switching, and Save remains visible while content scrolls.
 
@@ -33,7 +35,7 @@ In the packaged Windows app, **General → Startup → Start Word Refiner when I
 
 Under **General → Advanced settings**, the runtime, Python, backend folder, model file and WSL distribution remain available, with Open model settings file and Check backend. Closed controls keep their values; required invalid fields reveal their section before receiving focus. See [provider and refinement settings](../../../docs/2026-10-20-provider-refine-settings.md).
 
-Under **General → Advanced settings**, use **Check backend** to test the settings currently shown, including edits you have not saved. It verifies Python 3.10+, that the selected folder contains the current backend worker, that the model-settings file exists and is valid, and that the selected provider can be configured locally (including runtime discovery for the legacy Codex provider). It does not read a composer draft or call the model. A successful check confirms local prerequisites; account authorization, model access, and response validity are checked separately. The ChatGPT connection controls perform browser sign-in and model discovery, without generating a refinement. Save settings to use an edited configuration.
+Under **General → Advanced settings**, use **Check backend** to test the settings currently shown, including edits you have not saved. It verifies Python 3.10+, that the selected folder contains the backend worker, and that the model settings and selected provider are valid. It does not read a composer draft or call the model. A successful check confirms local prerequisites; account authorization, model access, and response validity are checked separately. The ChatGPT connection controls perform browser sign-in and model discovery, without generating a refinement. Save settings to use an edited configuration.
 
 ### Native backend
 
@@ -60,10 +62,6 @@ For the ChatGPT account provider, requests go directly to `https://api.openai.co
 
 Some subscription streams leave the terminal response's output array empty. Word Refiner retains completed output items from the same response and validates them after terminal success. Unfinished, conflicting, or mismatched items are rejected; text deltas alone never become suggestions. See the [completed stream item fix](../../../docs/2026-10-18-completed-stream-items.md).
 
-The legacy provider remains available by setting `"provider": "codex"`. Its optional `model`, `model_reasoning_effort`, and `codex_path` retain their previous behavior and defaults. For that provider, select a model and effort supported by the runtime; the inspected Windows client advertises `gpt-6-luna` with `low`. Codex sign-in remains independent of the ChatGPT connection above.
-
-For native Windows model calls, the backend passes the enabled static Windows HTTP/HTTPS proxy to the model process when no `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, or `NO_PROXY` environment variable is supplied. Existing variables, including lowercase names and empty values, take precedence. This only changes the child process environment; it does not save proxy addresses or change Windows settings. PAC scripts, automatic proxy discovery, and Windows proxy bypass-list patterns are not translated; use explicit proxy environment variables when those are needed. WSL continues using its own environment. See the [LLM connection diagnosis](../../../docs/2026-10-18-electron-llm-proxy.md).
-
 On Windows, a `python.exe` entry in `WindowsApps` may be a Microsoft Store alias rather than an installed interpreter. If **Check backend** reports that Python could not start, select an installed Python executable or use the WSL backend below. Moving to a new portable build also requires the native Backend folder to point to that build's `resources/app` directory if it still points to an older package.
 
 You can install native Python with [uv](https://docs.astral.sh/uv/guides/install-python/). In a Windows terminal, run:
@@ -86,7 +84,7 @@ Under **General → Advanced settings**, choose **Windows → WSL** and enter th
 | Model settings file | `/mnt/d/word-refiner/word-refiner-settings.json` |
 | WSL distribution | Your installed distribution name, from `wsl.exe --list --quiet` |
 
-The Windows app uses `wsl.exe --distribution … --cd … --exec python3 -m backend.api.refine_draft …`. Draft text goes through private standard input, rather than command arguments. The legacy Codex editing provider uses the selected WSL runtime and its sign-in. Model provider can read, validate and atomically save the selected WSL model file through private worker I/O. Save runtime/path changes in General first, then reopen Settings to load that file. Credentials remain encrypted in the Windows companion and reach a WSL editing worker only through private stdin. Codex's coding project can be elsewhere.
+The Windows app uses `wsl.exe --distribution … --cd … --exec python3 -m backend.api.refine_draft …`. Draft text goes through private standard input. Model provider can read, validate and atomically save the selected WSL model file through private worker I/O. Save runtime/path changes in General first, then reopen Settings to load that file. Credentials remain encrypted in the Windows companion and reach a WSL editing worker only through private stdin.
 
 Press **Check backend** and then **Save general settings**. Refinement also checks these prerequisites before handing a draft to the worker. Setup and model failures show fixed messages for missing Python, missing settings, invalid settings, a missing editing runtime, model timeouts, or invalid output; raw process logs and credentials are never shown in the card.
 
@@ -116,7 +114,7 @@ npm --prefix frontend/ui/electron run package -- win32 x64
 
 The UI smoke test opens only this app's renderer with synthetic text. It registers no global shortcuts, reads no other application, edits no real draft, and calls no model. A synthetic card screenshot goes to ignored `data/electron-smoke/card.png`.
 
-Packaging stages an explicit runtime file list, shared Python backend, and Windows connector. It excludes project settings, credentials, prompt history, tests, and development dependencies. Output is a portable directory under `dist/electron/`. On Windows, run **Word Refiner.exe** in that directory. Python remains an external prerequisite; the optional legacy Codex runtime is also external; installers, signing, notarization, automatic updates, and other native connectors are future work. Supported packaging target names are `win32`, `darwin`, and `linux`; building a target does not verify its composer integration.
+Packaging stages an explicit runtime file list, shared Python backend, and Windows connector. It excludes project settings, credentials, prompt history, tests, and development dependencies. Output is a portable directory under `dist/electron/`. On Windows, run **Word Refiner.exe** in that directory. Python remains an external prerequisite. Installers, signing, notarization, automatic updates, and other native connectors are future work. Supported packaging target names are `win32`, `darwin`, and `linux`; building a target does not verify its composer integration.
 
 For a repeat build, append `--overwrite` to replace that generated target directory. Without it, an existing output is preserved.
 

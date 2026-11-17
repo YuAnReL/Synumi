@@ -37,7 +37,8 @@ function runHook(t, f, turn = "first", timeout = 3, extra = []) {
     hook_event_name: "UserPromptSubmit", session_id: "test-session", turn_id: turn,
     cwd: f.root, prompt: "  Can you checks this? 中文 😀\n```py\nprint('hi')\n```\n",
   };
-  const child = spawn(python, [script, "capture", "--review", "--db", f.database, "--settings", f.settings, "--review-timeout", String(timeout), ...extra]);
+  const child = spawn(python, [script, "capture", "--review", "--db", f.database, "--settings", f.settings, "--review-timeout", String(timeout), ...extra],
+    { env: { ...process.env, WORD_REFINER_TEST_MODEL_KEY: "synthetic-key" } });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   let stdout = "";
   let stderr = "";
@@ -213,11 +214,24 @@ test("shutdown blocks a pending message and removes its endpoint", { timeout: 10
   await assert.rejects(fs.access(f.broker.endpointFile), { code: "ENOENT" });
 });
 
-async function fakeModel(f, fails = false) {
-  const executable = path.join(f.root, "fake-codex");
-  await fs.writeFile(executable, `#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n${fails ? "raise SystemExit('private model error')" : "draft = json.load(sys.stdin)['draft']\nPath(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(json.dumps({'refined_text': draft.replace('checks', 'check')}))"}\n`, { mode: 0o700 });
+async function fakeModel(t, f, fails = false) {
+  const server = http.createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    response.setHeader("Content-Type", "application/json");
+    if (fails) {
+      response.writeHead(500).end(JSON.stringify({ error: "private model error" }));
+      return;
+    }
+    const { draft } = JSON.parse(JSON.parse(body).messages[1].content);
+    response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant",
+      content: JSON.stringify({ refined_text: draft.replace("checks", "check") }) } }] }));
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
   const settings = path.join(f.root, "model-settings.json");
-  await fs.writeFile(settings, JSON.stringify({ codex_path: executable, timeout_seconds: 5 }));
+  await fs.writeFile(settings, JSON.stringify({ provider: "openai_compatible", model: "synthetic-model",
+    base_url: `http://127.0.0.1:${server.address().port}/v1`, api_key_env: "WORD_REFINER_TEST_MODEL_KEY", timeout_seconds: 5 }));
   return ["--refine", "--settings", settings];
 }
 
@@ -228,7 +242,7 @@ test("an explicit copy decision records the suggestion and blocks the original h
     selectedText = payload.refinement.refined_text;
     return "copy";
   });
-  const hook = runHook(t, f, "copy", 5, await fakeModel(f));
+  const hook = runHook(t, f, "copy", 5, await fakeModel(t, f));
   const result = await hook.completed;
   assert.equal(JSON.parse(result.stdout).decision, "block");
   assert.equal(selectedText, hook.payload.prompt.replace("checks", "check"));
@@ -245,7 +259,7 @@ test("refinement error allows only an explicit original-send or cancel choice", 
     assert.equal(JSON.stringify(payload).includes("private model error"), false);
     return "cancel";
   });
-  const result = await runHook(t, f, "model-error", 5, await fakeModel(f, true)).completed;
+  const result = await runHook(t, f, "model-error", 5, await fakeModel(t, f, true)).completed;
   assert.equal(JSON.parse(result.stdout).decision, "block");
   const [stored] = await messages(f);
   assert.equal(stored.refinement_status, "error");
@@ -255,13 +269,14 @@ test("refinement error allows only an explicit original-send or cancel choice", 
 
 test("Send original releases the submitted text without substituting the suggestion", { timeout: 10000 }, async (t) => {
   const f = await fixture(t, () => "send");
-  const hook = runHook(t, f, "original", 5, await fakeModel(f));
+  const hook = runHook(t, f, "original", 5, await fakeModel(t, f));
   const result = await hook.completed;
   assert.equal(result.code, 0);
   assert.equal(result.stdout, "");
   const [stored] = await messages(f);
   assert.equal(stored.prompt, hook.payload.prompt);
-  assert.notEqual(stored.refined_prompt, stored.prompt);
+  assert.equal(stored.refinement_status, "success");
+  assert.equal(stored.refined_prompt, stored.prompt.replace("checks", "check"));
   assert.equal(stored.review_decision, "approved");
 });
 

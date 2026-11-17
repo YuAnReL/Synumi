@@ -128,7 +128,6 @@ function providerChanged(reset = true) {
   byId("model-output-format").disabled = !["openrouter", "openai_compatible"].includes(provider);
   byId("reasoning-label").hidden = provider === "anthropic";
   byId("model-reasoning").disabled = provider === "anthropic";
-  byId("model-name").required = provider !== "codex";
   keyHint();
 }
 
@@ -136,7 +135,6 @@ function renderModel(value) {
   loadedModel = value;
   const model = value.settings, provider = model.provider;
   byId("model-provider").value = provider;
-  byId("model-provider").querySelector('[value="codex"]').hidden = provider !== "codex";
   byId("model-name").value = model.model || (provider === "openai_chatgpt" ? "gpt-6-luna" : "");
   byId("model-base-url").value = model.base_url || baseUrls[provider] || "";
   byId("model-reasoning").value = model.model_reasoning_effort || (provider === "openai_chatgpt" ? "none" : "");
@@ -154,8 +152,11 @@ async function loadModel(epoch) {
   try {
     const result = await api.model("get");
     if (state.phase !== "settings" || epoch !== settingsEpoch) return;
-    if (result.ok && result.model) { renderModel(result.model); byId("model-status").textContent = ""; }
-    else byId("model-status").textContent = result.message || "Could not load the provider. Check Advanced settings in General.";
+    if (result.ok && result.model) {
+      renderModel(result.model);
+      byId("model-status").textContent = result.model.provider_removed
+        ? "Codex CLI refinement was removed. Choose a provider and select Save provider to switch." : "";
+    } else byId("model-status").textContent = result.message || "Could not load the provider. Check Advanced settings in General.";
   } catch {
     if (epoch === settingsEpoch) byId("model-status").textContent = "Could not load the provider. Check Advanced settings in General.";
   } finally { if (epoch === settingsEpoch) { modelPending = false; settingsButton(); } }

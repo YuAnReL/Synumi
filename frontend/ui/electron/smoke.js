@@ -19,7 +19,7 @@ let window, other, state = { id: "synthetic-review", phase: "ready", original: "
 let errors = 0, checkedConfig, saved, edits = [];
 let connected = false, modelSaves = [];
 let startup = { available: true, enabled: false, registered: false, message: "" }, startupCalls = [], failStartup = false;
-let modelState = { revision: "a".repeat(64), has_api_key: false, settings: {
+let modelState = { revision: "a".repeat(64), has_api_key: false, provider_removed: true, settings: {
   provider: "openai_chatgpt", model: "gpt-6-luna", model_reasoning_effort: "none", timeout_seconds: 60 } };
 
 async function waitUntil(predicate) {
@@ -157,12 +157,15 @@ app.whenReady().then(async () => {
   await waitFor("document.getElementById('account-signin').disabled === false");
   assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('[role=tab]').length"), 2);
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('model-tab').getAttribute('aria-selected')"), "true");
-  assert.equal(await window.webContents.executeJavaScript("document.getElementById('model-provider').options.length"), 6);
+  assert.deepEqual(await window.webContents.executeJavaScript("Array.from(document.getElementById('model-provider').options, option => option.value)"),
+    ["openai_chatgpt", "openai_api", "openrouter", "openai_compatible", "anthropic"]);
   assert.equal(await window.webContents.executeJavaScript("document.querySelector('[name=root]').checkVisibility()"), false);
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('model-name').value"), "gpt-6-luna");
   await window.webContents.executeJavaScript("document.getElementById('account-signin').click()");
   await waitFor("document.getElementById('account-status').textContent.includes('Using ChatGPT plan') && !document.getElementById('account-signin').disabled");
   assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('img').length"), 0);
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('model-status').textContent.includes('Codex CLI refinement was removed')"), true);
+  assert.equal(modelSaves.length, 0);
   await window.webContents.executeJavaScript("document.getElementById('save-settings').click()");
   await waitUntil(() => modelSaves.length === 1);
   await waitFor("document.getElementById('model-status').textContent.includes('saved') && !document.getElementById('save-settings').disabled");
@@ -267,7 +270,7 @@ app.whenReady().then(async () => {
   await window.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   await fs.writeFile(path.join(output, "card.png"), (await window.capturePage(undefined, { stayHidden: true })).toPNG());
   assert.equal(errors, 0);
-  process.stdout.write("Electron renderer smoke passed: sandbox, literal text, choices, two settings tabs, independent startup toggle and failure recovery, all provider forms, private API key entry, refinement preferences, preserved runtime values, hidden-field validation, backend checks, visible Save at small sizes, unchanged/error states, and text cleanup.\n");
+  process.stdout.write("Electron renderer smoke passed: sandbox, literal text, choices, two settings tabs, independent startup toggle and failure recovery, provider migration and all provider forms, private API key entry, refinement preferences, preserved runtime values, hidden-field validation, backend checks, visible Save at small sizes, unchanged/error states, and text cleanup.\n");
   window.destroy(); app.quit();
 }).catch((error) => {
   // This harness handles synthetic fixtures only, so its assertions are safe to

@@ -13,17 +13,20 @@ function fakeBackend(refinement, calls = []) {
   return async (...args) => {
     calls.push(args);
     if (args[1].includes("-c")) return { python_version: [3, 12, 1] };
-    if (args[1].includes("--check")) return { status: "ready" };
+    if (args[1].includes("--check")) return { status: "ready", provider: "openai_compatible",
+      model: "synthetic-model", base_url: "https://example.invalid/v1", credential_id: "" };
     return { refinement };
   };
 }
+
+const useEnvironmentKey = async () => undefined;
 
 test("native and WSL transports keep prompts out of commands and reject mismatched model output", async () => {
   validateConfig(config, "win32");
   assert.deepEqual(workerCommand(config, "win32"), { executable: "wsl.exe", args: ["--distribution", "Ubuntu",
     "--cd", "/tmp/backend", "--exec", "python3", "-m", "backend.api.refine_draft", "--settings", "/tmp/settings.json"] });
   const calls = [];
-  const refine = createRefiner(config, { platform: "win32", run: fakeBackend({ status: "success",
+  const refine = createRefiner(config, { platform: "win32", getAuthorization: useEnvironmentKey, run: fakeBackend({ status: "success",
     original_text: "private sample", refined_text: "Edited sample" }, calls) });
   assert.deepEqual(await refine("private sample"), { status: "success", refined_text: "Edited sample" });
   const call = calls.at(-1);
@@ -31,7 +34,7 @@ test("native and WSL transports keep prompts out of commands and reject mismatch
   assert.equal(calls.slice(0, 2).some((value) => JSON.stringify(value[2]).includes("private sample")), false);
   assert.equal(call[1].some((value) => value.includes("private sample")), false);
   assert.deepEqual(call[2], { text: "private sample" });
-  await assert.rejects(createRefiner(config, { platform: "win32", run: fakeBackend({
+  await assert.rejects(createRefiner(config, { platform: "win32", getAuthorization: useEnvironmentKey, run: fakeBackend({
     status: "success", original_text: "another draft", refined_text: "sample" }) })("private sample"), /invalid_refinement/);
   assert.throws(() => validateConfig({ ...config, root: "relative" }, "win32"));
   assert.throws(() => validateConfig(config, "darwin"));
@@ -66,9 +69,23 @@ test("backend checks use no prompt and keep unknown diagnostics out of safe setu
     assert.ok(calls.every((call) => Object.keys(call[2]).length === 0));
     assert.equal(calls.at(-1)[1].includes("--check"), true);
   }
-  const failed = await createRefiner(config, { platform: "win32", run: fakeBackend({ status: "error",
+  const failed = await createRefiner(config, { platform: "win32", getAuthorization: useEnvironmentKey, run: fakeBackend({ status: "error",
     original_text: "draft", reason: "private diagnostic", error: "secret model output" }) })("draft");
   assert.deepEqual(failed, { status: "error", reason: "model_request_failed" });
+});
+
+test("retired providers and legacy worker replies stop before authentication or draft transport", async () => {
+  for (const reply of [{ status: "ready" }, { status: "ready", provider: "codex" },
+    { status: "error", reason: "model_provider_removed" }]) {
+    const calls = [];
+    const refine = createRefiner(config, { platform: "win32", getAuthorization: async () => assert.fail("No authorization"),
+      run: async (_exe, args, input) => {
+        calls.push(input);
+        return args.includes("-c") ? { python_version: [3, 12, 0] } : reply;
+      } });
+    assert.deepEqual(await refine("Private draft"), { status: "error", reason: "model_provider_removed" });
+    assert.deepEqual(calls, [{}, {}]);
+  }
 });
 
 test("cancelling a backend preflight cannot progress to a draft request", async () => {

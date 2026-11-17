@@ -39,21 +39,18 @@ class DraftRefinementTests(unittest.TestCase):
 
     def test_backend_check_validates_local_setup_without_running_model_or_reading_draft(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            settings = root / "settings.json"
-            runtime = root / "codex"
-            runtime.touch()
-            settings.write_text(json.dumps({"provider": "codex", "codex_path": str(runtime)}))
-            with patch("backend.providers.codex.subprocess.run") as model:
-                self.assertEqual(check_backend(settings), {"status": "ready"})
+            settings = Path(directory) / "settings.json"
+            settings.write_text(json.dumps({"provider": "openai_chatgpt", "model": "test-model"}))
+            expected = {"status": "ready", "provider": "openai_chatgpt", "model": "test-model"}
+            with patch("backend.providers.openai_chatgpt.build_opener") as opener:
+                self.assertEqual(check_backend(settings), expected)
                 output = io.StringIO()
                 with patch("sys.stdin", None), redirect_stdout(output):
                     self.assertEqual(draft_main(["--check", "--settings", str(settings)]), 0)
-                self.assertEqual(json.loads(output.getvalue()), {"status": "ready"})
-                self.assertNotIn(str(runtime), output.getvalue())
-                model.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue()), expected)
+                opener.assert_not_called()
 
-    def test_backend_check_explains_missing_settings_runtime_and_malformed_settings_safely(self):
+    def test_backend_check_explains_missing_and_malformed_settings_safely(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "settings.json"
             self.assertEqual(check_backend(settings)["reason"], "model_settings_missing")
@@ -62,9 +59,6 @@ class DraftRefinementTests(unittest.TestCase):
                 result = check_backend(settings)
                 self.assertEqual(result, {"status": "error", "reason": "model_settings_invalid"})
                 self.assertNotIn("private", json.dumps(result))
-            settings.write_text('{}')
-            with patch("backend.providers.codex.find_codex", side_effect=RefinementError("secret log", reason="model_runtime_unavailable")):
-                self.assertEqual(check_backend(settings)["reason"], "model_runtime_unavailable")
 
     def test_worker_keeps_safe_model_failure_reasons_without_private_logs(self):
         for reason in ("model_timeout", "private log"):

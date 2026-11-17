@@ -23,6 +23,7 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
         session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } });
     }
     isDestroyed() { return false; }
+    getNativeWindowHandle() { return Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]); }
     setMenu() {} setBounds(value) { this.bounds = value; }
     show() { this.visible = true; this.focused = true; }
     showInactive() { this.visible = true; }

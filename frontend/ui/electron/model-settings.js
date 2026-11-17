@@ -77,7 +77,7 @@ class ModelSettings {
       if (!["string", "number"].includes(typeof value) || typeof value === "string" && value.length > 4096) throw fail();
       settings[key] = value;
     }
-    if (!settings || !["codex", "openai_chatgpt", ...API_PROVIDERS].includes(settings.provider) ||
+    if (!["openai_chatgpt", ...API_PROVIDERS].includes(settings.provider) ||
         typeof result.revision !== "string" || !/^[0-9a-f]{64}$/.test(result.revision)) throw fail();
     let hasKey = false;
     if (settings.credential_id && API_PROVIDERS.has(settings.provider)) {
@@ -85,7 +85,8 @@ class ModelSettings {
       hasKey = entries.some((entry) => entry.id === settings.credential_id &&
         entry.provider === settings.provider && entry.base_url === endpoint(settings));
     }
-    return { settings, revision: result.revision, has_api_key: hasKey };
+    return { settings, revision: result.revision, has_api_key: hasKey,
+      ...(result.provider_removed === true ? { provider_removed: true } : {}) };
   }
 
   async authorization(expected) {
@@ -107,7 +108,8 @@ class ModelSettings {
     try {
       if (!value || typeof value !== "object" || Object.keys(value).some((key) => !["revision", "settings", "api_key"].includes(key)) ||
           !value.settings || Array.isArray(value.settings) || typeof value.settings !== "object" ||
-          Object.keys(value.settings).some((key) => !FIELDS.has(key))) throw fail();
+          Object.keys(value.settings).some((key) => !FIELDS.has(key)) ||
+          !["openai_chatgpt", ...API_PROVIDERS].includes(value.settings.provider)) throw fail();
       const key = value.api_key === undefined ? "" : value.api_key;
       if (typeof key !== "string" || key.length > 32768 || /[\s\u0000-\u001f]/.test(key)) throw fail();
       const current = await this.read(config);

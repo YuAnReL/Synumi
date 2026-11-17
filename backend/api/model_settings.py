@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import uuid
 
-from backend.providers import load_settings
+from backend.providers import DEFAULT_CHATGPT_SETTINGS, retired_provider, validate_settings
 
 
 FIELDS = frozenset({"provider", "model", "model_reasoning_effort", "timeout_seconds", "base_url",
@@ -20,22 +20,27 @@ def settings_action(filename, action, payload):
         original = stream.read(MAX_BYTES + 1)
     if len(original) > MAX_BYTES:
         raise ValueError("Settings exceed the limit.")
-    settings = load_settings(filename)
+    settings = json.loads(original.decode("utf-8"))
+    provider_removed = retired_provider(settings)
+    if not provider_removed:
+        validate_settings(settings)
     revision = hashlib.sha256(original).hexdigest()
     if action == "get":
         if payload != {}:
             raise ValueError("Invalid settings request.")
+        if provider_removed:
+            return {"status": "ok", "revision": revision, "settings": DEFAULT_CHATGPT_SETTINGS.copy(),
+                    "provider_removed": True}
         return {"status": "ok", "revision": revision,
-                "settings": {"provider": settings.get("provider", "codex"),
-                             **{key: value for key, value in settings.items() if key in FIELDS}}}
+                "settings": {key: value for key, value in settings.items() if key in FIELDS}}
     if (action not in {"validate", "save"} or not isinstance(payload, dict)
             or set(payload) != {"revision", "settings"} or payload["revision"] != revision
             or not isinstance(payload["settings"], dict) or set(payload["settings"]) - FIELDS):
         raise ValueError("Settings changed or request is invalid.")
     updated = {key: value for key, value in settings.items() if key not in FIELDS}
     updated.update(payload["settings"])
-    if updated.get("provider") != "codex":
-        updated.pop("codex_path", None)
+    updated.pop("codex_path", None)
+    validate_settings(updated)
     temporary = filename.with_name(filename.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         encoded = (json.dumps(updated, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
@@ -44,7 +49,6 @@ def settings_action(filename, action, payload):
         with temporary.open("xb") as stream:
             os.chmod(temporary, 0o600)
             stream.write(encoded)
-        load_settings(temporary)
         if action == "validate":
             return {"status": "ok"}
         if filename.read_bytes() != original:

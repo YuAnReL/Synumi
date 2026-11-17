@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { runJsonProcess } = require("../../shared/json-process");
 const MAX_BYTES = 128 * 1024;
+const API_PROVIDERS = new Set(["openai_api", "openrouter", "openai_compatible", "anthropic"]);
 const failureMessages = Object.freeze({
   python_unavailable: "Python could not start. Set a working Python executable in Settings, or select Windows → WSL to use Python there.",
   python_unsupported: "The backend requires Python 3.10 or later. Select a supported Python executable in Settings.",
@@ -10,7 +11,7 @@ const failureMessages = Object.freeze({
   backend_unavailable: "Could not load the backend. Set Backend folder to the directory containing the current backend package.",
   model_settings_missing: "The model settings file was not found. Check its path in Settings; WSL needs a Linux path.",
   model_settings_invalid: "The model settings could not be loaded. Check the provider, model, reasoning effort, timeout, and JSON.",
-  model_runtime_unavailable: "The editing-model runtime was not found or could not start. Check codex_path in the backend's model settings.",
+  model_provider_removed: "Codex CLI refinement was removed. In Model provider, choose ChatGPT account or an API provider and save it.",
   model_request_failed: "The editing model could not complete the request. Check its connection, authorization, and model access, then try again.",
   model_auth_required: "Connect your ChatGPT account or configure the selected provider's API key in Model provider. Your draft is unchanged.",
   model_access_denied: "This model is unavailable to the selected provider or account. Check Model provider settings.",
@@ -56,17 +57,21 @@ function createBackendChecker(config, { run = runJsonProcess, platform = process
     try {
       const command = workerCommand(config, platform, true);
       const response = await run(command.executable, command.args, {}, { cwd: command.cwd, signal, timeout: 15000 });
-      if (response.status === "ready" && ["openai_api", "openrouter", "openai_compatible", "anthropic"].includes(response.provider) &&
-          (typeof response.model !== "string" || !response.model.trim() || response.model.length > 256 ||
-           typeof response.base_url !== "string" || !response.base_url || response.base_url.length > 4096 ||
-           typeof response.credential_id !== "string" || response.credential_id.length > 256)) {
-        return { ok: false, reason: "model_settings_invalid", message: failureMessage("model_settings_invalid") };
+      if (response.status === "ready") {
+        const { provider, model, base_url, credential_id } = response;
+        const api = API_PROVIDERS.has(provider);
+        if (!api && provider !== "openai_chatgpt") {
+          const reason = provider === undefined || provider === "codex" ? "model_provider_removed" : "model_settings_invalid";
+          return { ok: false, reason, message: failureMessage(reason) };
+        }
+        if (typeof model !== "string" || !model.trim() || api && (model.length > 256 ||
+            typeof base_url !== "string" || !base_url || base_url.length > 4096 ||
+            typeof credential_id !== "string" || credential_id.length > 256)) {
+          return { ok: false, reason: "model_settings_invalid", message: failureMessage("model_settings_invalid") };
+        }
+        return { ok: true, provider, model, ...(api ? { base_url, credential_id } : {}),
+          message: "Backend prerequisites are ready. Model authorization and access are checked when you refine a draft." };
       }
-      if (response.status === "ready") return { ok: true,
-        ...(["openai_chatgpt", "openai_api", "openrouter", "openai_compatible", "anthropic"].includes(response.provider)
-          ? { provider: response.provider, model: response.model,
-            ...(response.provider !== "openai_chatgpt" ? { base_url: response.base_url, credential_id: response.credential_id } : {}) } : {}),
-        message: "Backend prerequisites are ready. Model authorization and access are checked when you refine a draft." };
       const reason = response.status === "error" && failureMessage(response.reason) ? response.reason : "backend_unavailable";
       return { ok: false, reason, message: failureMessage(reason) };
     } catch {
@@ -82,15 +87,13 @@ function createRefiner(config, { run = runJsonProcess, platform = process.platfo
     const setup = await check(signal);
     if (!setup.ok) return { status: "error", reason: setup.reason };
     let authorization;
-    if (setup.provider) {
-      try {
-        if (!getAuthorization) throw new Error("model_auth_required");
-        authorization = await getAuthorization({ provider: setup.provider, model: setup.model, signal,
-          ...(setup.provider !== "openai_chatgpt" ? { base_url: setup.base_url, credential_id: setup.credential_id } : {}) });
-      } catch (error) {
-        if (signal?.aborted) throw new Error("cancelled");
-        return { status: "error", reason: failureMessage(error.message) ? error.message : "model_auth_required" };
-      }
+    try {
+      if (!getAuthorization) throw new Error("model_auth_required");
+      authorization = await getAuthorization({ provider: setup.provider, model: setup.model, signal,
+        ...(setup.provider !== "openai_chatgpt" ? { base_url: setup.base_url, credential_id: setup.credential_id } : {}) });
+    } catch (error) {
+      if (signal?.aborted) throw new Error("cancelled");
+      return { status: "error", reason: failureMessage(error.message) ? error.message : "model_auth_required" };
     }
     if (signal?.aborted) throw new Error("cancelled");
     const command = workerCommand(config, platform);

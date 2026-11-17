@@ -24,6 +24,8 @@ Settings has two tabs:
 
 See [provider and refinement settings](docs/2026-10-20-provider-refine-settings.md) and [automatic startup](docs/2026-10-25-start-at-login.md). Model/API access depends on the selected provider and account.
 
+If your settings used Codex CLI for refinement, open **Model provider**, select ChatGPT account or an API provider, and choose **Save provider**. The settings screen offers ChatGPT account as a starting point and backs up your previous file when you save. See [Codex provider removal](docs/2026-11-17-remove-codex-refinement-provider.md).
+
 Manual edits to a suggestion stay local and require an explicit Apply. Switching to another window hides and retains a pending review until its original five-minute expiry. Returning to the original window restores it only after the input, text and context are verified. A changed draft needs a fresh refinement. See [editable suggestions](docs/2026-10-18-editable-refinement.md) and [window switching](docs/2026-10-18-window-switch-review-ux.md).
 
 ## Architecture
@@ -53,7 +55,7 @@ python3 -m hooks.word_refiner --help
 python3 hooks/codex_adapter.py --version
 ```
 
-Legacy hook/capture and app-server code remain for compatibility, with their CLI arguments and history schema preserved. A submission requiring review still blocks if no compatible review service is available; Electron does not host that submit-time review UI. The adapter forwards backend responses unchanged and no longer adds UI synchronization markers.
+Legacy hook/capture and app-server code remain for compatibility, with their CLI arguments and history schema preserved. A submission requiring review still blocks if no compatible review service is available; Electron does not host that submit-time review UI. The adapter forwards backend responses unchanged. If you still use the legacy adapter, it locates the native Codex executable for forwarding; `codex_path` is an optional override for that adapter. For legacy submit-time refinement, configure an API provider with its key in the hook or adapter process environment.
 
 Keep `"interaction_mode": "shortcut"` in the project model settings when using Electron so an old registered hook or adapter does not request another review. Existing external installations are separate from repository source removal. Follow the [legacy cleanup record](docs/2026-10-18-legacy-plugin-cleanup.md) when migrating an old installation; removing files here does not restore installed-client patches or editor settings.
 

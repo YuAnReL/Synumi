@@ -67,6 +67,7 @@ class ReviewFailureTests(unittest.TestCase):
         with sqlite3.connect(self.database) as connection:
             connection.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, captured_at TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, cwd TEXT NOT NULL, prompt TEXT NOT NULL)")
             connection.execute("INSERT INTO messages VALUES (1, 'earlier', 'old-session', 'old-turn', '/old', 'old prompt')")
+        connection.close()
         self.assert_blocked(self.invoke())
         earlier, reviewed = word_refiner.read_messages(self.database)
         self.assertEqual((earlier["prompt"], earlier["review_decision"]), ("old prompt", "captured"))

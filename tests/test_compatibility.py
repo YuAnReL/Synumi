@@ -10,6 +10,7 @@ from unittest.mock import patch
 from backend.paths import PROJECT_ROOT
 from backend.storage.messages import read_messages
 from frontend.adapters.codex import codex_adapter
+from frontend.adapters.codex.runtime import configured_runtime
 from hooks import codex_adapter as legacy_adapter
 
 
@@ -43,17 +44,25 @@ class CompatibilityTests(unittest.TestCase):
             self.assertTrue(all(row["prompt"] == payload["prompt"] for row in messages))
 
     def test_legacy_adapter_preserves_native_command_arguments(self):
-        with patch.object(codex_adapter, "load_settings", return_value={"codex_path": "/fake/codex"}), patch.object(codex_adapter.os, "execv", side_effect=RuntimeError("forwarded")) as forward:
+        with patch.object(codex_adapter, "configured_runtime", return_value="/fake/codex"), patch.object(codex_adapter.os, "execv", side_effect=RuntimeError("forwarded")) as forward:
             with self.assertRaisesRegex(RuntimeError, "forwarded"):
                 legacy_adapter.main(["--version"])
             forward.assert_called_once_with("/fake/codex", ["/fake/codex", "--version"])
 
     def test_both_adapter_paths_are_rejected_as_the_underlying_runtime(self):
         for runtime in (Path(codex_adapter.__file__), PROJECT_ROOT / "hooks/codex_adapter.py"):
-            with self.subTest(runtime=runtime), patch.object(codex_adapter, "load_settings", return_value={"codex_path": str(runtime)}), patch.object(codex_adapter.os, "execv") as forward:
+            with self.subTest(runtime=runtime), patch.object(codex_adapter, "configured_runtime", return_value=str(runtime)), patch.object(codex_adapter.os, "execv") as forward:
                 with self.assertRaisesRegex(RuntimeError, "must not be the Word Refiner adapter"):
                     codex_adapter.main(["--version"])
                 forward.assert_not_called()
+
+    def test_adapter_runtime_override_is_independent_of_model_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Path(directory) / "settings.json"
+            runtime = Path(directory) / "test-runtime"
+            runtime.touch()
+            settings.write_text(json.dumps({"provider": "codex", "codex_path": str(runtime)}), encoding="utf-8")
+            self.assertEqual(configured_runtime(settings), str(runtime))
 
 
 if __name__ == "__main__":

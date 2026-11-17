@@ -83,10 +83,9 @@ class ApiProviderTests(unittest.TestCase):
             with self.subTest(provider=provider):
                 settings = self.configure(provider)
                 before = len(self.requests)
-                with patch("backend.providers.codex.find_codex", side_effect=AssertionError("No Codex process")):
-                    self.assertEqual(check_backend(self.settings)["provider"], provider)
-                    self.assertEqual(len(self.requests), before)
-                    result = prepare_draft(original, self.settings, authorization=self.authorization(settings))
+                self.assertEqual(check_backend(self.settings)["provider"], provider)
+                self.assertEqual(len(self.requests), before)
+                result = prepare_draft(original, self.settings, authorization=self.authorization(settings))
                 self.assertEqual(result["status"], "success")
                 self.assertEqual(result["refined_text"], original.replace("helps", "help"))
                 self.assertEqual(len(self.requests), before + 1)

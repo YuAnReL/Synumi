@@ -92,10 +92,9 @@ class ChatgptProviderTests(unittest.TestCase):
         return prepare_draft(text, self.settings, authorization={"access_token": "synthetic-token"})
 
     def test_direct_api_request_is_isolated_and_preserves_protected_content(self):
-        with patch("backend.providers.codex.find_codex", side_effect=AssertionError("Must not use Codex")):
-            self.assertEqual(check_backend(self.settings), {"status": "ready", "provider": "openai_chatgpt", "model": "gpt-6-luna"})
-            self.assertFalse(self.requests)
-            result = self.refine()
+        self.assertEqual(check_backend(self.settings), {"status": "ready", "provider": "openai_chatgpt", "model": "gpt-6-luna"})
+        self.assertFalse(self.requests)
+        result = self.refine()
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["refined_text"], result["original_text"].replace("helps", "help"))
         request = self.requests[0]

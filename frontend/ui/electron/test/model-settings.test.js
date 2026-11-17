@@ -15,7 +15,7 @@ async function fixture(t) {
   const config = { shortcut: "Control+Alt+R", runtime: "native", python: "python3", root: directory,
     settings: path.join(directory, "provider.json"), distribution: "" };
   await fs.writeFile(config.settings, JSON.stringify({ provider: "openai_compatible", model: "synthetic-model", base_url: "https://one.example.invalid/v1" }));
-  const runtime = { failSave: false, requests: [] };
+  const runtime = { failSave: false, providerRemoved: false, requests: [] };
   const storage = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "test-encrypted",
     encryptString: (value) => Buffer.from("encrypted:" + Buffer.from(value).toString("base64")),
     decryptString: (value) => Buffer.from(value.toString().slice(10), "base64").toString() };
@@ -23,7 +23,7 @@ async function fixture(t) {
     runtime.requests.push({ args, input });
     const action = args.at(-1), bytes = await fs.readFile(config.settings);
     const revision = createHash("sha256").update(bytes).digest("hex");
-    if (action === "get") return { status: "ok", revision, settings: JSON.parse(bytes) };
+    if (action === "get") return { status: "ok", revision, settings: JSON.parse(bytes), provider_removed: runtime.providerRemoved };
     if (input.revision !== revision || action === "save" && runtime.failSave) return { status: "error" };
     if (action === "save") await fs.writeFile(config.settings, JSON.stringify(input.settings));
     return { status: "ok" };
@@ -31,6 +31,15 @@ async function fixture(t) {
   const store = new ModelSettings({ directory, safeStorage: storage, run, platform: "linux" });
   return { directory, config, store, storage, runtime };
 }
+
+test("provider migration reaches settings and Codex cannot be saved", async (t) => {
+  const { config, store, runtime } = await fixture(t);
+  runtime.providerRemoved = true;
+  const draft = await store.read(config);
+  assert.equal(draft.provider_removed, true);
+  await assert.rejects(store.save(config, { revision: draft.revision, settings: { provider: "codex" } }));
+  assert.deepEqual(runtime.requests.map((request) => request.args.at(-1)), ["get"]);
+});
 
 test("API keys remain encrypted and private, with immutable binding to the saved provider and URL", async (t) => {
   const { store, config, runtime } = await fixture(t);

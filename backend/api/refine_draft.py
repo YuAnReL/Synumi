@@ -5,13 +5,13 @@ import json
 import sys
 from pathlib import Path
 
-from backend.providers import configured_generator, load_settings, RefinementError
+from backend.providers import DEFAULT_CHATGPT_SETTINGS, configured_generator, load_settings, RefinementError
 from backend.refinement.core import refine_text
-from backend.providers.http_api import API_PROVIDERS, base_url
+from backend.providers.http_api import base_url
 
 
 MAX_DRAFT_BYTES = 128 * 1024
-FAILURE_REASONS = frozenset({"model_settings_missing", "model_settings_invalid", "model_runtime_unavailable",
+FAILURE_REASONS = frozenset({"model_settings_missing", "model_settings_invalid", "model_provider_removed",
                              "model_request_failed", "model_timeout", "invalid_model_output",
                              "model_auth_required", "model_access_denied", "model_rate_limited"})
 
@@ -27,17 +27,14 @@ def check_backend(settings_file):
         return {"status": "error", "reason": "model_settings_missing"}
     try:
         settings = load_settings(settings_file)
-        configured_generator(settings_file)
     except RefinementError as error:
         return {"status": "error", "reason": safe_reason(error)}
     except (ValueError, OSError, UnicodeError):
         return {"status": "error", "reason": "model_settings_invalid"}
     if settings.get("provider") == "openai_chatgpt":
-        return {"status": "ready", "provider": "openai_chatgpt", "model": settings.get("model", "gpt-6-luna")}
-    if settings.get("provider") in API_PROVIDERS:
-        return {"status": "ready", "provider": settings["provider"], "model": settings["model"],
-                "base_url": base_url(settings), "credential_id": settings.get("credential_id", "")}
-    return {"status": "ready"}
+        return {"status": "ready", "provider": "openai_chatgpt", "model": settings.get("model", DEFAULT_CHATGPT_SETTINGS["model"])}
+    return {"status": "ready", "provider": settings["provider"], "model": settings["model"],
+            "base_url": base_url(settings), "credential_id": settings.get("credential_id", "")}
 
 
 def prepare_draft(text, settings_file, *, generator=None, authorization=None, options=None):

@@ -15,9 +15,8 @@ class AdapterTransportTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        runtime = self.root / "fake-codex"
-        runtime.write_text(f"""#!{sys.executable}
-import json, sys
+        runtime = self.root / "fake-codex.py"
+        runtime.write_text(f"""import json, sys
 for line in sys.stdin:
     m=json.loads(line)
     p=m.get('params', {{}})
@@ -39,15 +38,16 @@ for line in sys.stdin:
             print(json.dumps({{'method': method, 'params': {{'threadId': p['threadId'], 'turnId': 'server-turn', 'item': item}}}}), flush=True)
     print(json.dumps({{'id': m.get('id'), 'result': result}}), flush=True)
 """)
-        runtime.chmod(0o700)
         gate = self.root / "gate"
         harness = self.root / "harness.py"
-        harness.write_text(f"""import copy, sys, time
+        harness.write_text(f"""import copy, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, {str(word_refiner.PROJECT_ROOT)!r})
 from frontend.adapters.codex import codex_adapter as adapter
 from frontend.adapters.codex.direct_refinement import SubmissionBlocked
-adapter.load_settings = lambda path: {{'codex_path': {str(runtime)!r}}}
+adapter.configured_runtime = lambda path: {str(runtime)!r}
+popen = subprocess.Popen
+adapter.subprocess.Popen = lambda argv, **kwargs: popen([sys.executable, *argv], **kwargs)
 adapter.interaction_mode = lambda path: 'shortcut' if Path({str(self.root / 'shortcut-mode')!r}).exists() else 'submit'
 def prepare(message, cwd, cancelled):
     if message['params']['input'][0]['text'] == 'cancel':
