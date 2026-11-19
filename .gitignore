@@ -7,3 +7,7 @@ data/
 *.sqlite3-shm
 *.sqlite3-wal
 node_modules/
+frontend/ui/tauri/web-dist/
+frontend/ui/tauri/src-tauri/icons/
+frontend/ui/tauri/src-tauri/target/
+frontend/ui/tauri/src-tauri/gen/

@@ -2,13 +2,15 @@
 
 Word Refiner improves English drafts while preserving meaning, code and literal content. Its frontend is a standalone Electron input companion.
 
-On Windows, focus a text input and press **Ctrl+Alt+R**. Review the editable suggestion, then choose **Apply refinement**, **Keep original**, or **Cancel**. Apply updates that original input and leaves it unsent. Send from the original application when ready. Ordinary Enter/Send is not intercepted.
+On Windows, focus a text input and press **Ctrl+Alt+R**. Edit the suggestion in the floating box and click **Apply refinement** (↵) to update the original input. To keep your draft, press **Esc** with the review focused. Send from the original application when ready. Ordinary Enter/Send is not intercepted.
 
 The Windows connector supports standard editable text controls exposed through public accessibility APIs, including browser forms and plain contenteditable regions. Codex in Windows VS Code uses a specialized profile with conversation and attachment checks. Passwords, read-only fields, embedded objects and controls without verified editing access are refused. Individual applications still need validation; macOS and Linux input connectors remain planned. See [focused input support](docs/2026-10-18-focused-inputs.md).
 
 ## Run and configure
 
 For source development, use Node.js 22.12+ and Python 3.10+. Run Electron on the machine where you type; use a Windows terminal for native Windows input access.
+
+The [Tauri migration preview](frontend/ui/tauri/README.md) is a separate Windows development target for testing the shortcut and review flow.
 
 ```sh
 npm --prefix frontend/ui/electron ci

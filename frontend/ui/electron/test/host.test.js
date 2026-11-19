@@ -84,7 +84,7 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
   assert.equal((await second).ok, false); assert.equal((await first).ok, true);
   assert.equal(shortcuts.has(original.shortcut), false); assert.ok(shortcuts.has(next.shortcut));
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, "companion.json"), "utf8")), next);
-  assert.equal(window.bounds.height, 330);
+  assert.equal(window.bounds.height, 88);
   assert.equal(routes.get("companion:startup")(event, { enabled: true }).ok, false, "Startup changes require the settings view.");
   window.visible = false;
   app.emit("second-instance", {}, ["Word Refiner.exe", "--startup"]);
@@ -97,8 +97,8 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
   await new Promise(setImmediate);
   assert.equal(window.webContents.lastState.phase, "unsupported_platform");
   assert.equal(window.webContents.lastState.original, undefined);
-  assert.equal(window.bounds.width, 480);
-  assert.equal(window.bounds.height, 330);
+  assert.equal(window.bounds.width, 624);
+  assert.equal(window.bounds.height, 88);
   window.focused = false;
   for (const phase of ["refining", "ready", "failed"]) {
     session.publish({ id: "synthetic-review", phase });

@@ -9,15 +9,18 @@
 </head>
 <body>
   <main class="card">
-    <header><span class="brand">Aa <span>Word Refiner</span></span><div class="window-actions">
-      <button id="settings" class="icon" aria-label="Settings">⚙</button>
+    <header id="settings-header" hidden><span class="brand">Aa <span>Word Refiner</span></span><div class="window-actions">
       <button id="close" class="icon" aria-label="Close">×</button>
     </div></header>
-    <section id="review" aria-live="polite">
-      <h1 id="title">Refine your next message</h1>
-      <p id="status" class="muted"></p>
-      <textarea id="refined" rows="4" maxlength="131072" aria-label="Edit refined wording" spellcheck="true" hidden></textarea>
-      <details id="comparison" hidden><summary>Show original</summary><pre id="original" tabindex="0" aria-label="Original wording"></pre></details>
+    <section id="review" aria-label="Review refinement">
+      <textarea id="refined" rows="2" maxlength="131072" aria-label="Edit refined wording" aria-describedby="review-help" placeholder="Enter text before applying" spellcheck="true" hidden></textarea>
+      <p id="review-status" role="status"></p>
+      <p id="edit-status" role="status"></p>
+      <button id="apply" class="glass-apply" type="button" aria-label="Apply refinement" title="Apply refinement" hidden>
+        <span class="glass-lens" aria-hidden="true"><span>↵</span></span>
+      </button>
+      <div id="review-measure" aria-hidden="true"><span id="review-measure-text"></span></div>
+      <p id="review-help" class="visually-hidden">Apply updates the original input and leaves it unsent. Press Escape to dismiss the review.</p>
     </section>
     <form id="configuration" novalidate hidden>
       <h1>Settings</h1>
@@ -95,10 +98,6 @@
         <div class="form-actions"><button id="save-settings" type="submit" class="primary">Save provider</button></div>
       </div>
     </form>
-    <footer id="actions">
-      <p id="hint" class="muted">Your draft stays unsent. Send it from the original app when you’re ready.</p>
-      <div class="buttons"><button id="cancel" class="quiet">Cancel</button><button id="keep" class="secondary" hidden>Keep original</button><button id="apply" class="primary" hidden>Apply refinement <span aria-hidden="true">↗</span></button></div>
-    </footer>
   </main>
   <script src="renderer.js"></script>
 </body>

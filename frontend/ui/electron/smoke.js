@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
-const { securePreferences, trustedSender } = require("./window-policy");
+const { REVIEW_SIZE, securePreferences, trustedSender } = require("./window-policy");
 
 const userData = syncFs.mkdtempSync(path.join(os.tmpdir(), "word-refiner-ui-test-"));
 app.setPath("userData", userData);
@@ -40,13 +40,36 @@ async function waitFor(expression) {
 
 async function publish(value) { state = value; window.webContents.send("companion:state", value); }
 
+function reviewLayout() {
+  return window.webContents.executeJavaScript(`(() => {
+    const editor = document.getElementById('refined');
+    const review = document.getElementById('review');
+    return {
+      review: review.getBoundingClientRect().toJSON(),
+      textAbove: review.hasAttribute('data-text-above'),
+      editor: editor.getBoundingClientRect().toJSON(),
+      editorHeight: editor.clientHeight,
+      editorScrollHeight: editor.scrollHeight,
+      lineHeight: parseFloat(getComputedStyle(editor).lineHeight),
+      apply: document.getElementById('apply').getBoundingClientRect().toJSON(),
+      lensWidth: document.querySelector('.glass-lens').getBoundingClientRect().width,
+      scrollWidth: document.documentElement.scrollWidth
+    };
+  })()`);
+}
+
+function assertFixedApply(layout) {
+  assert.equal(layout.review.right - layout.apply.right, 11, "Apply stays against the right edge.");
+  assert.equal(layout.review.bottom - layout.apply.bottom, 18, "Apply stays at the same height.");
+}
+
 async function screenshot(directory, filename) {
   await window.webContents.executeJavaScript("Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), new Promise((_, reject) => setTimeout(() => reject(new Error('Owned test window could not paint')), 5000))])");
   await fs.writeFile(path.join(directory, filename), (await window.capturePage(undefined, { stayHidden: true })).toPNG());
 }
 
 app.whenReady().then(async () => {
-  window = new BrowserWindow({ width: 480, height: 330, show: false, frame: false, alwaysOnTop: true,
+  window = new BrowserWindow({ ...REVIEW_SIZE, show: false, frame: false, transparent: true, alwaysOnTop: true,
     webPreferences: securePreferences(path.join(__dirname, "preload.js")) });
   window.webContents.on("console-message", (details) => { if (details.level === "error") errors++; });
   function checked(event, action) { if (!trustedSender(event, window, url)) throw new Error("untrusted_sender"); return action(); }
@@ -90,9 +113,22 @@ app.whenReady().then(async () => {
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').value"), state.refined);
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').tagName"), "TEXTAREA");
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').readOnly"), false);
-  await window.webContents.executeJavaScript("document.getElementById('comparison').open = true");
-  assert.equal(await window.webContents.executeJavaScript("document.getElementById('apply').getBoundingClientRect().bottom <= innerHeight"), true);
+  assert.deepEqual(await window.webContents.executeJavaScript(`[...document.querySelectorAll('button, textarea, main > *')]
+    .filter(element => element.checkVisibility()).map(element => element.id)`),
+    ["review", "refined", "apply"], "Review shows a single box with the editor and Apply.");
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('review-status').hidden"), true);
+  assertFixedApply(await reviewLayout());
+  window.setSize(320, REVIEW_SIZE.height);
+  await waitFor("innerWidth === 320");
+  const narrow = await reviewLayout();
+  assertFixedApply(narrow);
+  assert.ok(narrow.review.width === 320 && narrow.review.height === REVIEW_SIZE.height &&
+    narrow.apply.width === 44 && narrow.lensWidth < narrow.apply.width &&
+    narrow.apply.top >= narrow.review.top &&
+    narrow.apply.bottom <= narrow.review.bottom && narrow.apply.right <= narrow.review.right &&
+    narrow.scrollWidth <= 320, `Apply must stay visible in a narrow review: ${JSON.stringify(narrow)}`);
   await window.webContents.executeJavaScript("document.getElementById('apply').click()");
+  window.setSize(REVIEW_SIZE.width, REVIEW_SIZE.height);
   await waitFor("document.getElementById('apply').hidden === false");
   await waitUntil(() => decisions.length === 1);
   assert.deepEqual(decisions[0], { id: "synthetic-review", action: "apply" });
@@ -111,7 +147,7 @@ app.whenReady().then(async () => {
   await waitUntil(() => other.isFocused());
   const originalReview = state;
   await publish({ id: state.id, phase: "suspended" }); window.hide();
-  await waitFor("document.getElementById('original').textContent === '' && document.getElementById('refined').value === ''");
+  await waitFor("document.getElementById('refined').hidden && document.getElementById('refined').value === ''");
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('apply').hidden"), true);
   await window.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))");
   assert.equal(decisions.length, 0);
@@ -128,27 +164,28 @@ app.whenReady().then(async () => {
   await waitUntil(() => state.refined === manual);
   await window.webContents.executeJavaScript("document.getElementById('refined').value = '😀'.repeat(32769); document.getElementById('refined').dispatchEvent(new Event('input', {bubbles:true}))");
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').value"), manual);
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('edit-status').textContent.includes('128 KiB')"), true);
   await window.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',ctrlKey:true,isComposing:true,bubbles:true})); document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',isComposing:true,bubbles:true})); document.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',bubbles:true}))");
   assert.equal(decisions.length, 0);
   await publish({ ...state, unchanged: true });
-  await waitFor("document.getElementById('status').textContent.includes('No changes needed')");
+  await waitFor("document.getElementById('edit-status').textContent === ''");
+  assert.equal(decisions.length, 0, "An unchanged suggestion also needs an explicit decision.");
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('apply').hidden"), false);
   await window.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))");
   await waitUntil(() => decisions.length === 1);
   assert.deepEqual(decisions[0], { id: "synthetic-review", action: "apply" });
   decisions = [];
   await publish({ id: "error-review", phase: "failed", original: "Synthetic original", message: "Unavailable" });
-  await waitFor("document.getElementById('apply').hidden === true");
-  assert.equal(await window.webContents.executeJavaScript("document.getElementById('keep').hidden"), false);
-  await window.webContents.executeJavaScript("document.getElementById('keep').click()");
-  await waitUntil(() => decisions.length === 1);
-  assert.deepEqual(decisions[0], { id: "error-review", action: "keep" });
+  await waitFor("document.getElementById('review-status').textContent === 'Unavailable'");
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('apply').disabled"), true);
+  await window.webContents.executeJavaScript("document.getElementById('apply').click(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))");
+  assert.equal(decisions.length, 0);
   await window.webContents.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))");
-  await waitUntil(() => decisions.length === 2);
-  assert.deepEqual(decisions[1], { action: "dismiss" });
+  await waitUntil(() => decisions.length === 1);
+  assert.deepEqual(decisions[0], { action: "dismiss" });
   await publish({ id: "pending-review", phase: "applying" });
-  await waitFor("document.getElementById('close').disabled === true");
-  assert.equal(await window.webContents.executeJavaScript("document.getElementById('original').textContent"), "");
+  await waitFor("document.getElementById('review-status').textContent === 'Updating the original input…'");
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').value"), "");
   window.setSize(540, 580);
   const configuration = { shortcut: "Control+Alt+R", runtime: "native", python: "python",
     root: "C:\\Synthetic\\backend", settings: "C:\\Synthetic\\provider.json", distribution: "" };
@@ -262,13 +299,56 @@ app.whenReady().then(async () => {
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('start-at-login').disabled"), true);
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('startup-status').textContent.includes('unavailable')"), true);
   assert.equal(startupCalls.length, 3, "An unavailable startup control must not write anything.");
-  window.setSize(480, 330);
+  window.setSize(REVIEW_SIZE.width, REVIEW_SIZE.height);
   await publish({ id: "preview", phase: "ready", original: "Can you helps me with this function?",
-    refined: "Can you help me with this function?" });
-  await waitFor("document.getElementById('refined').value.includes('this function')");
+    refined: "Could you help me simplify this function while keeping the behavior the same?" });
+  await waitFor("document.getElementById('refined').value.includes('simplify this function')");
+  const compact = await reviewLayout();
+  assertFixedApply(compact);
+  assert.equal(compact.textAbove, false);
+  assert.equal(compact.editorHeight, 2 * compact.lineHeight);
+  assert.ok(compact.editor.right >= compact.apply.right, "The editor extends above the button to the right edge.");
+  assert.equal(compact.editorScrollHeight, compact.editorHeight, "Two lines should fit without scrolling.");
   await window.webContents.executeJavaScript("Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})))");
   await window.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   await fs.writeFile(path.join(output, "card.png"), (await window.capturePage(undefined, { stayHidden: true })).toPNG());
+  const fullLine = await window.webContents.executeJavaScript(`(() => {
+    const editor = document.getElementById('refined');
+    const style = getComputedStyle(editor);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = style.font;
+    const available = editor.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return 'W'.repeat(Math.floor(available / canvas.measureText('W').width));
+  })()`);
+  await publish({ ...state, refined: `${fullLine}\nShort last line.` });
+  await waitFor("document.getElementById('refined').value.endsWith('Short last line.')");
+  const above = await reviewLayout();
+  assertFixedApply(above);
+  assert.equal(above.textAbove, false, "A full line above Apply must not restrict the editor width.");
+  assert.equal(above.editorHeight, 2 * above.lineHeight);
+  assert.equal(above.editorScrollHeight, above.editorHeight);
+  assert.equal(await window.webContents.executeJavaScript(
+    `document.elementFromPoint(${above.apply.left + 22}, ${above.editor.top + above.lineHeight / 2}).id`
+  ), "refined", "Text immediately above the button must remain editable.");
+  await publish({ ...state, refined: fullLine });
+  await waitFor(`document.getElementById('refined').value === ${JSON.stringify(fullLine)}`);
+  const full = await reviewLayout();
+  assertFixedApply(full);
+  assert.equal(full.textAbove, true);
+  assert.ok(full.apply.top >= full.editor.bottom, "A full final line has space above the fixed button.");
+  await publish({ ...state, refined: "First line\nSecond line\nThird line\nFourth line" });
+  await waitFor("document.getElementById('refined').value.endsWith('Fourth line')");
+  const long = await reviewLayout();
+  assertFixedApply(long);
+  assert.ok(long.editorScrollHeight > long.editorHeight, "Long suggestions remain scrollable.");
+  assert.ok(long.apply.bottom <= long.review.bottom, "Apply stays within the compact review when the editor scrolls.");
+  assert.equal(await window.webContents.executeJavaScript(`(() => {
+    const editor = document.getElementById('refined');
+    editor.scrollTop = editor.scrollHeight;
+    const bottom = editor.scrollTop;
+    window.dispatchEvent(new Event('resize'));
+    return bottom > 0 && editor.scrollTop === bottom;
+  })()`), true, "Rechecking clearance must keep the editor's scroll position.");
   assert.equal(errors, 0);
   process.stdout.write("Electron renderer smoke passed: sandbox, literal text, choices, two settings tabs, independent startup toggle and failure recovery, provider migration and all provider forms, private API key entry, refinement preferences, preserved runtime values, hidden-field validation, backend checks, visible Save at small sizes, unchanged/error states, and text cleanup.\n");
   window.destroy(); app.quit();

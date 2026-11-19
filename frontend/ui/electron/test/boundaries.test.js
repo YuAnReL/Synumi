@@ -139,7 +139,7 @@ test("IPC trusts only this window's local main frame, and preload does not expos
 
 test("card anchors above input and stays inside a scaled display work area, including negative coordinates", () => {
   assert.deepEqual(placeCard({ x: 900, y: 700, width: 500, height: 100 }, { x: 0, y: 0, width: 1600, height: 1000 }),
-    { x: 920, y: 358, width: 480, height: 330 });
+    { x: 776, y: 600, width: 624, height: 88 });
   const area = { x: -1280, y: -100, width: 1280, height: 720 };
   const bounds = placeCard({ x: -1250, y: -80, width: 400, height: 80 }, area);
   assert.ok(bounds.x >= area.x && bounds.y >= area.y);

@@ -11,25 +11,52 @@ const apiProviders = ["openai_api", "openrouter", "openai_compatible", "anthropi
 const baseUrls = { openai_api: "https://api.openai.com/v1", openrouter: "https://openrouter.ai/api/v1", anthropic: "https://api.anthropic.com/v1" };
 const keyVariables = { openai_api: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai_compatible: "WORD_REFINER_API_KEY" };
 const editor = byId("refined"), maxBytes = 128 * 1024;
+const review = byId("review"), apply = byId("apply");
+const measure = byId("review-measure"), measuredText = byId("review-measure-text");
 let acceptedText = "", editedSinceRender = false;
+
+function layoutReviewText() {
+  const scrollTop = editor.scrollTop;
+  review.removeAttribute("data-text-above");
+  if (editor.hidden) return;
+  let needsClearance = editor.scrollHeight > editor.clientHeight || Boolean(byId("edit-status").textContent);
+  if (!needsClearance) {
+    // Only the final line can share the fixed button's row. Measure without
+    // inserting a hard break or reserving a column in the actual editor.
+    measure.style.width = `${editor.clientWidth}px`;
+    measuredText.textContent = (editor.value || editor.placeholder) + "\u200b";
+    const fragments = measuredText.getClientRects();
+    const last = fragments[fragments.length - 1];
+    const limit = apply.getBoundingClientRect().left - editor.getBoundingClientRect().left - 4;
+    const left = measure.getBoundingClientRect().left;
+    needsClearance = !last || Array.from(fragments).some((fragment) =>
+      fragment.top === last.top && fragment.right - left > limit);
+    measuredText.textContent = "";
+  }
+  if (needsClearance) {
+    review.setAttribute("data-text-above", "");
+    editor.scrollTop = scrollTop;
+  }
+}
 
 function updateEditor() {
   const ready = state.phase === "ready";
-  const empty = !editor.value.trim();
-  byId("apply").disabled = !ready || pending || empty;
+  apply.disabled = !ready || pending || !editor.value.trim();
   editor.readOnly = !ready || pending;
-  if (ready) byId("status").textContent = empty ? "Enter text before applying."
-    : state.unchanged ? "No changes needed. You can still edit the wording before applying."
-      : "You can edit the wording before applying.";
+  layoutReviewText();
 }
+
+window.addEventListener("resize", layoutReviewText);
 
 editor.addEventListener("input", () => {
   if (state.phase !== "ready" || pending) return;
   if (new TextEncoder().encode(editor.value).length > maxBytes) {
     editor.value = acceptedText;
-    byId("status").textContent = "The edit exceeds the 128 KiB limit. Your previous text has been kept.";
+    byId("edit-status").textContent = "The edit exceeds 128 KiB. Your previous text was kept.";
+    layoutReviewText();
     return;
   }
+  byId("edit-status").textContent = "";
   acceptedText = editor.value; editedSinceRender = true;
   state = { ...state, refined: acceptedText, unchanged: acceptedText === state.original };
   updateEditor();
@@ -165,23 +192,22 @@ async function loadModel(epoch) {
 function render(value) {
   state = value; pending = false;
   const settings = state.phase === "settings";
-  form.hidden = !settings; byId("review").hidden = settings; byId("actions").hidden = settings;
-  byId("original").textContent = state.original || "";
-  editor.value = state.refined || "";
+  const ready = state.phase === "ready";
+  form.hidden = !settings; byId("review").hidden = settings; byId("settings-header").hidden = !settings;
+  editor.hidden = !ready;
+  editor.value = ready ? state.refined || "" : "";
   acceptedText = editor.value; editedSinceRender = false;
-  byId("refined").hidden = state.phase !== "ready";
-  byId("comparison").hidden = !["ready", "failed"].includes(state.phase);
-  byId("comparison").open = state.phase === "failed";
-  byId("apply").hidden = state.phase !== "ready";
-  byId("keep").hidden = !["ready", "failed"].includes(state.phase);
-  for (const id of ["apply", "keep", "cancel", "close", "settings"]) byId(id).disabled = state.phase === "applying";
-  const titles = { refining: "Refining your draft…", ready: "Suggested wording", failed: "Refinement unavailable",
-    applying: "Updating the original input…", welcome: "Refine your next message" };
-  byId("title").textContent = titles[state.phase] || "Review paused";
-  byId("status").textContent = state.phase === "welcome"
-    ? `Focus an input, then press ${state.shortcut || "Ctrl+Alt+R"}.`
-    : state.unchanged ? "No changes needed. Your message already reads clearly." : state.message || "";
-  byId("hint").hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
+  byId("edit-status").textContent = "";
+  byId("apply").hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
+  const messages = {
+    welcome: `Focus an input, then press ${state.shortcut || "Ctrl+Alt+R"}.`,
+    refining: "Refining your draft…",
+    failed: "Refinement unavailable. Your original draft is still in its input.",
+    applying: "Updating the original input…",
+  };
+  const status = byId("review-status");
+  status.hidden = ready;
+  status.textContent = ready ? "" : state.message || messages[state.phase] || "";
   updateEditor();
   if (settings) {
     renderStartup(state.startup);
@@ -200,15 +226,13 @@ function render(value) {
     void loadModel(++settingsEpoch);
     void accountAction("status");
   } else { settingsEpoch++; byId("model-api-key").value = ""; }
-  if (state.phase === "ready") byId("apply").focus();
+  if (ready) editor.focus({ preventScroll: true });
 }
 
-async function decide(action) {
-  if (pending || state.phase === "applying") return;
-  if (action === "apply" && (state.phase !== "ready" || !editor.value.trim())) return;
-  if (!state.id) { await api.dismiss(); return; }
+async function applyRefinement() {
+  if (pending || state.phase !== "ready" || !state.id || !editor.value.trim()) return;
   pending = true; updateEditor();
-  try { await api.decide(state.id, action, action === "apply" && editedSinceRender ? editor.value : undefined); }
+  try { await api.decide(state.id, "apply", editedSinceRender ? editor.value : undefined); }
   finally { pending = false; updateEditor(); }
 }
 
@@ -216,11 +240,8 @@ function runtimeChanged() {
   byId("distribution-label").hidden = form.elements.namedItem("runtime").value !== "wsl";
   form.elements.namedItem("distribution").required = form.elements.namedItem("runtime").value === "wsl";
 }
-byId("apply").addEventListener("click", () => void decide("apply"));
-byId("keep").addEventListener("click", () => void decide("keep"));
-byId("cancel").addEventListener("click", () => void api.dismiss());
+byId("apply").addEventListener("click", () => void applyRefinement());
 byId("close").addEventListener("click", () => void api.dismiss());
-byId("settings").addEventListener("click", () => void api.settings());
 byId("account-signin").addEventListener("click", () => void accountAction("signin", byId("account-profile").value || undefined));
 byId("account-profile").addEventListener("change", () => {
   const id = byId("account-profile").value;
@@ -315,7 +336,7 @@ document.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
   if (event.key === "Escape") { event.preventDefault(); void api.dismiss(); }
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && state.phase === "ready") {
-    event.preventDefault(); void decide("apply");
+    event.preventDefault(); void applyRefinement();
   }
 });
 api.onState(render);

@@ -8,7 +8,7 @@ const { randomUUID } = require("node:crypto");
 const { CompanionSession } = require("./session");
 const { createRefiner, createBackendChecker, defaults, validateConfig, failureMessage } = require("./backend-client");
 const { createWindowsComposer } = require("../../platforms/windows/composer");
-const { placeCard, trustedSender, nativeScope, securePreferences } = require("./window-policy");
+const { REVIEW_SIZE, placeCard, trustedSender, nativeScope, securePreferences } = require("./window-policy");
 const { ChatgptAccount } = require("./chatgpt-account");
 const { ModelSettings, API_PROVIDERS } = require("./model-settings");
 const { LoginStartup, STARTUP_ARG } = require("./login-startup");
@@ -26,9 +26,9 @@ else {
   const root = path.resolve(__dirname, "../../..");
 
   function createWindow() {
-    const result = new BrowserWindow({ width: 480, height: 330, show: false, frame: false, resizable: false,
+    const result = new BrowserWindow({ ...REVIEW_SIZE, show: false, frame: false, resizable: false, transparent: true,
       maximizable: false, fullscreenable: false, alwaysOnTop: true, skipTaskbar: false,
-      title: "Word Refiner", backgroundColor: "#141918",
+      title: "Word Refiner", backgroundColor: "#00000000",
       webPreferences: securePreferences(path.join(__dirname, "preload.js")) });
     result.setMenu(null);
     result.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -49,7 +49,7 @@ else {
     current = state;
     window.webContents.send("companion:state", state);
     if (state.silent || ["suspended", "keep", "cancel", "applied"].includes(state.phase)) { window.hide(); return; }
-    if (state.bounds && ["refining", "ready", "failed"].includes(state.phase)) {
+    if (["refining", "ready", "failed"].includes(state.phase)) {
       let anchor;
       if (state.bounds && Object.values(state.bounds).every(Number.isFinite)) {
         const rect = Object.fromEntries(Object.entries(state.bounds).map(([key, value]) => [key, Math.round(value)]));

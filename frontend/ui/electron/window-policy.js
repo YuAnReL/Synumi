@@ -1,6 +1,8 @@
 "use strict";
 
-function placeCard(anchor, workArea, { width = 480, height = 330, gap = 12 } = {}) {
+const REVIEW_SIZE = Object.freeze({ width: 624, height: 88 });
+
+function placeCard(anchor, workArea, { width = REVIEW_SIZE.width, height = REVIEW_SIZE.height, gap = 12 } = {}) {
   width = Math.min(width, workArea.width); height = Math.min(height, workArea.height);
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
   const x = anchor ? anchor.x + anchor.width - width : workArea.x + (workArea.width - width) / 2;
@@ -25,4 +27,4 @@ function securePreferences(preload) {
   return { preload, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true };
 }
 
-module.exports = { placeCard, trustedSender, nativeScope, securePreferences };
+module.exports = { REVIEW_SIZE, placeCard, trustedSender, nativeScope, securePreferences };

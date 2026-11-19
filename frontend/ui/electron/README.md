@@ -2,9 +2,9 @@
 
 This is the selected frontend for Word Refiner. It runs independently of VS Code, registers a refinement shortcut, and opens a floating review card near your focused input. It reuses the Python backend. There is no separate drafting box.
 
-On Windows, focus an editable text input, press **Ctrl+Alt+R**, review the suggestion, and choose **Apply refinement**, **Keep original**, or **Cancel**. Apply updates that original input. **Send it yourself from its app when ready.** Enter and Send are not intercepted, so you can send without using Word Refiner. The shortcut remains configurable.
+On Windows, focus an editable text input and press **Ctrl+Alt+R**. The shortcut opens a single box with the editable suggestion and its round **Apply refinement** (↵) button. Apply updates the original input. **Send it yourself from its app when ready.** The shortcut remains configurable.
 
-The suggested wording is an editable text box. Make any final changes there, then choose **Apply refinement** or press **Ctrl+Enter** (**Cmd+Enter** on macOS). Plain Enter adds a new line. Manual edits stay local, survive hiding and restoring the same review, and do not call the model again. Empty text cannot be applied; the existing 128 KiB limit also applies to edits. Keep original and Cancel leave the source draft unchanged. See [editable refinement notes](../../../docs/2026-10-18-editable-refinement.md).
+Make any final changes in the box, then click ↵ or press **Ctrl+Enter** (**Cmd+Enter** on macOS). Plain Enter in the editor adds a new line. Press **Esc** with the review focused to close it and keep the original draft. Manual edits stay local, survive hiding and restoring the same review, and do not call the model again. Apply requires text within the 128 KiB limit. See [editable refinement notes](../../../docs/2026-10-18-editable-refinement.md).
 
 Switching to another window hides the card and keeps the pending refinement for up to its original five-minute expiry. An in-progress model request continues once. Return to the original application window to restore the same review after its input text, context, and destination are verified again. Finishing or restoring a suggestion does not take keyboard focus. Changes or expiry while hidden quietly end the old review; press the shortcut for a fresh review. Only one review is pending at a time, and a hidden review cannot apply text.
 
@@ -24,6 +24,8 @@ npm --prefix frontend/ui/electron start
 Run those commands on the machine where you type prompts. For a Windows composer, use a **Windows terminal** in the Windows checkout; running Linux Electron in WSLg does not provide a native Windows companion window. The same checkout can keep its Python backend in WSL.
 
 The app opens **Settings** on first launch and then stays in the tray. Automatic startup is off by default. The tray menu provides Settings, usage instructions, and Quit. Closing the card cancels the review and keeps the app running. Settings are stored in Electron's user-data directory as `companion.json`; the default model file is `provider.json` in the same directory. The app does not modify Codex settings or install hooks.
+
+The review card uses a cool white background, a rainbow outline around the suggestion editor, and a clear glass Apply button. Settings uses an oat-white background and honey-gold primary buttons.
 
 Settings has two tabs. **Model provider** selects **ChatGPT account**, **OpenAI API**, **OpenRouter**, **OpenAI compatible**, or **Claude / Anthropic compatible**, with model ID and the relevant account, Base URL and API key controls. **Save provider** writes only model/provider settings. It does not change the shortcut or refinement preferences. A working Python/backend setup is needed to load and save the model file, for native and WSL configurations alike.
 
