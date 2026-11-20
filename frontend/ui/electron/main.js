@@ -16,13 +16,15 @@ const { LoginStartup, STARTUP_ARG } = require("./login-startup");
 app.setName("Word Refiner");
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 else {
-  let window, tray, session, config, configFile, current = { phase: "welcome" }, registered, quitting = false, saving = false, checking;
+  let window, tray, trayWindow, session, config, configFile, current = { phase: "welcome" }, registered, quitting = false, saving = false, checking;
   let account, modelSettings;
   const startup = new LoginStartup({ app });
   const refiner = (value) => createRefiner(value, { getAuthorization: (options) => API_PROVIDERS.has(options.provider)
     ? modelSettings.authorization(options) : account.authorization(options) });
   const viewFile = path.join(__dirname, "renderer/index.html");
   const viewUrl = pathToFileURL(viewFile).href;
+  const trayFile = path.join(__dirname, "renderer/tray.html");
+  const trayUrl = pathToFileURL(trayFile).href;
   const root = path.resolve(__dirname, "../../..");
 
   function createWindow() {
@@ -73,8 +75,40 @@ else {
     show({ phase: "settings", config, startup: startup.status(), message: "" });
   }
 
+  function openHelp() {
+    if (!session.active) show({ phase: "welcome", shortcut: registered });
+  }
+
+  function openTrayMenu(anchor, nativeMenu) {
+    if (trayWindow?.isVisible()) { trayWindow.close(); return; }
+    if (trayWindow) return;
+    const cursor = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursor);
+    const bounds = anchor?.width && anchor?.height ? anchor : { ...cursor, width: 0, height: 0 };
+    const placement = placeCard(bounds, display.workArea, { width: 230, height: 152, gap: 5 });
+    const menu = new BrowserWindow({ ...placement,
+      show: false, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false,
+      maximizable: false, fullscreenable: false, backgroundColor: "#00000000", title: "Word Refiner tray",
+      webPreferences: securePreferences(path.join(__dirname, "tray-preload.js")) });
+    trayWindow = menu;
+    menu.setMenu(null);
+    menu.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    menu.webContents.on("will-navigate", (event) => event.preventDefault());
+    menu.webContents.on("will-attach-webview", (event) => event.preventDefault());
+    menu.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    menu.webContents.session.setPermissionCheckHandler(() => false);
+    menu.webContents.on("render-process-gone", () => menu.close());
+    menu.on("blur", () => menu.close());
+    menu.on("closed", () => { if (trayWindow === menu) trayWindow = undefined; });
+    void menu.loadFile(trayFile).then(() => {
+      if (!menu.isDestroyed()) menu.show();
+    }, () => {
+      if (!menu.isDestroyed()) { menu.close(); tray.popUpContextMenu(nativeMenu); }
+    });
+  }
+
   function register(shortcut) {
-    try { return globalShortcut.register(shortcut, () => { if (!saving) void session.start(); }); }
+    try { return globalShortcut.register(shortcut, () => { if (!saving && !trayWindow?.isFocused()) void session.start(); }); }
     catch { return false; }
   }
 
@@ -246,11 +280,23 @@ else {
     await window.loadFile(viewFile);
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "assets/tray.png")));
     tray.setToolTip("Word Refiner");
-    tray.setContextMenu(Menu.buildFromTemplate([
+    const trayMenu = Menu.buildFromTemplate([
       { label: "Settings…", click: openSettings },
-      { label: "How to refine", click: () => { if (!session.active) show({ phase: "welcome", shortcut: registered }); } },
+      { label: "How to refine", click: openHelp },
       { type: "separator" }, { label: "Quit", click: () => app.quit() },
-    ]));
+    ]);
+    if (process.platform === "win32") {
+      tray.on("right-click", (_event, bounds) => openTrayMenu(bounds, trayMenu));
+      ipcMain.handle("companion:tray-action", (event, action) => {
+        if (!trustedSender(event, trayWindow, trayUrl)) throw new Error("untrusted_sender");
+        if (!["settings", "help", "quit", "dismiss"].includes(action)) return false;
+        trayWindow.close();
+        if (action === "settings") openSettings();
+        if (action === "help") openHelp();
+        if (action === "quit") app.quit();
+        return true;
+      });
+    } else tray.setContextMenu(trayMenu);
     tray.on("click", () => {
       if (session.active) {
         const job = session.active;

@@ -2,9 +2,9 @@
 
 This is the selected frontend for Word Refiner. It runs independently of VS Code, registers a refinement shortcut, and opens a floating review card near your focused input. It reuses the Python backend. There is no separate drafting box.
 
-On Windows, focus an editable text input and press **Ctrl+Alt+R**. The shortcut opens a single box with the editable suggestion and its round **Apply refinement** (↵) button. Apply updates the original input. **Send it yourself from its app when ready.** The shortcut remains configurable.
+On Windows, focus an editable text input and press **Ctrl+Alt+R**. The shortcut opens a single box with the editable suggestion and a glass **Apply refinement** button occupying the right column. A kite marks the Apply button. Apply updates the original input. **Send it yourself from its app when ready.** The shortcut remains configurable.
 
-Make any final changes in the box, then click ↵ or press **Ctrl+Enter** (**Cmd+Enter** on macOS). Plain Enter in the editor adds a new line. Press **Esc** with the review focused to close it and keep the original draft. Manual edits stay local, survive hiding and restoring the same review, and do not call the model again. Apply requires text within the 128 KiB limit. See [editable refinement notes](../../../docs/2026-10-18-editable-refinement.md).
+Make any final changes in the box, then click the kite button or press **Ctrl+Enter** (**Cmd+Enter** on macOS). Plain Enter in the editor adds a new line. Press **Esc** with the review focused to close it and keep the original draft. Manual edits stay local, survive hiding and restoring the same review, and do not call the model again. Apply requires text within the 128 KiB limit. See [editable refinement notes](../../../docs/2026-10-18-editable-refinement.md).
 
 Switching to another window hides the card and keeps the pending refinement for up to its original five-minute expiry. An in-progress model request continues once. Return to the original application window to restore the same review after its input text, context, and destination are verified again. Finishing or restoring a suggestion does not take keyboard focus. Changes or expiry while hidden quietly end the old review; press the shortcut for a fresh review. Only one review is pending at a time, and a hidden review cannot apply text.
 
@@ -23,9 +23,9 @@ npm --prefix frontend/ui/electron start
 
 Run those commands on the machine where you type prompts. For a Windows composer, use a **Windows terminal** in the Windows checkout; running Linux Electron in WSLg does not provide a native Windows companion window. The same checkout can keep its Python backend in WSL.
 
-The app opens **Settings** on first launch and then stays in the tray. Automatic startup is off by default. The tray menu provides Settings, usage instructions, and Quit. Closing the card cancels the review and keeps the app running. Settings are stored in Electron's user-data directory as `companion.json`; the default model file is `provider.json` in the same directory. The app does not modify Codex settings or install hooks.
+The app opens **Settings** on first launch and then stays in the tray. Automatic startup is off by default. On Windows, right-click the tray icon to open the glass menu with **Settings…**, **How to refine**, and **Quit**. The help card shows the current shortcut. Closing the card cancels the review and keeps the app running. Settings are stored in Electron's user-data directory as `companion.json`; the default model file is `provider.json` in the same directory. The app does not modify Codex settings or install hooks.
 
-The review card uses a cool white background, a rainbow outline around the suggestion editor, and a clear glass Apply button. Settings uses an oat-white background and honey-gold primary buttons.
+Review, Settings, shortcut help, and the Windows tray menu use the same cool white surface and fine rainbow border. Settings keeps the stronger color on the selected tab and Save button.
 
 Settings has two tabs. **Model provider** selects **ChatGPT account**, **OpenAI API**, **OpenRouter**, **OpenAI compatible**, or **Claude / Anthropic compatible**, with model ID and the relevant account, Base URL and API key controls. **Save provider** writes only model/provider settings. It does not change the shortcut or refinement preferences. A working Python/backend setup is needed to load and save the model file, for native and WSL configurations alike.
 

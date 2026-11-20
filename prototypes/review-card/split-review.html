@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Word Refiner — Split Review</title>
+  <style>body { margin: 0; background: #f7f7f9; }</style>
+</head>
+<body>
+<section id="split-review-design" aria-label="Split review design">
+  <div class="review-mockup">
+    <p lang="en">Could you help me simplify this function while keeping the behavior the same?</p>
+    <button type="button" aria-label="Apply refinement">
+      <span class="apply-kite" aria-hidden="true"></span>
+    </button>
+  </div>
+  <svg class="optics" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs></defs>
+  </svg>
+</section>
+
+<style>
+  #split-review-design {
+    display: grid;
+    place-items: center;
+    padding: 24px 12px;
+  }
+  #split-review-design .review-mockup {
+    --action-width: clamp(48px, 12%, 74px);
+    --frame-spectrum: conic-gradient(#3195f4, #5867ef 60deg, #c045e0 85deg, #e346cf 102deg,
+      #e9ac67 128deg, #e8db4a 177deg, #a7df71 235deg, #1bcbbd 265deg, #3279ec 297deg,
+      #35c4e1 332deg, #3195f4);
+    position: relative;
+    isolation: isolate;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--action-width);
+    width: min(100%, 624px);
+    min-height: 88px;
+    overflow: hidden;
+    border-radius: 18px;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(125deg, #fcfdff, #fff 70%, #fdfbff) padding-box,
+      var(--frame-spectrum) border-box;
+    color: #20212a;
+    font: 400 18px/24px "Segoe UI", system-ui, sans-serif;
+  }
+  #split-review-design .review-mockup::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    pointer-events: none;
+    background: var(--frame-spectrum);
+    clip-path: inset(0 calc(var(--action-width) - 1px) 0 calc(100% - var(--action-width)));
+    mask-image: linear-gradient(#000, #0008 13%, #0003 38% 62%, #0008 87%, #000);
+  }
+  #split-review-design .optics { position: absolute; }
+  #split-review-design p {
+    align-self: center;
+    margin: 0;
+    padding: 11px 15px 12px 18px;
+    overflow-wrap: anywhere;
+  }
+  #split-review-design button {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    border: 0;
+    border-inline-start: 1px solid #b7bfce;
+    border-radius: 0 17px 17px 0;
+    color: #17171d;
+    background: rgb(255 255 255 / 14%);
+    backdrop-filter: blur(2px) saturate(1.8) brightness(1.06) var(--rim-filter, contrast(1));
+    box-shadow: inset -1.5px -1.5px 1px -1px #ffffff8c, inset -.5px 0 0 #ffffff66,
+      inset -2px -3px 7px #a1adc219;
+  }
+  #split-review-design button[data-lens-ready] {
+    --rim-filter: url(#split-review-rim-lens);
+  }
+  #split-review-design button::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background:
+      radial-gradient(ellipse 48% 59% at 108% 65%, #a5b4c82e, #bbc5d518 52%, transparent) content-box,
+      radial-gradient(ellipse 64% 24% at 56% 106%, #a0aec745, #a9b4c720 52%, transparent) content-box;
+  }
+  #split-review-design button:focus-visible { outline-offset: -4px; }
+  #split-review-design button:active { background-color: rgb(255 255 255 / 28%); }
+  #split-review-design .apply-kite {
+    position: relative;
+    z-index: 1;
+    width: 28px;
+    height: 26px;
+  }
+  #split-review-design .apply-kite::before,
+  #split-review-design .apply-kite::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  #split-review-design .apply-kite::before {
+    background: linear-gradient(145deg, #646678 12%, #545969 66%);
+    clip-path: path(evenodd,
+      "M16.54 2.18 Q17.09 1.96 17.49 2.4 L23.62 8.92 Q24.03 9.39 23.52 9.79 L12.1 18.65 Q11.55 19.07 11.23 18.43 L5.56 7.29 Q5.26 6.66 5.92 6.41 Z M16.02 3.76 L7.85 7.04 Q11.35 6.62 14.97 7.03 Z M17.21 3.99 L16.23 7.19 Q18.79 7.62 21.52 8.52 Z M7.3 8.3 L11.61 16.8 L14.6 8.14 Q10.96 7.7 7.3 8.3 Z M15.84 8.33 L12.96 16.34 L21.62 9.63 Q18.84 8.72 15.84 8.33 Z"
+    );
+  }
+  #split-review-design .apply-kite::after {
+    background: #727489;
+    clip-path: path(
+      "M11.12 17.86 Q11.81 17.61 12.17 18.25 C13.41 20.89 11.79 22.23 9.16 21.44 C7.37 20.91 6.28 21.68 5.64 23.15 A.62 .62 0 0 1 4.5 22.66 C5.35 20.68 7.02 19.51 9.52 20.25 C11.24 20.76 11.86 20.29 11.06 18.69 Q10.8 18.18 11.12 17.86 Z"
+    );
+  }
+</style>
+
+<script>
+(() => {
+  const root = document.getElementById("split-review-design");
+  const button = root.querySelector("button");
+  const defs = root.querySelector("defs");
+  if (!CSS.supports("backdrop-filter", "url(#split-review-rim-lens)")) return;
+  const svg = "http://www.w3.org/2000/svg";
+  function node(tag, attributes) {
+    const element = document.createElementNS(svg, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    return element;
+  }
+
+  function rimMap(width, height, radius, rim) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    const pixels = context.createImageData(width, height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const left = x + .5, top = y + .5;
+        const right = width - left, bottom = height - top;
+        let distance = Math.min(left, right, top, bottom);
+        let nx = distance === left ? 1 : distance === right ? -1 : 0;
+        let ny = nx ? 0 : distance === top ? 1 : -1;
+        if (right < radius && Math.min(top, bottom) < radius) {
+          const dx = radius - right;
+          const dy = top < radius ? top - radius : radius - bottom;
+          const length = Math.hypot(dx, dy);
+          distance = radius - length;
+          nx = -dx / length;
+          ny = -dy / length;
+        }
+        const amount = Math.max(0, 1 - Math.max(0, distance) / rim) ** 2.6;
+        const index = 4 * (y * width + x);
+        pixels.data[index] = 128 + 127 * nx * amount;
+        pixels.data[index + 1] = 128 + 127 * ny * amount;
+        pixels.data[index + 2] = 128;
+        pixels.data[index + 3] = 255;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL("image/png");
+  }
+
+  let dimensions = "";
+  new ResizeObserver(async () => {
+    const width = Math.round(button.offsetWidth), height = Math.round(button.offsetHeight);
+    const key = width + "x" + height;
+    if (Math.min(width, height) < 32 || key === dimensions) return;
+    dimensions = key;
+    button.removeAttribute("data-lens-ready");
+    const rim = Math.min(44, Math.min(width, height) / 3.5);
+    const map = rimMap(width, height, 17, rim);
+    if (!map) return;
+    const image = new Image();
+    image.src = map;
+    try { await image.decode(); } catch { return; }
+    if (key !== dimensions) return;
+
+    const filter = node("filter", { id: "split-review-rim-lens", x: 0, y: 0, width, height,
+      filterUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
+    filter.append(node("feImage", { href: map, x: 0, y: 0, width, height, preserveAspectRatio: "none", result: "rim" }));
+    const channels = [
+      ["red", 1.1, "1 0 0 0 0   0 0 0 0 0   0 0 0 0 0   0 0 0 1 0"],
+      ["green", 1, "0 0 0 0 0   0 1 0 0 0   0 0 0 0 0   0 0 0 1 0"],
+      ["blue", .9, "0 0 0 0 0   0 0 0 0 0   0 0 1 0 0   0 0 0 1 0"],
+    ];
+    for (const [color, factor, values] of channels) {
+      filter.append(
+        node("feDisplacementMap", { in: "SourceGraphic", in2: "rim", scale: 2.2 * rim * factor,
+          xChannelSelector: "R", yChannelSelector: "G", result: color + "Bend" }),
+        node("feColorMatrix", { in: color + "Bend", type: "matrix", values, result: color }),
+      );
+    }
+    filter.append(node("feBlend", { in: "red", in2: "green", mode: "screen", result: "redGreen" }),
+      node("feBlend", { in: "redGreen", in2: "blue", mode: "screen" }));
+    defs.replaceChildren(filter);
+    button.setAttribute("data-lens-ready", "");
+  }).observe(button);
+})();
+</script>
+</body>
+</html>

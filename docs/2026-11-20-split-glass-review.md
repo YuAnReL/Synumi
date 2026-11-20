@@ -1,0 +1,9 @@
+# Split glass Review
+
+The approved [standalone design](../prototypes/review-card/split-review.html) gives Apply the full height of the right column. A gray line-art kite marks the action. The separator meets the outer frame in matching colors at both ends and softens toward the middle. The button keeps the clear glass and subtle right-edge shading from the draft without the two left-corner glints.
+
+The shared renderer uses a two-column grid. Review text wraps within the left column and scrolls when it exceeds the two visible lines. The right column ranges from 48 to 74 logical pixels wide. Apply writes the approved text to the verified input and leaves it unsent. The keyboard shortcuts, error states, and explicit approval rules still apply. Existing settings and stored reviews require no migration.
+
+The frame and separator share a conic gradient. The filter uses a local 74 × 86 RGB displacement map with red encoding horizontal displacement and green encoding vertical displacement. The map is neutral in the center and tapers inward from the edges. The same asset is packaged by Electron and staged by Tauri. The renderer loads it under the existing local-only image policy. If the map is unavailable, the button retains its CSS glass styling. Forced-colors mode uses system colors for the frame, divider, and kite.
+
+Validation covered 52 Electron Node tests, the native Windows Electron renderer test, and the Tauri bridge test. The renderer test checked layout at multiple widths, long-text scrolling, full-column hit testing, explicit Apply and dismissal, and a pixel comparison against a synthetic striped backdrop to check refraction. A separate Windows WebView2 test opened the staged Tauri resources and confirmed that Apply produced one synthetic review decision. The tests used synthetic drafts. They did not exercise a linked Tauri executable or a live editor writeback.

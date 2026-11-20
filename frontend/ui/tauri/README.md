@@ -1,6 +1,6 @@
 # Word Refiner Tauri preview
 
-The preview uses the shared review interface, Windows focused-input connector, and Python provider worker. It starts in the tray and creates a WebView2 window when showing a review or help. **Ctrl+Alt+R** captures a draft and opens a single box. Edit the suggestion and click the round **Apply refinement** (↵) button or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
+The preview uses the shared review interface, Windows focused-input connector, and Python provider worker. Right-click its tray icon to open the glass menu with **How to refine** and **Quit**. **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the kite button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
 The preview reads an explicitly selected API configuration from disk and the provider key from the environment. It uses a separate app identifier and keeps the existing Electron account and API key stores out of its configuration. The Electron app currently provides ChatGPT sign-in, saved API keys, Settings, customizable shortcuts, startup registration, WSL backend configuration, and the portable distribution.
 

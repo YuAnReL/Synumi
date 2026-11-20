@@ -14,7 +14,7 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "word-refiner-host-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const routes = new Map(), shortcuts = new Map(), windows = [];
-  let tray, exit, checkedConfig, session;
+  let tray, exit, checkedConfig, session, quitCount = 0, captures = 0;
   class Window extends EventEmitter {
     constructor(options) {
       super(); this.options = options; windows.push(this);
@@ -23,17 +23,20 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
         session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } });
     }
     isDestroyed() { return false; }
+    isVisible() { return Boolean(this.visible); }
+    isFocused() { return Boolean(this.focused); }
     getNativeWindowHandle() { return Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]); }
     setMenu() {} setBounds(value) { this.bounds = value; }
     show() { this.visible = true; this.focused = true; }
     showInactive() { this.visible = true; }
     hide() { this.visible = false; this.focused = false; }
     focus() { this.focused = true; }
+    close() { this.hide(); this.emit("closed"); }
     async loadFile(file) { this.webContents.mainFrame.url = pathToFileURL(file).href; }
   }
   const app = new EventEmitter();
   Object.assign(app, { setName() {}, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
-    getPath: () => directory, exit: (code) => { exit = code; }, quit() {} });
+    getPath: () => directory, exit: (code) => { exit = code; }, quit() { quitCount++; } });
   const electron = { app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => routes.set(name, fn) },
     Tray: class extends EventEmitter { constructor() { super(); tray = this; } setToolTip() {} setContextMenu() {} destroy() {} },
     Menu: { buildFromTemplate: (items) => items }, nativeImage: { createFromPath: () => ({}) },
@@ -48,10 +51,12 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
       ...localRequire(name), createBackendChecker: (value) => async () => {
         checkedConfig = value; return { ok: false, reason: "python_unavailable", message: "Synthetic Python failure" };
       },
+    } : name === "../../platforms/windows/composer" ? {
+      createWindowsComposer: () => ({ async capture() { captures++; throw new Error("unsupported_platform"); } }),
     } : name === "./session" ? { CompanionSession: class extends localRequire(name).CompanionSession {
       constructor(options) { super(options); session = this; }
     } } : localRequire(name), __dirname: path.dirname(filename),
-    process: { platform: "linux", pid: process.pid }, AbortController,
+    process: { platform: "win32", pid: process.pid }, AbortController,
   }, { filename });
   for (let i = 0; i < 100 && !tray && exit === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(exit, undefined); assert.ok(tray);
@@ -67,7 +72,7 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
   assert.throws(() => routes.get("companion:startup")({ sender: {}, senderFrame: event.senderFrame }, { enabled: true }), /untrusted_sender/);
   assert.equal(routes.get("companion:startup")(event, { enabled: "true" }).ok, false);
   assert.equal(routes.get("companion:startup")(event, { enabled: true, path: "arbitrary.exe" }).ok, false);
-  assert.equal(routes.get("companion:startup")(event, { enabled: true }).ok, false, "Linux cannot register a Windows login item.");
+  assert.equal(routes.get("companion:startup")(event, { enabled: true }).ok, false, "Development runs cannot register a Windows login item.");
   assert.equal((await routes.get("companion:account")(event, { action: "status" })).account.connected, false);
   assert.equal(JSON.parse(await fs.readFile(path.join(directory, "provider.json"), "utf8")).provider, "openai_chatgpt");
   const save = routes.get("companion:save"), original = initial.config;
@@ -123,4 +128,33 @@ test("standalone host opens setup, authenticates IPC, wires the shortcut, and sa
   assert.equal(routes.get("companion:state")(event).phase, "suspended");
   assert.equal(routes.get("companion:state")(event).refined, undefined);
   session.active = null;
+  const trayAction = routes.get("companion:tray-action");
+  const openTray = async () => {
+    tray.emit("right-click", {}, { x: 1175, y: 700, width: 24, height: 20 });
+    await new Promise(setImmediate);
+    const menu = windows.at(-1);
+    assert.notEqual(menu, window);
+    assert.equal(menu.visible, true);
+    assert.equal(menu.options.height, 152);
+    return { menu, sender: { sender: menu.webContents, senderFrame: menu.webContents.mainFrame } };
+  };
+  let popup = await openTray();
+  const capturesBeforeTray = captures;
+  shortcuts.get(next.shortcut)();
+  assert.equal(captures, capturesBeforeTray, "The tray menu cannot become a refinement target.");
+  assert.throws(() => trayAction(event, "quit"), /untrusted_sender/);
+  assert.equal(trayAction(popup.sender, "unknown"), false);
+  assert.equal(trayAction(popup.sender, "help"), true);
+  assert.equal(window.webContents.lastState.phase, "welcome");
+  assert.equal(window.webContents.lastState.shortcut, next.shortcut);
+  assert.equal(popup.menu.visible, false);
+  popup = await openTray();
+  popup.menu.emit("blur");
+  assert.equal(popup.menu.visible, false);
+  popup = await openTray();
+  assert.equal(trayAction(popup.sender, "settings"), true);
+  assert.equal(window.webContents.lastState.phase, "settings");
+  popup = await openTray();
+  assert.equal(trayAction(popup.sender, "quit"), true);
+  assert.equal(quitCount, 1);
 });

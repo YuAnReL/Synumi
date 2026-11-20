@@ -32,7 +32,8 @@ async function main() {
       "frontend/shared/json-process.js", "frontend/platforms/windows/composer.js", "frontend/platforms/windows/composer.ps1",
       "frontend/platforms/windows/focused-input.ps1",
       ...["main.js", "preload.js", "session.js", "backend-client.js", "chatgpt-account.js", "model-settings.js", "login-startup.js", "window-policy.js", "assets/tray.png",
-        "renderer/index.html", "renderer/style.css", "renderer/renderer.js"].map((file) => `frontend/ui/electron/${file}`),
+        "tray-preload.js", "renderer/tray.html", "renderer/tray.js", "renderer/index.html", "renderer/style.css",
+        "renderer/renderer.js", "renderer/review-rim.png"].map((file) => `frontend/ui/electron/${file}`),
     ];
     for (const file of assets) {
       const target = path.join(stage, file); await fs.mkdir(path.dirname(target), { recursive: true });

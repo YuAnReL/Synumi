@@ -11,49 +11,26 @@ const apiProviders = ["openai_api", "openrouter", "openai_compatible", "anthropi
 const baseUrls = { openai_api: "https://api.openai.com/v1", openrouter: "https://openrouter.ai/api/v1", anthropic: "https://api.anthropic.com/v1" };
 const keyVariables = { openai_api: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai_compatible: "WORD_REFINER_API_KEY" };
 const editor = byId("refined"), maxBytes = 128 * 1024;
-const review = byId("review"), apply = byId("apply");
-const measure = byId("review-measure"), measuredText = byId("review-measure-text");
+const apply = byId("apply");
 let acceptedText = "", editedSinceRender = false;
 
-function layoutReviewText() {
-  const scrollTop = editor.scrollTop;
-  review.removeAttribute("data-text-above");
-  if (editor.hidden) return;
-  let needsClearance = editor.scrollHeight > editor.clientHeight || Boolean(byId("edit-status").textContent);
-  if (!needsClearance) {
-    // Only the final line can share the fixed button's row. Measure without
-    // inserting a hard break or reserving a column in the actual editor.
-    measure.style.width = `${editor.clientWidth}px`;
-    measuredText.textContent = (editor.value || editor.placeholder) + "\u200b";
-    const fragments = measuredText.getClientRects();
-    const last = fragments[fragments.length - 1];
-    const limit = apply.getBoundingClientRect().left - editor.getBoundingClientRect().left - 4;
-    const left = measure.getBoundingClientRect().left;
-    needsClearance = !last || Array.from(fragments).some((fragment) =>
-      fragment.top === last.top && fragment.right - left > limit);
-    measuredText.textContent = "";
-  }
-  if (needsClearance) {
-    review.setAttribute("data-text-above", "");
-    editor.scrollTop = scrollTop;
-  }
+if (CSS.supports("backdrop-filter", "url(#review-rim-lens)")) {
+  const rim = new Image();
+  rim.src = document.querySelector("#review-rim-lens feImage").getAttribute("href");
+  void rim.decode().then(() => apply.setAttribute("data-lens-ready", ""), () => {});
 }
 
 function updateEditor() {
   const ready = state.phase === "ready";
   apply.disabled = !ready || pending || !editor.value.trim();
   editor.readOnly = !ready || pending;
-  layoutReviewText();
 }
-
-window.addEventListener("resize", layoutReviewText);
 
 editor.addEventListener("input", () => {
   if (state.phase !== "ready" || pending) return;
   if (new TextEncoder().encode(editor.value).length > maxBytes) {
     editor.value = acceptedText;
     byId("edit-status").textContent = "The edit exceeds 128 KiB. Your previous text was kept.";
-    layoutReviewText();
     return;
   }
   byId("edit-status").textContent = "";
@@ -192,15 +169,26 @@ async function loadModel(epoch) {
 function render(value) {
   state = value; pending = false;
   const settings = state.phase === "settings";
+  const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
-  form.hidden = !settings; byId("review").hidden = settings; byId("settings-header").hidden = !settings;
+  form.hidden = !settings; byId("review").hidden = settings || guide; byId("settings-header").hidden = !settings;
+  byId("shortcut-guide").hidden = !guide;
+  if (guide) {
+    const primary = /Mac/i.test(navigator.platform) ? "Cmd" : "Ctrl";
+    const names = { CommandOrControl: primary, CmdOrCtrl: primary, Control: "Ctrl", Command: "Cmd" };
+    const keys = (state.shortcut || "Ctrl+Alt+R").match(/[^+]+|\+$/g) || [];
+    byId("shortcut-keys").replaceChildren(...keys.map((key) => {
+      const cap = document.createElement("kbd");
+      cap.textContent = Object.hasOwn(names, key) ? names[key] : key;
+      return cap;
+    }));
+  }
   editor.hidden = !ready;
   editor.value = ready ? state.refined || "" : "";
   acceptedText = editor.value; editedSinceRender = false;
   byId("edit-status").textContent = "";
   byId("apply").hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
   const messages = {
-    welcome: `Focus an input, then press ${state.shortcut || "Ctrl+Alt+R"}.`,
     refining: "Refining your draft…",
     failed: "Refinement unavailable. Your original draft is still in its input.",
     applying: "Updating the original input…",

@@ -14,7 +14,7 @@ const { REVIEW_SIZE, securePreferences, trustedSender } = require("./window-poli
 const userData = syncFs.mkdtempSync(path.join(os.tmpdir(), "word-refiner-ui-test-"));
 app.setPath("userData", userData);
 const file = path.join(__dirname, "renderer/index.html"), url = pathToFileURL(file).href;
-let window, other, state = { id: "synthetic-review", phase: "ready", original: "Can you helps me?",
+let window, other, trayWindow, state = { id: "synthetic-review", phase: "ready", original: "Can you helps me?",
   refined: "Can you help me? <img src=x onerror=alert(1)>" }, decisions = [];
 let errors = 0, checkedConfig, saved, edits = [];
 let connected = false, modelSaves = [];
@@ -44,28 +44,34 @@ function reviewLayout() {
   return window.webContents.executeJavaScript(`(() => {
     const editor = document.getElementById('refined');
     const review = document.getElementById('review');
+    const apply = document.getElementById('apply');
     return {
       review: review.getBoundingClientRect().toJSON(),
-      textAbove: review.hasAttribute('data-text-above'),
       editor: editor.getBoundingClientRect().toJSON(),
       editorHeight: editor.clientHeight,
       editorScrollHeight: editor.scrollHeight,
       lineHeight: parseFloat(getComputedStyle(editor).lineHeight),
-      apply: document.getElementById('apply').getBoundingClientRect().toJSON(),
-      lensWidth: document.querySelector('.glass-lens').getBoundingClientRect().width,
+      apply: apply.getBoundingClientRect().toJSON(),
+      kite: apply.querySelector('.apply-kite').getBoundingClientRect().toJSON(),
       scrollWidth: document.documentElement.scrollWidth
     };
   })()`);
 }
 
-function assertFixedApply(layout) {
-  assert.equal(layout.review.right - layout.apply.right, 11, "Apply stays against the right edge.");
-  assert.equal(layout.review.bottom - layout.apply.bottom, 18, "Apply stays at the same height.");
+function assertSplitApply({ review, editor, apply, kite }) {
+  assert.equal(apply.right, review.right - 1, "Apply reaches the inside edge of the frame.");
+  assert.equal(apply.top, review.top + 1, "Apply starts at the top of the glass.");
+  assert.equal(apply.bottom, review.bottom - 1, "Apply fills the entire height.");
+  assert.equal(editor.right, apply.left, "Text wraps in the left column.");
+  assert.ok(Math.abs((kite.left + kite.right) / 2 - (apply.left + apply.right) / 2) <= 1);
+  assert.equal((kite.top + kite.bottom) / 2, (apply.top + apply.bottom) / 2);
 }
 
 async function screenshot(directory, filename) {
   await window.webContents.executeJavaScript("Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), new Promise((_, reject) => setTimeout(() => reject(new Error('Owned test window could not paint')), 5000))])");
-  await fs.writeFile(path.join(directory, filename), (await window.capturePage(undefined, { stayHidden: true })).toPNG());
+  const image = await window.capturePage(undefined, { stayHidden: true });
+  await fs.writeFile(path.join(directory, filename), image.toPNG());
+  return image;
 }
 
 app.whenReady().then(async () => {
@@ -117,17 +123,14 @@ app.whenReady().then(async () => {
     .filter(element => element.checkVisibility()).map(element => element.id)`),
     ["review", "refined", "apply"], "Review shows a single box with the editor and Apply.");
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('review-status').hidden"), true);
-  assertFixedApply(await reviewLayout());
+  assertSplitApply(await reviewLayout());
   window.setSize(320, REVIEW_SIZE.height);
   await waitFor("innerWidth === 320");
   const narrow = await reviewLayout();
-  assertFixedApply(narrow);
+  assertSplitApply(narrow);
   assert.ok(narrow.review.width === 320 && narrow.review.height === REVIEW_SIZE.height &&
-    narrow.apply.width === 44 && narrow.lensWidth < narrow.apply.width &&
-    narrow.apply.top >= narrow.review.top &&
-    narrow.apply.bottom <= narrow.review.bottom && narrow.apply.right <= narrow.review.right &&
-    narrow.scrollWidth <= 320, `Apply must stay visible in a narrow review: ${JSON.stringify(narrow)}`);
-  await window.webContents.executeJavaScript("document.getElementById('apply').click()");
+    narrow.apply.width === 48 && narrow.scrollWidth <= 320, `Apply must stay visible in a narrow review: ${JSON.stringify(narrow)}`);
+  await window.webContents.executeJavaScript(`document.elementFromPoint(${narrow.apply.left + 8}, ${narrow.apply.top + 5}).click()`);
   window.setSize(REVIEW_SIZE.width, REVIEW_SIZE.height);
   await waitFor("document.getElementById('apply').hidden === false");
   await waitUntil(() => decisions.length === 1);
@@ -300,18 +303,59 @@ app.whenReady().then(async () => {
   assert.equal(await window.webContents.executeJavaScript("document.getElementById('startup-status').textContent.includes('unavailable')"), true);
   assert.equal(startupCalls.length, 3, "An unavailable startup control must not write anything.");
   window.setSize(REVIEW_SIZE.width, REVIEW_SIZE.height);
+  await publish({ phase: "welcome", shortcut: "Control+Shift+Alt+R" });
+  await waitFor("!document.getElementById('shortcut-guide').hidden");
+  assert.deepEqual(await window.webContents.executeJavaScript("[...document.querySelectorAll('#shortcut-keys kbd')].map(key => key.textContent)"),
+    ["Ctrl", "Shift", "Alt", "R"]);
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('review').hidden"), true);
+  await screenshot(output, "shortcut-guide.png");
+
+  const trayFile = path.join(__dirname, "renderer/tray.html");
+  const trayUrl = pathToFileURL(trayFile).href;
+  const trayActions = [];
+  trayWindow = new BrowserWindow({ width: 230, height: 152, show: false, frame: false, transparent: true,
+    webPreferences: securePreferences(path.join(__dirname, "tray-preload.js")) });
+  ipcMain.handle("companion:tray-action", (event, action) => {
+    if (!trustedSender(event, trayWindow, trayUrl)) throw new Error("untrusted tray sender");
+    trayActions.push(action);
+  });
+  await trayWindow.loadFile(trayFile);
+  trayWindow.show();
+  await trayWindow.webContents.executeJavaScript("document.querySelector('[data-action=settings]').focus()");
+  await trayWindow.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  await fs.writeFile(path.join(output, "tray-menu.png"), (await trayWindow.capturePage()).toPNG());
+  assert.equal(await trayWindow.webContents.executeJavaScript("typeof window.companion"), "undefined");
+  assert.equal(await trayWindow.webContents.executeJavaScript("document.documentElement.scrollHeight <= innerHeight"), true);
+  await trayWindow.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown'}));
+    document.activeElement.click(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));`);
+  await waitUntil(() => trayActions.length === 2);
+  assert.deepEqual(trayActions, ["help", "dismiss"]);
+  trayWindow.destroy(); trayWindow = undefined;
+
   await publish({ id: "preview", phase: "ready", original: "Can you helps me with this function?",
     refined: "Could you help me simplify this function while keeping the behavior the same?" });
   await waitFor("document.getElementById('refined').value.includes('simplify this function')");
+  await waitFor("document.getElementById('apply').hasAttribute('data-lens-ready')");
   const compact = await reviewLayout();
-  assertFixedApply(compact);
-  assert.equal(compact.textAbove, false);
+  assertSplitApply(compact);
+  assert.equal(compact.apply.width, 74);
   assert.equal(compact.editorHeight, 2 * compact.lineHeight);
-  assert.ok(compact.editor.right >= compact.apply.right, "The editor extends above the button to the right edge.");
   assert.equal(compact.editorScrollHeight, compact.editorHeight, "Two lines should fit without scrolling.");
   await window.webContents.executeJavaScript("Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})))");
-  await window.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  await fs.writeFile(path.join(output, "card.png"), (await window.capturePage(undefined, { stayHidden: true })).toPNG());
+  await screenshot(output, "card.png");
+  await window.webContents.executeJavaScript(`document.getElementById('review').style.background =
+    'repeating-linear-gradient(135deg, #e79fb4 0 6px, #cdddeb 6px 12px)'`);
+  const rimOn = await screenshot(output, "review-rim-on.png");
+  await window.webContents.executeJavaScript("document.getElementById('apply').removeAttribute('data-lens-ready')");
+  const rimOff = await screenshot(output, "review-rim-off.png");
+  await window.webContents.executeJavaScript(`document.getElementById('review').style.removeProperty('background');
+    document.getElementById('apply').setAttribute('data-lens-ready', '');`);
+  const rimBounds = { x: compact.apply.left + 3, y: compact.apply.top + 3, width: 14, height: 24 };
+  const rimOnPixels = rimOn.crop(rimBounds).toBitmap();
+  const rimOffPixels = rimOff.crop(rimBounds).toBitmap();
+  assert.ok(rimOnPixels.length > 0 && rimOnPixels.length === rimOffPixels.length &&
+    rimOnPixels.some((color, index) => Math.abs(color - rimOffPixels[index]) >= 10),
+    "The production filter bends the backdrop at the edge of Apply.");
   const fullLine = await window.webContents.executeJavaScript(`(() => {
     const editor = document.getElementById('refined');
     const style = getComputedStyle(editor);
@@ -322,33 +366,35 @@ app.whenReady().then(async () => {
   })()`);
   await publish({ ...state, refined: `${fullLine}\nShort last line.` });
   await waitFor("document.getElementById('refined').value.endsWith('Short last line.')");
-  const above = await reviewLayout();
-  assertFixedApply(above);
-  assert.equal(above.textAbove, false, "A full line above Apply must not restrict the editor width.");
-  assert.equal(above.editorHeight, 2 * above.lineHeight);
-  assert.equal(above.editorScrollHeight, above.editorHeight);
+  const twoLines = await reviewLayout();
+  assertSplitApply(twoLines);
+  assert.equal(twoLines.editorHeight, 2 * twoLines.lineHeight);
+  assert.equal(twoLines.editorScrollHeight, twoLines.editorHeight);
   assert.equal(await window.webContents.executeJavaScript(
-    `document.elementFromPoint(${above.apply.left + 22}, ${above.editor.top + above.lineHeight / 2}).id`
-  ), "refined", "Text immediately above the button must remain editable.");
+    `document.elementFromPoint(${twoLines.apply.left - 1}, ${twoLines.editor.top + twoLines.lineHeight / 2}).id`
+  ), "refined", "Text immediately left of the divider must remain editable.");
   await publish({ ...state, refined: fullLine });
   await waitFor(`document.getElementById('refined').value === ${JSON.stringify(fullLine)}`);
   const full = await reviewLayout();
-  assertFixedApply(full);
-  assert.equal(full.textAbove, true);
-  assert.ok(full.apply.top >= full.editor.bottom, "A full final line has space above the fixed button.");
+  assertSplitApply(full);
+  assert.equal(full.editorHeight, full.lineHeight, "A full line fits next to the button.");
   await publish({ ...state, refined: "First line\nSecond line\nThird line\nFourth line" });
   await waitFor("document.getElementById('refined').value.endsWith('Fourth line')");
   const long = await reviewLayout();
-  assertFixedApply(long);
+  assertSplitApply(long);
   assert.ok(long.editorScrollHeight > long.editorHeight, "Long suggestions remain scrollable.");
   assert.ok(long.apply.bottom <= long.review.bottom, "Apply stays within the compact review when the editor scrolls.");
   assert.equal(await window.webContents.executeJavaScript(`(() => {
     const editor = document.getElementById('refined');
     editor.scrollTop = editor.scrollHeight;
-    const bottom = editor.scrollTop;
-    window.dispatchEvent(new Event('resize'));
-    return bottom > 0 && editor.scrollTop === bottom;
-  })()`), true, "Rechecking clearance must keep the editor's scroll position.");
+    return editor.scrollTop > 0;
+  })()`), true);
+  const scrollTop = await window.webContents.executeJavaScript("document.getElementById('refined').scrollTop");
+  window.setSize(512, REVIEW_SIZE.height);
+  await waitFor("innerWidth === 512");
+  assertSplitApply(await reviewLayout());
+  assert.equal(await window.webContents.executeJavaScript("document.getElementById('refined').scrollTop"), scrollTop,
+    "Resizing must keep the editor's scroll position.");
   assert.equal(errors, 0);
   process.stdout.write("Electron renderer smoke passed: sandbox, literal text, choices, two settings tabs, independent startup toggle and failure recovery, provider migration and all provider forms, private API key entry, refinement preferences, preserved runtime values, hidden-field validation, backend checks, visible Save at small sizes, unchanged/error states, and text cleanup.\n");
   window.destroy(); app.quit();
@@ -356,7 +402,7 @@ app.whenReady().then(async () => {
   // This harness handles synthetic fixtures only, so its assertions are safe to
   // report. Production provider/native diagnostics remain suppressed.
   process.stderr.write(`Electron renderer smoke failed: ${error.stack}\n`);
-  window?.destroy(); other?.destroy(); app.exit(1);
+  window?.destroy(); other?.destroy(); trayWindow?.destroy(); app.exit(1);
 });
 
 app.on("will-quit", () => {

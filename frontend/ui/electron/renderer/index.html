@@ -9,21 +9,42 @@
 </head>
 <body>
   <main class="card">
-    <header id="settings-header" hidden><span class="brand">Aa <span>Word Refiner</span></span><div class="window-actions">
+    <header id="settings-header" hidden><span class="brand"><span class="monogram" aria-hidden="true">Aa</span> Word Refiner</span><div class="window-actions">
+      <h1 id="settings-title">Settings</h1>
       <button id="close" class="icon" aria-label="Close">×</button>
     </div></header>
+    <section id="shortcut-guide" class="glass-frame" aria-labelledby="shortcut-title" hidden>
+      <div class="guide-copy">
+        <h1 id="shortcut-title">Refine from any supported input</h1>
+        <p>Focus a text field, then press the shortcut to review your wording.</p>
+      </div>
+      <div id="shortcut-keys" class="guide-keys" role="group" aria-label="Refinement shortcut"></div>
+    </section>
     <section id="review" aria-label="Review refinement">
       <textarea id="refined" rows="2" maxlength="131072" aria-label="Edit refined wording" aria-describedby="review-help" placeholder="Enter text before applying" spellcheck="true" hidden></textarea>
       <p id="review-status" role="status"></p>
       <p id="edit-status" role="status"></p>
       <button id="apply" class="glass-apply" type="button" aria-label="Apply refinement" title="Apply refinement" hidden>
-        <span class="glass-lens" aria-hidden="true"><span>↵</span></span>
+        <span class="apply-kite" aria-hidden="true"></span>
       </button>
-      <div id="review-measure" aria-hidden="true"><span id="review-measure-text"></span></div>
+      <svg class="review-optics" aria-hidden="true" focusable="false" width="0" height="0">
+        <defs>
+          <filter id="review-rim-lens" x="0" y="0" width="1" height="1" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB">
+            <feImage href="review-rim.png" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="rim"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.69" xChannelSelector="R" yChannelSelector="G" result="red-bend"/>
+            <feColorMatrix in="red-bend" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.63" xChannelSelector="R" yChannelSelector="G" result="green-bend"/>
+            <feColorMatrix in="green-bend" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="green"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.57" xChannelSelector="R" yChannelSelector="G" result="blue-bend"/>
+            <feColorMatrix in="blue-bend" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blue"/>
+            <feBlend in="red" in2="green" mode="screen" result="red-green"/>
+            <feBlend in="red-green" in2="blue" mode="screen"/>
+          </filter>
+        </defs>
+      </svg>
       <p id="review-help" class="visually-hidden">Apply updates the original input and leaves it unsent. Press Escape to dismiss the review.</p>
     </section>
-    <form id="configuration" novalidate hidden>
-      <h1>Settings</h1>
+    <form id="configuration" aria-labelledby="settings-title" novalidate hidden>
       <div class="settings-tabs" role="tablist" aria-label="Settings">
         <button id="model-tab" type="button" role="tab" aria-selected="true" aria-controls="model-panel">Model provider</button>
         <button id="refine-tab" type="button" role="tab" aria-selected="false" aria-controls="refine-panel" tabindex="-1">General</button>
@@ -78,9 +99,11 @@
             </select></label>
             <p class="muted">Off: refine English and keep other languages unchanged. Code, links and paths stay protected.</p>
           </section>
-          <label class="stacked">Refinement style<select id="refine-style"><option value="preserve">Keep original tone</option><option value="concise">Concise</option><option value="professional">Professional</option><option value="friendly">Friendly</option><option value="technical">Technical</option></select></label>
-          <label class="stacked">Keyboard shortcut<input id="refinement-shortcut" name="shortcut" required maxlength="100" aria-describedby="shortcut-help"></label>
-          <p id="shortcut-help" class="muted">Focus a text input, then press this shortcut to refine it.</p>
+          <div class="field-pair">
+            <label class="stacked">Refinement style<select id="refine-style"><option value="preserve">Keep original tone</option><option value="concise">Concise</option><option value="professional">Professional</option><option value="friendly">Friendly</option><option value="technical">Technical</option></select></label>
+            <label class="stacked">Keyboard shortcut<input id="refinement-shortcut" name="shortcut" required maxlength="100" aria-describedby="shortcut-help"></label>
+          </div>
+          <p id="shortcut-help" class="visually-hidden">Focus a text input, then press this shortcut to refine it.</p>
           <details id="advanced-settings" class="settings-disclosure">
             <summary>Advanced settings <span class="muted">Runtime &amp; troubleshooting</span></summary>
             <label>Backend runtime<select name="runtime"><option value="native">On this machine</option><option value="wsl">Windows → WSL</option></select></label>

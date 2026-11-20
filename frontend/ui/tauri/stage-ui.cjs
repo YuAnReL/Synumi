@@ -17,7 +17,10 @@ const html = fs.readFileSync(path.join(source, "index.html"), "utf8");
 const ipcPolicy = replaceOnce(html, "connect-src 'none'", "connect-src ipc: http://ipc.localhost");
 fs.writeFileSync(path.join(target, "index.html"), replaceOnce(ipcPolicy,
   '<script src="renderer.js"></script>', '<script src="tauri-bridge.js"></script>\n  <script src="renderer.js"></script>'));
-for (const file of ["renderer.js", "style.css"]) fs.copyFileSync(path.join(source, file), path.join(target, file));
+for (const file of ["renderer.js", "style.css", "review-rim.png"]) fs.copyFileSync(path.join(source, file), path.join(target, file));
+fs.writeFileSync(path.join(target, "tray.html"), replaceOnce(fs.readFileSync(path.join(source, "tray.html"), "utf8"),
+  "connect-src 'none'", "connect-src ipc: http://ipc.localhost"));
+fs.copyFileSync(path.join(source, "tray.js"), path.join(target, "tray.js"));
 fs.copyFileSync(path.join(__dirname, "tauri-bridge.js"), path.join(target, "tauri-bridge.js"));
 
 // Windows resource compilation expects an ICO. Keep the shared art in one place.

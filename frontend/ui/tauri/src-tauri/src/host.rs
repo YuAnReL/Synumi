@@ -9,8 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -18,6 +17,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const REVIEW_WINDOW: &str = "review";
+const TRAY_WINDOW: &str = "tray-menu";
 const REVIEW_WIDTH: f64 = 624.0;
 const REVIEW_HEIGHT: f64 = 88.0;
 const HOTKEY: &str = "Ctrl+Alt+R";
@@ -74,6 +74,7 @@ impl Review {
 struct Host {
     review: Mutex<Review>,
     window: tokio::sync::Mutex<()>,
+    tray: tokio::sync::Mutex<()>,
     workers: Result<Workers, Failure>,
 }
 
@@ -133,14 +134,80 @@ fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .transparent(true)
         .shadow(false)
         .always_on_top(true)
-        .on_navigation(|url| {
-            matches!(
-                (url.scheme(), url.host_str()),
-                ("http", Some("tauri.localhost")) | ("tauri", Some("localhost"))
-            ) && matches!(url.path(), "/" | "/index.html")
-        })
+        .on_navigation(|url| app_page(url) && matches!(url.path(), "/" | "/index.html"))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
+}
+
+fn app_page(url: &tauri::Url) -> bool {
+    matches!(
+        (url.scheme(), url.host_str()),
+        ("http", Some("tauri.localhost")) | ("tauri", Some("localhost"))
+    )
+}
+
+async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::Result<()> {
+    let host = app.state::<Host>();
+    let _ordered = host.tray.lock().await;
+    if let Some(window) = app.get_webview_window(TRAY_WINDOW) {
+        return window.destroy();
+    }
+    let window = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
+        .title("Word Refiner tray")
+        .inner_size(230.0, 125.0)
+        .visible(false)
+        .focused(false)
+        .resizable(false)
+        .maximizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .on_navigation(|url| app_page(url) && url.path() == "/tray.html")
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    window.on_window_event({
+        let window = window.clone();
+        move |event| if let WindowEvent::Focused(false) = event {
+            let _ = window.destroy();
+        }
+    });
+    if let Ok(Some(monitor)) = window.monitor_from_point(position.x, position.y) {
+        let work = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let width = (230.0 * scale).min(work.size.width as f64);
+        let height = (125.0 * scale).min(work.size.height as f64);
+        let left = work.position.x as f64;
+        let top = work.position.y as f64;
+        let x = (position.x - width).clamp(left, left + work.size.width as f64 - width);
+        let above = position.y - height - 5.0 * scale;
+        let y = if above >= top { above } else { position.y + 5.0 * scale };
+        let y = y.clamp(top, top + work.size.height as f64 - height);
+        let _ = window.set_size(PhysicalSize::new(width.round() as u32, height.round() as u32));
+        let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    }
+    window.show()?;
+    window.set_focus()
+}
+
+#[tauri::command]
+fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<bool, &'static str> {
+    if window.label() != TRAY_WINDOW || !matches!(action.as_str(), "help" | "quit" | "dismiss") {
+        return Err("Invalid tray action");
+    }
+    let _ = window.destroy();
+    match action.as_str() {
+        "help" => welcome(&app),
+        "quit" if cancel(&app, None, Notice::Hidden) => {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(POLL * 2).await;
+                app.exit(0);
+            });
+        }
+        _ => {}
+    }
+    Ok(true)
 }
 
 fn refresh(app: &AppHandle) {
@@ -302,6 +369,9 @@ async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
 }
 
 fn shortcut(app: &AppHandle) {
+    if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
+        return;
+    }
     let id = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
@@ -439,26 +509,19 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
             if event.state() == ShortcutState::Pressed { shortcut(app); }
         }).build())
-        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_decision, review_dismiss])
+        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_decision, review_dismiss, tray_action])
         .setup(|app| {
             app.manage(Host {
                 review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden }),
-                window: tokio::sync::Mutex::new(()), workers: Workers::from_env(),
+                window: tokio::sync::Mutex::new(()), tray: tokio::sync::Mutex::new(()), workers: Workers::from_env(),
             });
-            let help = MenuItem::with_id(app, "help", "How to refine", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&help, &quit])?;
             let icon = tauri::image::Image::from_bytes(include_bytes!("../../../electron/assets/tray.png"))?;
-            TrayIconBuilder::with_id("companion").icon(icon).tooltip("Word Refiner Tauri Preview").menu(&menu)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "help" => welcome(app),
-                    "quit" => {
-                        if cancel(app, None, Notice::Hidden) {
-                            let app = app.clone();
-                            tauri::async_runtime::spawn(async move { tokio::time::sleep(POLL * 2).await; app.exit(0); });
-                        }
-                    },
-                    _ => {},
+            TrayIconBuilder::with_id("companion").icon(icon).tooltip("Word Refiner Tauri Preview")
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { position, button: MouseButton::Right, button_state: MouseButtonState::Up, .. } = event {
+                        let app = tray.app_handle().clone();
+                        tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
+                    }
                 }).build(app)?;
             let hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyR);
             if app.global_shortcut().register(hotkey).is_err() {
@@ -468,6 +531,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != REVIEW_WINDOW {
+                    return;
+                }
                 api.prevent_close();
                 cancel(window.app_handle(), None, Notice::Hidden);
             }

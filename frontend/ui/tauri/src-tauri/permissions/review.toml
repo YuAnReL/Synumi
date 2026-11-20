@@ -2,3 +2,8 @@
 identifier = "allow-review-session"
 description = "Read, edit, decide, or dismiss the current draft review."
 commands.allow = ["review_state", "review_edit", "review_decision", "review_dismiss"]
+
+[[permission]]
+identifier = "allow-tray-action"
+description = "Dismiss the tray menu, open shortcut help, or quit."
+commands.allow = ["tray_action"]

@@ -2,7 +2,7 @@
 
 Word Refiner improves English drafts while preserving meaning, code and literal content. Its frontend is a standalone Electron input companion.
 
-On Windows, focus a text input and press **Ctrl+Alt+R**. Edit the suggestion in the floating box and click **Apply refinement** (↵) to update the original input. To keep your draft, press **Esc** with the review focused. Send from the original application when ready. Ordinary Enter/Send is not intercepted.
+On Windows, focus a text input and press **Ctrl+Alt+R**. Edit the suggestion in the floating box and click the kite button on the right (**Apply refinement**) to update the original input. To keep your draft, press **Esc** with the review focused. Send from the original application when ready. Ordinary Enter/Send is not intercepted.
 
 The Windows connector supports standard editable text controls exposed through public accessibility APIs, including browser forms and plain contenteditable regions. Codex in Windows VS Code uses a specialized profile with conversation and attachment checks. Passwords, read-only fields, embedded objects and controls without verified editing access are refused. Individual applications still need validation; macOS and Linux input connectors remain planned. See [focused input support](docs/2026-10-18-focused-inputs.md).
 
@@ -89,4 +89,4 @@ npm --prefix frontend/ui/electron run package -- win32 x64
 
 Packaging creates a portable directory under `dist/electron/`; use `--out-name NAME` for an isolated build directory. See the [Electron build guide](frontend/ui/electron/README.md#validation-and-portable-builds) for cached-runtime checksum checks and supported targets. No VSIX is produced.
 
-The dated files in `docs/` record earlier experiments and implementations. Commands and paths in those historical reports can describe components that have since been retired. The [review-card prototype](prototypes/review-card/README.md) is a standalone design preview, separate from the production Electron UI.
+The [split Review design](prototypes/review-card/split-review.html) is the approved visual reference for the current popup. The dated files in `docs/` record earlier experiments and implementations. Commands and paths in those historical reports can describe components that have since been retired. The [review-card prototype](prototypes/review-card/README.md) also records the earlier design.
