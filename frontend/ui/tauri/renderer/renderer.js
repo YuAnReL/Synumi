@@ -35,7 +35,7 @@ editor.addEventListener("input", () => {
     byId("edit-status").textContent = text("editTooLarge");
     return;
   }
-  byId("edit-status").textContent = "";
+  byId("edit-status").textContent = state.copy_only ? text("copyOnlyHelp") : "";
   acceptedText = editor.value; editedSinceRender = true;
   state = { ...state, refined: acceptedText, unchanged: acceptedText === state.original };
   updateEditor();
@@ -66,8 +66,12 @@ function render(value) {
   editor.hidden = !ready;
   editor.value = ready ? state.refined || "" : "";
   acceptedText = editor.value; editedSinceRender = false;
-  byId("edit-status").textContent = "";
-  byId("apply").hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
+  byId("edit-status").textContent = ready && state.copy_only ? text("copyOnlyHelp") : "";
+  byId("review-help").textContent = text(state.copy_only ? "copyOnlyHelp" : "reviewHelp");
+  const actionLabel = text(state.copy_only ? "copySuggestion" : "apply");
+  apply.setAttribute("aria-label", actionLabel);
+  apply.setAttribute("title", actionLabel);
+  apply.hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
   const phaseMessages = { refining: "refining", failed: "refinementFailed", applying: "applying" };
   const status = byId("review-status");
   status.hidden = ready;
@@ -76,14 +80,31 @@ function render(value) {
   if (ready) editor.focus({ preventScroll: true });
 }
 
-async function applyRefinement() {
+async function finishReview() {
   if (pending || state.phase !== "ready" || !state.id || !editor.value.trim()) return;
+  const id = state.id;
   pending = true; updateEditor();
-  try { await api.decide(state.id, "apply", editedSinceRender ? editor.value : undefined); }
-  finally { pending = false; updateEditor(); }
+  try {
+    if (state.copy_only) {
+      try {
+        await navigator.clipboard.writeText(editor.value);
+        if (state.id === id) byId("edit-status").textContent = text("suggestionCopied");
+      } catch {
+        if (state.id === id) {
+          editor.focus({ preventScroll: true });
+          editor.select();
+          byId("edit-status").textContent = text("copySelection");
+        }
+      }
+    } else {
+      await api.decide(id, "apply", editedSinceRender ? editor.value : undefined);
+    }
+  } finally {
+    if (state.id === id) { pending = false; updateEditor(); }
+  }
 }
 
-apply.addEventListener("click", () => void applyRefinement());
+apply.addEventListener("click", () => void finishReview());
 byId("guide-drag").addEventListener("mousedown", (event) => {
   if (state.phase !== "welcome" || event.button !== 0) return;
   event.preventDefault();
@@ -95,7 +116,7 @@ document.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
   if (event.key === "Escape") { event.preventDefault(); void api.dismiss(); }
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && state.phase === "ready") {
-    event.preventDefault(); void applyRefinement();
+    event.preventDefault(); void finishReview();
   }
 });
 api.onState(render);

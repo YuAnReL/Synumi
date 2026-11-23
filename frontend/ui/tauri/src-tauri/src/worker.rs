@@ -9,6 +9,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
     time::Duration,
 };
 use tokio::{
@@ -19,6 +20,7 @@ use tokio::{
 
 const MAX_JSON: u64 = 2 * 1024 * 1024;
 const CONNECTOR_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_CHECKPOINTS: usize = 32;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Failure {
@@ -55,6 +57,7 @@ impl Failure {
 pub struct Snapshot {
     raw: Value,
     pub text: String,
+    pub copy_only: bool,
     pub hwnd: isize,
     pub bounds: Option<(f64, f64, f64)>,
 }
@@ -67,6 +70,7 @@ pub struct Workers {
     account: Account,
     model_settings: ModelSettings,
     settings_lock: tokio::sync::Mutex<()>,
+    checkpoints: Mutex<Vec<Value>>,
 }
 
 impl Workers {
@@ -103,6 +107,7 @@ impl Workers {
             account: Account::new(directory.clone(), legacy.clone()),
             model_settings: ModelSettings::new(directory, legacy),
             settings_lock: tokio::sync::Mutex::new(()),
+            checkpoints: Mutex::new(Vec::new()),
         })
     }
 
@@ -175,8 +180,9 @@ impl Workers {
     }
 
     pub async fn capture(&self, companion: Option<Value>) -> Result<Snapshot, Failure> {
+        let checkpoints = self.checkpoints.lock().unwrap().clone();
         let result = self
-            .composer(json!({"operation":"capture", "companion":companion}))
+            .composer(json!({"operation":"capture", "companion":companion, "checkpoints":checkpoints}))
             .await
             .map_err(|_| Failure::Capture)?;
         if result["status"] != "ok" {
@@ -211,6 +217,7 @@ impl Workers {
             _ => None,
         };
         Ok(Snapshot {
+            copy_only: raw["writer"] == "preview",
             raw,
             text,
             hwnd,
@@ -240,9 +247,19 @@ impl Workers {
         text: &str,
         companion: Option<Value>,
     ) -> Result<(), Failure> {
+        if snapshot.copy_only {
+            return Err(Failure::Verify);
+        }
         let result = self.composer(json!({"operation":"apply", "snapshot":snapshot.raw, "text":text, "companion":companion})).await
             .map_err(|_| Failure::ApplyUnknown)?;
         if result["status"] == "ok" && result["applied"] == true && result["submitted"] == false {
+            let checkpoint = &result["checkpoint"];
+            if let Some(key) = checkpoint["key"].as_str() {
+                let mut checkpoints = self.checkpoints.lock().unwrap();
+                checkpoints.retain(|entry| entry["key"].as_str() != Some(key));
+                checkpoints.insert(0, checkpoint.clone());
+                checkpoints.truncate(MAX_CHECKPOINTS);
+            }
             Ok(())
         } else if result["status"] == "error"
             && result["error"] == "stale_draft"

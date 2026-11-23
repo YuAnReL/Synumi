@@ -28,6 +28,8 @@ Synomi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 切换到其他应用会取消当前润色。修改过原输入框里的草稿后，可以再次按快捷键获取新建议。你可以在 **设置 → 常规** 自定义快捷键，或设置登录 Windows 时启动。
 
+输入框能提供光标位置时，快捷键优先润色选中文字。没有选区时，从同一输入框上次成功应用的位置润色到光标。首次使用或旧位置失效时，润色当前段落。位置保存在本次 Synomi 会话中。只能读取选区的编辑器可以复制建议后手动粘贴。
+
 ### 界面语言
 
 Synomi 默认跟随系统语言，系统语言不受支持时使用英语。可在 **设置 → 常规 → 界面语言** 中切换，选择会立即保存。界面语言与草稿的目标语言分别设置。
@@ -36,7 +38,7 @@ Synomi 默认跟随系统语言，系统语言不受支持时使用英语。可�
 
 Synomi 支持 Windows 上能够验证读写的纯文本输入框，包括符合条件的浏览器表单、原生文本框和 VS Code 中的 Codex 草稿框。
 
-润色时，当前草稿会发给你配置的模型服务。在浮窗里手动做的修改留在本地。
+润色时，本次处理的文字会发给你配置的模型服务。只支持读取整框的纯文本输入框仍按整框润色。在浮窗里手动做的修改留在本地。
 
 ### 从源码构建
 
@@ -102,6 +104,8 @@ Synumi improves grammar and wording while preserving your meaning, tone and requ
 
 Switching apps cancels the current refinement. After editing the original draft, use the shortcut again for a fresh suggestion. Customize the shortcut or enable Windows sign-in startup in **Settings → General**.
 
+When the input exposes the caret and selection, the shortcut refines selected text first. With no selection, it refines from the last successful Apply in that input to the caret. It uses the current paragraph on first use or when it can no longer verify that position. Positions last for the current Synomi session. In editors that only expose a readable selection, copy the suggestion and paste it manually.
+
 ### Interface language
 
 Synumi follows the system language by default, with English as the fallback. Choose a language in **Settings → General → Interface language** to save and apply it immediately. The draft language is a separate setting.
@@ -110,7 +114,7 @@ Synumi follows the system language by default, with English as the fallback. Cho
 
 Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes compatible browser forms, native text fields and Codex drafts in VS Code that meet the same requirements.
 
-The current draft is sent to your configured model provider. Edits you make in the suggestion popup stay on your computer.
+The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
 
 ### Build from source
 
@@ -176,6 +180,8 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 切換到其他應用程式會取消目前的潤飾。修改原草稿後，可再次按快速鍵取得新建議。若要自訂快速鍵，或設定登入 Windows 時啟動，請開啟 **設定 → 一般**。
 
+輸入框能提供游標位置時，快速鍵優先潤飾選取的文字。沒有選取範圍時，從同一輸入框上次成功套用的位置潤飾到游標。首次使用或舊位置失效時，潤飾目前段落。位置保存在這次 Synomi 工作階段中。只能讀取選取範圍的編輯器可以複製建議後手動貼上。
+
 ### 介面語言
 
 Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可在 **設定 → 一般 → 介面語言** 中切換，選擇會立即儲存。介面語言與草稿的目標語言分開設定。
@@ -184,7 +190,7 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 
 Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容的瀏覽器表單、原生文字欄位，以及符合相同條件的 VS Code Codex 草稿欄位。
 
-目前的草稿會送往你設定的模型服務。在浮動視窗手動編輯的內容留在本機。
+本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
 
 ### 從原始碼建置
 

@@ -95,6 +95,7 @@ impl Review {
             };
             if let Some(snapshot) = &job.snapshot {
                 return json!({"id":job.id, "phase":phase, "original":snapshot.text, "refined":job.proposal,
+                    "copy_only":snapshot.copy_only,
                     "unchanged":job.proposal.as_deref() == Some(snapshot.text.as_str())});
             }
         }
@@ -735,8 +736,10 @@ async fn review_decision(
         .job()
         .filter(|job| job.id == id)
         .and_then(|job| job.snapshot.as_ref())
+        .filter(|snapshot| !snapshot.copy_only)
         .map(|snapshot| snapshot.hwnd);
-    if !target.is_some_and(|target| original_or_review_has_focus(&app, target)) {
+    let Some(target) = target else { return Ok(false); };
+    if !original_or_review_has_focus(&app, target) {
         cancel(&app, Some(id), Notice::Hidden);
         return Ok(false);
     }

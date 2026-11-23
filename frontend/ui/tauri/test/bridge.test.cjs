@@ -118,6 +118,55 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   assert.equal(nodes.get("review-status").textContent, window.synumiMessages["zh-TW"].verifyFailed);
 });
 
+test("copy-only review copies the suggestion and sends no writeback decision", async () => {
+  const document = new EventTarget();
+  const nodes = new Map(), copies = [], decisions = [];
+  class Element extends EventTarget {
+    attributes = new Map();
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    focus() {}
+    select() { this.selected = true; }
+  }
+  document.documentElement = {};
+  document.querySelectorAll = () => [];
+  document.getElementById = (id) => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  let render, rejectCopy = false;
+  const state = { phase: "ready", id: 1, refined: "Better wording.", copy_only: true };
+  const window = { companion: {
+    onState: (callback) => { render = callback; }, state: async () => state,
+    decide: async (...args) => { decisions.push(args); },
+  } };
+  loadLocale(window, document);
+  vm.runInNewContext(rendererSource("renderer.js"), {
+    window, document, CSS: { supports: () => false }, ResizeObserver: class { observe() {} },
+    navigator: { clipboard: { writeText: async (value) => {
+      if (rejectCopy) throw Error("clipboard unavailable");
+      copies.push(value);
+    } } },
+  });
+  await new Promise(setImmediate);
+  const action = nodes.get("apply");
+  assert.equal(action.attributes.get("aria-label"), "Copy suggestion");
+  action.dispatchEvent(new Event("click"));
+  await new Promise(setImmediate);
+  assert.deepEqual(copies, ["Better wording."]);
+  assert.deepEqual(decisions, []);
+
+  rejectCopy = true;
+  document.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", ctrlKey: true }));
+  await new Promise(setImmediate);
+  assert.equal(nodes.get("refined").selected, true);
+  assert.deepEqual(decisions, []);
+
+  render({ ...state, id: 2, copy_only: false });
+  action.dispatchEvent(new Event("click"));
+  await new Promise(setImmediate);
+  assert.deepEqual(decisions, [[2, "apply", undefined]]);
+});
+
 test("every interface language covers all English message keys and the embedded HTML labels", () => {
   const window = {};
   loadLocale(window, {});

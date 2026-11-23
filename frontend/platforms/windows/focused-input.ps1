@@ -14,6 +14,115 @@ function Hash-InputContext([string]$Text) {
     finally { $hash.Dispose() }
 }
 
+function Test-TextBoundary([string]$Text, [int]$Offset) {
+    return $Offset -ge 0 -and $Offset -le $Text.Length -and
+        ($Offset -eq 0 -or $Offset -eq $Text.Length -or -not (
+            ([char]::IsHighSurrogate($Text[$Offset - 1]) -and [char]::IsLowSurrogate($Text[$Offset])) -or
+            ($Text[$Offset - 1] -eq "`r" -and $Text[$Offset] -eq "`n")))
+}
+
+function Get-InputSelection($Element, $State) {
+    $script:reason = 'selection_unavailable'
+    $text = $State.text
+    if ($State.native -and [string]::Equals($State.native.Value, $text, [StringComparison]::Ordinal)) {
+        $offsets = $State.native.GetSelection()
+        $start = $offsets[0]; $end = $offsets[1]
+        $source = 'native'
+    } else {
+        $pattern = $null
+        if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern) -or
+            $pattern.SupportedTextSelection -eq [System.Windows.Automation.SupportedTextSelection]::None) { return $null }
+        $selections = @($pattern.GetSelection())
+        if ($selections.Count -ne 1 -or $null -eq $selections[0]) { throw 'selection_unavailable' }
+        $range = $selections[0]
+        $document = $pattern.DocumentRange
+        $startPoint = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start
+        $endPoint = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::End
+        $prefix = $document.Clone(); $prefix.MoveEndpointByRange($endPoint, $range, $startPoint)
+        $suffix = $document.Clone(); $suffix.MoveEndpointByRange($startPoint, $range, $endPoint)
+        $before = $prefix.GetText(131073)
+        $selected = $range.GetText(131073)
+        $after = $suffix.GetText(131073)
+        if (-not [string]::Equals(($before + $selected + $after), $text, [StringComparison]::Ordinal)) {
+            throw 'selection_unavailable'
+        }
+        $start = $before.Length; $end = $start + $selected.Length
+        $source = 'uia'
+    }
+    if ($start -gt $end -or -not (Test-TextBoundary $text $start) -or -not (Test-TextBoundary $text $end)) {
+        throw 'selection_unavailable'
+    }
+    return @{ start = $start; end = $end; source = $source }
+}
+
+function Get-RefinementRange([string]$Text, $Selection, $Checkpoint) {
+    if ($null -eq $Selection) { return @{ start = 0; end = $Text.Length } }
+    $caret = $Selection.start
+    if ($caret -ne $Selection.end) { return @{ start = $caret; end = $Selection.end } }
+    if ($Checkpoint -and $Checkpoint.position -is [ValueType] -and $Checkpoint.position -ge 0 -and
+        $Checkpoint.position -le $caret -and (Test-TextBoundary $Text $Checkpoint.position) -and
+        (Hash-InputContext $Text.Substring(0, $Checkpoint.position)) -ceq $Checkpoint.prefix_hash) {
+        return @{ start = $Checkpoint.position; end = $caret }
+    }
+    # A logical plain-text paragraph ends at CR, LF, or CRLF. Exclude its separator.
+    $start = $caret
+    while ($start -gt 0 -and $Text[$start - 1] -ne "`r" -and $Text[$start - 1] -ne "`n") { $start-- }
+    $end = $caret
+    while ($end -lt $Text.Length -and $Text[$end] -ne "`r" -and $Text[$end] -ne "`n") { $end++ }
+    return @{ start = $start; end = $end }
+}
+
+function Assert-ProtectedRangeBoundary([string]$Text, $Range) {
+    if ($Range.start -eq 0 -and $Range.end -eq $Text.Length) { return }
+    $script:reason = 'partial_protected_content'
+    # Validate the cut points against the complete local text. The refinement
+    # worker masks complete protected literals in the extracted text separately.
+    $timeout = [TimeSpan]::FromMilliseconds(500)
+    $fences = [regex]::Matches($Text, '(?:\A|(?<=[\r\n]))[ \t]{0,3}(?<marker>`{3,}|~{3,})(?<rest>[^\r\n]*)(?:\r\n|[\r\n]|$)', 0, $timeout)
+    $opening = $null
+    foreach ($fence in $fences) {
+        if ($null -eq $opening) { $opening = $fence; continue }
+        $marker = $fence.Groups['marker'].Value
+        $original = $opening.Groups['marker'].Value
+        if ($marker[0] -ne $original[0] -or $marker.Length -lt $original.Length -or $fence.Groups['rest'].Value.Trim()) { continue }
+        $end = $fence.Index + $fence.Length
+        if (($Range.start -gt $opening.Index -and $Range.start -lt $end) -or
+            ($Range.end -gt $opening.Index -and $Range.end -lt $end)) { throw 'partial_protected_content' }
+        $opening = $null
+    }
+    if ($opening -and (($Range.start -gt $opening.Index -and $Range.start -lt $Text.Length) -or
+        ($Range.end -gt $opening.Index -and $Range.end -lt $Text.Length))) {
+        throw 'partial_protected_content'
+    }
+    $literalPattern = '(?<ticks>`+)[^\r\n]*?\k<ticks>|https?://[^\s<>]+|(?<!\w)(?:[A-Za-z]:[\\/]|/|\./|\.\./)[\w./\\-]+|\b[\w-]+(?:[./][\w-]+)*\.(?:py|js|ts|tsx|jsx|json|toml|yaml|yml|md|txt|css|html|sql|sh)\b|!?\[[^\]\r\n]+\]\([^)\r\n]+\)'
+    foreach ($literal in [regex]::Matches($Text, $literalPattern, 0, $timeout)) {
+        $end = $literal.Index + $literal.Length
+        if (($Range.start -gt $literal.Index -and $Range.start -lt $end) -or
+            ($Range.end -gt $literal.Index -and $Range.end -lt $end)) { throw 'partial_protected_content' }
+    }
+}
+
+function Get-InputKey($Identity, $State) {
+    return Hash-InputContext (ConvertTo-Json -InputObject @($Identity.process_id, $Identity.process_started,
+        $Identity.window_handle, $State.input_path, $State.context_hash, $State.method) -Depth 4 -Compress)
+}
+
+function Assert-RefinementSnapshot($Element, $State, $Expected, [bool]$CheckSelection) {
+    $script:reason = 'text_changed'
+    $range = $Expected.range
+    if ((Hash-InputContext $State.text) -cne $Expected.full_hash -or $null -eq $range -or
+        $range.start -isnot [ValueType] -or $range.end -isnot [ValueType] -or $range.start -ge $range.end -or
+        -not (Test-TextBoundary $State.text $range.start) -or -not (Test-TextBoundary $State.text $range.end) -or
+        -not [string]::Equals($State.text.Substring($range.start, $range.end - $range.start),
+            $Expected.text, [StringComparison]::Ordinal)) { throw 'text_changed' }
+    if ($CheckSelection -and $Expected.selection.source) {
+        $selection = Get-InputSelection $Element $State
+        $script:reason = 'selection_changed'
+        if ($selection.source -cne $Expected.selection.source -or $selection.start -ne $Expected.selection.start -or
+            $selection.end -ne $Expected.selection.end) { throw 'selection_changed' }
+    }
+}
+
 function Assert-InputWindow($Expected) {
     $script:reason = 'window_changed'
     $handle = [IntPtr]([long]$Expected.window_handle)
@@ -87,6 +196,10 @@ function Get-InputValue($InputElement) {
     $script:reason = 'protected_input'
     $native = [WordRefinerFocusedAccess]::NativeWriter($InputElement.Current.NativeWindowHandle)
     if ($InputElement.Current.IsPassword -or ($native -and $native.IsPassword)) { throw 'protected_input' }
+    $legacy = $null
+    $legacyType = ([System.Management.Automation.PSTypeName]'System.Windows.Automation.LegacyIAccessiblePattern').Type
+    if ($legacyType -and $InputElement.TryGetCurrentPattern($legacyType::Pattern, [ref]$legacy) -and
+        ($legacy.Current.State -band 536870912) -ne 0) { throw 'protected_input' }
     $script:reason = 'unsupported_input'
     if (-not $InputElement.Current.IsEnabled -or $InputElement.Current.IsOffscreen -or
         (-not $InputElement.Current.IsKeyboardFocusable -and -not $native) -or
@@ -100,20 +213,16 @@ function Get-InputValue($InputElement) {
         $script:reason = 'read_only_input'
         if ($value.Current.IsReadOnly) { throw 'read_only_input' }
         $content = Read-InputText $InputElement $value
-        return @{ text = $content; writer = $value; method = 'value' }
+        return @{ text = $content; writer = $value; method = 'value'; native = $native }
     }
     if ($native) {
         $script:reason = 'incomplete_input'
         $content = Read-InputText $InputElement $native
-        return @{ text = $content; writer = $native; method = 'win32' }
+        return @{ text = $content; writer = $native; method = 'win32'; native = $native }
     }
     # Some native rich-edit controls expose a writable legacy value instead.
     # Do not try a second writer after a write fails, or synthesize paste/keys.
-    $legacy = $null
-    if ($InputElement.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacy) -and
-        $legacy.Current.Role -eq 42) {
-        $script:reason = 'protected_input'
-        if (($legacy.Current.State -band 536870912) -ne 0) { throw 'protected_input' }
+    if ($legacy -and $legacy.Current.Role -eq 42) {
         $script:reason = 'read_only_input'
         if (($legacy.Current.State -band 64) -ne 0) { throw 'read_only_input' }
         $content = Read-InputText $InputElement $legacy
@@ -122,9 +231,52 @@ function Get-InputValue($InputElement) {
     $script:reason = 'unsupported_input'; throw 'unsupported_input'
 }
 
+function Get-PreviewValue($Element) {
+    $script:reason = 'selection_unavailable'
+    $pattern = $null
+    if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+        throw 'selection_unavailable'
+    }
+    $ranges = @($pattern.GetSelection())
+    if ($ranges.Count -ne 1 -or $null -eq $ranges[0]) { throw 'selection_unavailable' }
+    $range = $ranges[0]
+    $readOnly = $range.GetAttributeValue([System.Windows.Automation.TextPattern]::IsReadOnlyAttribute)
+    if ($readOnly -isnot [bool] -or $readOnly) { throw 'selection_unavailable' }
+    $content = $range.GetText(131073)
+    if (-not $content.Trim() -or $content.IndexOf([char]65532) -ge 0 -or
+        $content.Length -gt 131072 -or [Text.Encoding]::UTF8.GetByteCount($content) -gt 131072) {
+        throw 'selection_unavailable'
+    }
+    $fullText = $pattern.DocumentRange.GetText(131073)
+    if ($fullText.Length -gt 131072) { throw 'selection_unavailable' }
+    $selection = Get-InputSelection $Element @{ text = $fullText }
+    if ($null -eq $selection -or -not [string]::Equals($content,
+            $fullText.Substring($selection.start, $selection.end - $selection.start), [StringComparison]::Ordinal)) {
+        throw 'selection_unavailable'
+    }
+    Assert-ProtectedRangeBoundary $fullText $selection
+    return @{ text = $content; method = 'preview' }
+}
+
+function Restore-InputCaret($Element, [string]$Updated, [int]$Position) {
+    $pattern = $null
+    if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { return }
+    $document = $pattern.DocumentRange
+    if (-not [string]::Equals($document.GetText(131073), $Updated, [StringComparison]::Ordinal)) { return }
+    $start = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start
+    $end = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::End
+    $prefix = $Updated.Substring(0, $Position)
+    $range = $document.FindText($prefix, $false, $false)
+    if ($range -and $range.CompareEndpoints($start, $document, $start) -eq 0 -and
+        [string]::Equals($range.GetText(131073), $prefix, [StringComparison]::Ordinal) -and $Element.Current.HasKeyboardFocus) {
+        $range.MoveEndpointByRange($start, $range, $end)
+        $range.Select()
+    }
+}
+
 function Assert-TextChildren($Element) {
     # A whole-value replacement cannot preserve embedded attachments, links or
-    # interactive widgets. Keep those editors for an application-specific profile.
+    # interactive widgets. An editable text selection may still support preview.
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($Element)
@@ -149,12 +301,28 @@ function Read-InputText($Element, $Writer) {
     $content = $Writer.Current.Value
     $textPattern = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)) {
-        $complete = $textPattern.DocumentRange.GetText(131073)
+        $document = $textPattern.DocumentRange
+        if ($Writer -isnot [WordRefinerFocusedAccess+NativeEditValue]) {
+            $script:reason = 'unsupported_input'
+            foreach ($attribute in @([System.Windows.Automation.TextPattern]::FontNameAttribute,
+                    [System.Windows.Automation.TextPattern]::FontSizeAttribute,
+                    [System.Windows.Automation.TextPattern]::FontWeightAttribute,
+                    [System.Windows.Automation.TextPattern]::IsItalicAttribute,
+                    [System.Windows.Automation.TextPattern]::UnderlineStyleAttribute,
+                    [System.Windows.Automation.TextPattern]::ForegroundColorAttribute,
+                    [System.Windows.Automation.TextPattern]::BackgroundColorAttribute,
+                    [System.Windows.Automation.TextPattern]::IsReadOnlyAttribute)) {
+                if ([object]::ReferenceEquals($document.GetAttributeValue($attribute),
+                        [System.Windows.Automation.TextPattern]::MixedAttributeValue)) { throw 'mixed_formatting' }
+            }
+        }
+        $complete = $document.GetText(131073)
         $script:reason = 'incomplete_input'
         # Observed Chromium Value truncation is accepted only when the complete
         # Text range agrees with that exact 10,000-character prefix. Other
         # disagreements are refused. The full range is used on every recheck.
-        if ($complete -cne $content -and -not ($content.Length -eq 10000 -and $complete.Length -gt 10000 -and
+        if (-not [string]::Equals($complete, $content, [StringComparison]::Ordinal) -and
+            -not ($content.Length -eq 10000 -and $complete.Length -gt 10000 -and
                 $complete.StartsWith($content, [StringComparison]::Ordinal))) { throw 'incomplete_input' }
         $content = $complete
     }
@@ -215,8 +383,15 @@ function Add-InputContext($Element, [string]$InputId, $Parts, $Budget, [bool]$Do
     }
 }
 
-function Get-InputState($Element, $Root) {
-    $value = Get-InputValue $Element
+function Get-InputState($Element, $Root, [bool]$PreviewAllowed) {
+    try { $value = Get-InputValue $Element }
+    catch {
+        if (-not $PreviewAllowed -or $script:reason -cne 'unsupported_input' -or
+            $Element.Current.IsPassword -or -not $Element.Current.IsEnabled -or $Element.Current.IsOffscreen -or
+            $Element.Current.ControlType -notin @([System.Windows.Automation.ControlType]::Edit,
+                [System.Windows.Automation.ControlType]::Document)) { throw }
+        $value = Get-PreviewValue $Element
+    }
     $path = Get-InputPath $Element $Root
     $ids = @($path | ForEach-Object { $_.GetRuntimeId() -join ',' })
     $parts = New-Object 'System.Collections.Generic.List[string]'
@@ -269,7 +444,7 @@ function Get-InputState($Element, $Root) {
     Add-ContextPart $parts $budget @('input', $Element.Current.ControlType.Id, $Element.Current.AutomationId, $Element.Current.Name)
     Add-InputContext $contextRoot ($Element.GetRuntimeId() -join ',') $parts $budget (
         $contextRoot.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document)
-    return @{ text = $value.text; writer = $value.writer; method = $value.method; input_path = $ids;
+    return @{ text = $value.text; writer = $value.writer; method = $value.method; native = $value.native; input_path = $ids;
         input_id = ($Element.GetRuntimeId() -join ','); context_hash = (Hash-InputContext ([string]::Join("`n", $parts))) }
 }
 
@@ -279,6 +454,9 @@ try {
     if ($request.operation -notin @('capture', 'verify', 'apply', 'wait_foreground')) { throw 'invalid_request' }
     if ($request.operation -ne 'capture' -and $request.snapshot.profile -cne 'focused_input') {
         $failure = 'stale_draft'; $reason = 'destination_changed'; throw 'destination_changed'
+    }
+    if ($request.operation -eq 'apply' -and $request.snapshot.writer -ceq 'preview') {
+        $failure = 'stale_draft'; $reason = 'unsupported_input'; throw 'preview_only'
     }
     Add-Type @'
 using System;
@@ -297,6 +475,10 @@ public static class WordRefinerFocusedAccess {
     static extern IntPtr SendText(IntPtr hwnd, uint message, IntPtr wparam, string text, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
     static extern IntPtr ReadText(IntPtr hwnd, uint message, IntPtr wparam, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr ReadSelection(IntPtr hwnd, uint message, out int start, out int end, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr SendNumbers(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out UIntPtr result);
     [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(
         IntPtr hwnd, uint objectId, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out object accessible);
@@ -349,6 +531,28 @@ public static class WordRefinerFocusedAccess {
             if (SendText(hwnd, 0x000c, IntPtr.Zero, text, 2, 1000, out result) == IntPtr.Zero || result == UIntPtr.Zero)
                 throw new InvalidOperationException("native_write_failed");
         }
+        public int[] GetSelection() {
+            CheckIdentity();
+            if (IsPassword) throw new InvalidOperationException("protected_input");
+            int start, end;
+            UIntPtr result;
+            if (ReadSelection(hwnd, 0x00b0, out start, out end, 2, 1000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("native_selection_failed");
+            return new[] { start, end };
+        }
+        public void ReplaceRange(int start, int end, string original, string replacement, IntPtr foreground) {
+            CheckIdentity();
+            if (IsPassword || IsReadOnly || !String.Equals(Value, original, StringComparison.Ordinal) ||
+                GetForegroundWindow() != foreground) throw new InvalidOperationException("native_write_refused");
+            UIntPtr result;
+            if (SendNumbers(hwnd, 0x00b1, new IntPtr(start), new IntPtr(end), 2, 1000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("native_selection_failed");
+            int[] selection = GetSelection();
+            if (selection[0] != start || selection[1] != end || !String.Equals(Value, original, StringComparison.Ordinal) ||
+                GetForegroundWindow() != foreground) throw new InvalidOperationException("native_destination_changed");
+            if (SendText(hwnd, 0x00c2, new IntPtr(1), replacement, 2, 1000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("native_write_failed");
+        }
     }
 }
 '@
@@ -379,7 +583,7 @@ public static class WordRefinerFocusedAccess {
         $process = Get-Process -Id $owner
     } else {
         $failure = 'stale_draft'
-        if ($request.snapshot.context_version -ne 2) { $reason = 'destination_changed'; throw 'destination_changed' }
+        if ($request.snapshot.context_version -ne 3) { $reason = 'destination_changed'; throw 'destination_changed' }
         $handle = Assert-InputWindow $request.snapshot
         Assert-InputForeground $handle $request.companion
     }
@@ -406,23 +610,32 @@ public static class WordRefinerFocusedAccess {
     } else {
         $element = Resolve-InputPath $root $request.snapshot
     }
-    $state = Get-InputState $element $root
+    $state = Get-InputState $element $root ($request.operation -eq 'capture' -or $request.snapshot.writer -ceq 'preview')
     if ($request.operation -eq 'capture') {
         $reason = 'foreground_changed'
         if ([WordRefinerFocusedAccess]::GetForegroundWindow() -ne $handle) { throw 'foreground_changed' }
         $reason = 'input_not_focused'
         if (-not $element.Current.HasKeyboardFocus) { throw 'input_not_focused' }
+        $identity = @{ process_id = $process.Id; process_started = $process.StartTime.ToUniversalTime().Ticks.ToString();
+            window_handle = $handle.ToInt64().ToString() }
+        $key = Get-InputKey $identity $state
+        $checkpoint = $request.checkpoints | Where-Object key -CEQ $key | Select-Object -First 1
+        $selection = $null
+        if ($state.method -cne 'preview') { $selection = Get-InputSelection $element $state }
+        $range = Get-RefinementRange $state.text $selection $checkpoint
+        Assert-ProtectedRangeBoundary $state.text $range
+        $text = $state.text.Substring($range.start, $range.end - $range.start)
         $reason = 'empty_draft'
-        if (-not $state.text.Trim()) { throw 'empty_draft' }
-        $reason = 'draft_too_large'
-        if ([Text.Encoding]::UTF8.GetByteCount($state.text) -gt 131072) { throw 'draft_too_large' }
+        if (-not $text.Trim()) { throw 'empty_draft' }
         $bounds = $element.Current.BoundingRectangle
         $reason = 'bounds_unavailable'
         if ($bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'bounds_unavailable' }
-        @{ status = 'ok'; snapshot = @{ profile = 'focused_input'; context_version = 2;
-            process_id = $process.Id; process_started = $process.StartTime.ToUniversalTime().Ticks.ToString();
-            window_handle = $handle.ToInt64().ToString(); input_path = $state.input_path; input_id = $state.input_id;
-            writer = $state.method; context_hash = $state.context_hash; text = $state.text;
+        $reason = 'input_not_focused'
+        if ([WordRefinerFocusedAccess]::GetForegroundWindow() -ne $handle -or -not $element.Current.HasKeyboardFocus) { throw 'input_not_focused' }
+        @{ status = 'ok'; snapshot = $identity + @{ profile = 'focused_input'; context_version = 3;
+            input_path = $state.input_path; input_id = $state.input_id; writer = $state.method;
+            context_hash = $state.context_hash; full_hash = (Hash-InputContext $state.text);
+            range = $range; selection = $selection; text = $text;
             bounds = @{ x = $bounds.X; y = $bounds.Y; width = $bounds.Width; height = $bounds.Height } } } | ConvertTo-Json -Depth 6 -Compress
         exit 0
     }
@@ -430,8 +643,7 @@ public static class WordRefinerFocusedAccess {
     $expected = $request.snapshot
     $reason = 'destination_changed'
     if ($state.input_id -cne $expected.input_id -or $state.method -cne $expected.writer) { throw 'destination_changed' }
-    $reason = 'text_changed'
-    if ($state.text -cne $expected.text) { throw 'text_changed' }
+    Assert-RefinementSnapshot $element $state $expected ($foreground -eq $handle)
     $reason = 'context_changed'
     if ($state.context_hash -cne $expected.context_hash) { throw 'context_changed' }
     Assert-InputForeground $handle $request.companion
@@ -439,50 +651,68 @@ public static class WordRefinerFocusedAccess {
         ([System.Windows.Automation.AutomationElement]::FocusedElement.GetRuntimeId() -join ',') -cne $expected.input_id) {
         $reason = 'destination_changed'; throw 'destination_changed'
     }
+    $checkpoint = $null
     if ($request.operation -eq 'apply') {
         $reason = 'write_failed'
         if ($request.text -isnot [string] -or -not $request.text.Trim() -or
+            $request.text.IndexOf([char]0) -ge 0 -or $request.text.IndexOf([char]65532) -ge 0 -or
             [Text.Encoding]::UTF8.GetByteCount($request.text) -gt 131072) { throw 'invalid_replacement' }
         $replacement = $request.text
-        if ($state.method -ceq 'win32' -and $state.writer.IsMultiline) {
+        $nativeRange = $expected.selection.source -ceq 'native' -and $state.native
+        if (($nativeRange -and $state.native.IsMultiline) -or
+            ($state.method -ceq 'win32' -and $state.writer.IsMultiline)) {
             # Standard multiline Edit controls require CRLF to display separate
             # paragraphs; the review textarea supplies LF after manual edits.
             $replacement = [regex]::Replace($replacement, '(?<!\r)\n', "`r`n")
-            if ([Text.Encoding]::UTF8.GetByteCount($replacement) -gt 131072) {
-                $failure = 'composer_unavailable'; $reason = 'draft_too_large'; throw 'invalid_replacement'
-            }
         }
+        $prefix = $state.text.Substring(0, $expected.range.start)
+        $updated = $prefix + $replacement + $state.text.Substring($expected.range.end)
+        if ([Text.Encoding]::UTF8.GetByteCount($updated) -gt 131072) { $reason = 'draft_too_large'; throw 'invalid_replacement' }
         $reason = 'text_changed'
         $fresh = Get-InputValue $element
-        if ($fresh.method -cne $expected.writer -or $fresh.text -cne $expected.text) {
+        if ($fresh.method -cne $expected.writer -or -not [string]::Equals($fresh.text, $state.text, [StringComparison]::Ordinal)) {
             $reason = 'text_changed'; throw 'text_changed'
         }
         # The write must start in the SAME foreground as this Apply invocation.
         $reason = 'foreground_changed'
         if ([WordRefinerFocusedAccess]::GetForegroundWindow() -ne $foreground) { throw 'foreground_changed' }
         $null = Assert-InputWindow $expected
-        if ($replacement -cne $expected.text) {
+        if (-not [string]::Equals($replacement, $expected.text, [StringComparison]::Ordinal)) {
             $reason = 'write_failed'; $writeAttempted = $true
-            $state.writer.SetValue($replacement)
+            if ($nativeRange) {
+                $fresh.native.ReplaceRange($expected.range.start, $expected.range.end, $fresh.text, $replacement, $foreground)
+            } else {
+                $fresh.writer.SetValue($updated)
+            }
         }
         $reason = 'readback_failed'
         $confirmed = $false
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
             try {
                 $readback = Get-InputValue $element
-                if ($readback.method -ceq $expected.writer -and $readback.text -ceq $replacement) { $confirmed = $true; break }
+                if ($readback.method -ceq $expected.writer -and
+                    [string]::Equals($readback.text, $updated, [StringComparison]::Ordinal)) { $confirmed = $true; break }
             } catch { <# Accessibility can publish the two patterns asynchronously. #> }
             Start-Sleep -Milliseconds 25
         }
         $reason = 'readback_failed'
         if (-not $confirmed) { throw 'readback_failed' }
+        if ($expected.selection.source) {
+            $checkpoint = @{ key = (Get-InputKey $expected $state); position = $prefix.Length + $replacement.Length;
+                prefix_hash = (Hash-InputContext ($prefix + $replacement)) }
+        }
         $current = [WordRefinerFocusedAccess]::GetForegroundWindow()
         if ($current -eq $foreground -or $current -eq $handle) {
             $null = [WordRefinerFocusedAccess]::SetForegroundWindow($handle)
-            try { $element.SetFocus() } catch { <# Verified text; never submit. #> }
+            try {
+                $element.SetFocus()
+                if ($writeAttempted -and $expected.selection.source -ceq 'uia') {
+                    Restore-InputCaret $element $updated ($prefix.Length + $replacement.Length)
+                }
+            } catch { <# Caret placement is best effort after the text has been verified. #> }
         }
     }
-    @{ status = 'ok'; applied = ($request.operation -eq 'apply'); submitted = $false } | ConvertTo-Json -Compress
+    @{ status = 'ok'; applied = ($request.operation -eq 'apply'); submitted = $false; checkpoint = $checkpoint } | ConvertTo-Json -Depth 4 -Compress
 } catch {
     if ($writeAttempted) { $failure = 'application_unknown' }
     @{ status = 'error'; error = $failure; reason = $reason; submitted = $false } | ConvertTo-Json -Compress
