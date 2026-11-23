@@ -1,15 +1,31 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Word Refiner Tauri Preview",
+  "productName": "Synumi",
   "version": "0.1.0",
   "identifier": "com.wordrefiner.tauri-preview",
-  "build": { "frontendDist": "../web-dist" },
+  "build": {
+    "frontendDist": [
+      "../renderer/index.html",
+      "../renderer/renderer.js",
+      "../renderer/messages.js",
+      "../renderer/i18n.js",
+      "../renderer/style.css",
+      "../renderer/review-rim.png",
+      "../renderer/synumi.png",
+      "../renderer/tray.html",
+      "../renderer/tray.js",
+      "../renderer/settings.html",
+      "../renderer/settings.js",
+      "../renderer/settings.css",
+      "../tauri-bridge.js"
+    ]
+  },
   "app": {
     "windows": [],
     "withGlobalTauri": true,
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
-      "capabilities": ["review", "tray"]
+      "capabilities": ["review", "tray", "settings"]
     }
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico"] }

@@ -1,9 +1,14 @@
 [[permission]]
 identifier = "allow-review-session"
-description = "Read, edit, decide, or dismiss the current draft review."
-commands.allow = ["review_state", "review_edit", "review_decision", "review_dismiss"]
+description = "Read, edit, decide, resize, or dismiss the current draft review."
+commands.allow = ["review_state", "review_edit", "review_resize", "review_decision", "review_dismiss"]
+
+[[permission]]
+identifier = "allow-guide-drag"
+description = "Move the review window while it is showing the shortcut guide."
+commands.allow = ["guide_drag"]
 
 [[permission]]
 identifier = "allow-tray-action"
-description = "Dismiss the tray menu, open shortcut help, or quit."
+description = "Dismiss the tray menu, open Settings or shortcut help, or quit."
 commands.allow = ["tray_action"]

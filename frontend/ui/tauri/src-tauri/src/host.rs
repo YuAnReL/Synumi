@@ -1,5 +1,6 @@
 use crate::{
     review::{Gate, Phase},
+    settings::{self, Settings},
     worker::{Failure, Snapshot, Workers},
 };
 use serde_json::{json, Value};
@@ -14,14 +15,19 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
 const REVIEW_WIDTH: f64 = 624.0;
 const REVIEW_HEIGHT: f64 = 88.0;
-const HOTKEY: &str = "Ctrl+Alt+R";
+const PROBLEM_HEIGHT: f64 = 64.0;
+const GUIDE_WIDTH: f64 = 704.0;
+const GUIDE_HEIGHT: f64 = 210.0;
+const MIN_REVIEW_HEIGHT: u32 = 46;
+const MAX_REVIEW_HEIGHT: u32 = 96;
 const LIFETIME: Duration = Duration::from_secs(300);
+const PROBLEM_LIFETIME: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(200);
 
 #[link(name = "user32")]
@@ -33,8 +39,29 @@ extern "system" {
 #[derive(Clone, Copy)]
 enum Notice {
     Hidden,
-    Welcome,
-    Problem(&'static str),
+    Welcome { first_launch: bool },
+    Problem(Failure),
+    ShortcutUnavailable,
+    DraftProblem {
+        id: u64,
+        error: Failure,
+        original: isize,
+        bounds: (f64, f64, f64),
+    },
+}
+
+impl Notice {
+    fn for_draft(id: u64, error: Failure, snapshot: Option<&Snapshot>) -> Self {
+        match snapshot {
+            Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => Self::DraftProblem {
+                id,
+                error,
+                original: *hwnd,
+                bounds: *bounds,
+            },
+            _ => Self::Hidden,
+        }
+    }
 }
 
 struct Review {
@@ -43,6 +70,14 @@ struct Review {
 }
 
 impl Review {
+    fn dismiss_draft_problem(&mut self, id: u64) -> bool {
+        if !matches!(self.notice, Notice::DraftProblem { id: active, .. } if active == id) {
+            return false;
+        }
+        self.notice = Notice::Hidden;
+        true
+    }
+
     fn visible(&self) -> bool {
         self.gate
             .job()
@@ -50,7 +85,7 @@ impl Review {
             || !matches!(self.notice, Notice::Hidden)
     }
 
-    fn view(&self) -> Value {
+    fn view(&self, shortcut: &str) -> Value {
         if let Some(job) = self.gate.job() {
             let phase = match job.phase {
                 Phase::Capturing => return json!({"phase":"paused"}),
@@ -65,17 +100,30 @@ impl Review {
         }
         match self.notice {
             Notice::Hidden => json!({"phase":"paused"}),
-            Notice::Welcome => json!({"phase":"welcome", "shortcut":HOTKEY}),
-            Notice::Problem(message) => json!({"phase":"setup-error", "message":message}),
+            Notice::Welcome { .. } => json!({"phase":"welcome", "shortcut":shortcut}),
+            Notice::Problem(error) | Notice::DraftProblem { error, .. } => {
+                json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()})
+            }
+            Notice::ShortcutUnavailable => {
+                json!({"phase":"setup-error", "message_key":"shortcutUnavailable",
+                    "message":"The refinement shortcut is already in use. Choose another shortcut in Settings."})
+            }
         }
     }
 }
 
 struct Host {
     review: Mutex<Review>,
-    window: tokio::sync::Mutex<()>,
+    window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     workers: Result<Workers, Failure>,
+}
+
+#[derive(PartialEq, Eq)]
+enum PopupLayout {
+    Review,
+    Guide,
+    DraftProblem,
 }
 
 fn window_handle(window: &WebviewWindow) -> Option<isize> {
@@ -97,34 +145,76 @@ fn original_or_review_has_focus(app: &AppHandle, original: isize) -> bool {
             == Some(foreground)
 }
 
-fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>) {
-    let Some((x, y, width)) = bounds else {
+fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, above_only: bool) -> bool {
+    let position = bounds.and_then(|(x, y, width)| {
+        let monitor = window.monitor_from_point(x, y).ok().flatten()?;
+        Some((x, y, width, monitor))
+    });
+    let Some((x, y, width, monitor)) = position else {
+        if above_only {
+            return false;
+        }
+        let _ = window.set_size(tauri::LogicalSize::new(REVIEW_WIDTH, height));
         let _ = window.center();
-        return;
-    };
-    let Ok(Some(monitor)) = window.monitor_from_point(x, y) else {
-        let _ = window.center();
-        return;
+        return true;
     };
     let work = monitor.work_area();
     let scale = monitor.scale_factor();
     let card_width = (REVIEW_WIDTH * scale).min(work.size.width as f64);
-    let card_height = (REVIEW_HEIGHT * scale).min(work.size.height as f64);
+    let card_height = (height * scale).min(work.size.height as f64);
     let left = work.position.x as f64;
     let top = work.position.y as f64;
     let x = (x + width - card_width).clamp(left, left + work.size.width as f64 - card_width);
-    let y =
-        (y - card_height - 12.0 * scale).clamp(top, top + work.size.height as f64 - card_height);
-    let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-    let _ = window.set_size(PhysicalSize::new(
+    let above = y - card_height - 12.0 * scale;
+    if above_only && above < top {
+        return false;
+    }
+    let y = above.clamp(top, top + work.size.height as f64 - card_height);
+    let moved = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let sized = window.set_size(PhysicalSize::new(
         card_width.round() as u32,
         card_height.round() as u32,
+    ));
+    moved.is_ok() && sized.is_ok()
+}
+
+fn fit_panel(
+    window: &WebviewWindow,
+    width: f64,
+    height: f64,
+    available: PhysicalSize<u32>,
+    scale: f64,
+) -> PhysicalSize<u32> {
+    let width = width * scale;
+    let height = height * scale;
+    let zoom = 1.0_f64
+        .min(f64::from(available.width) / width)
+        .min(f64::from(available.height) / height);
+    let _ = window.set_zoom(zoom);
+    PhysicalSize::new(
+        ((width * zoom).ceil() as u32).min(available.width),
+        ((height * zoom).ceil() as u32).min(available.height),
+    )
+}
+
+fn place_guide(window: &WebviewWindow) {
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        let _ = window.set_size(tauri::LogicalSize::new(GUIDE_WIDTH, GUIDE_HEIGHT));
+        let _ = window.center();
+        return;
+    };
+    let work = monitor.work_area();
+    let size = fit_panel(window, GUIDE_WIDTH, GUIDE_HEIGHT, work.size, monitor.scale_factor());
+    let _ = window.set_size(size);
+    let _ = window.set_position(PhysicalPosition::new(
+        work.position.x + ((work.size.width - size.width) / 2) as i32,
+        work.position.y + ((work.size.height - size.height) / 2) as i32,
     ));
 }
 
 fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, REVIEW_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("Word Refiner Tauri Preview")
+        .title("Synumi")
         .inner_size(REVIEW_WIDTH, REVIEW_HEIGHT)
         .visible(false)
         .focused(false)
@@ -147,14 +237,17 @@ fn app_page(url: &tauri::Url) -> bool {
 }
 
 async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::Result<()> {
+    const WIDTH: f64 = 230.0;
+    // tray-panel in style.css: frame 16, heading 35, actions 90.
+    const HEIGHT: f64 = 141.0;
     let host = app.state::<Host>();
     let _ordered = host.tray.lock().await;
     if let Some(window) = app.get_webview_window(TRAY_WINDOW) {
         return window.destroy();
     }
     let window = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
-        .title("Word Refiner tray")
-        .inner_size(230.0, 125.0)
+        .title("Synumi tray")
+        .inner_size(WIDTH, HEIGHT)
         .visible(false)
         .focused(false)
         .resizable(false)
@@ -176,15 +269,16 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
     if let Ok(Some(monitor)) = window.monitor_from_point(position.x, position.y) {
         let work = monitor.work_area();
         let scale = monitor.scale_factor();
-        let width = (230.0 * scale).min(work.size.width as f64);
-        let height = (125.0 * scale).min(work.size.height as f64);
+        let size = fit_panel(&window, WIDTH, HEIGHT, work.size, scale);
+        let width = f64::from(size.width);
+        let height = f64::from(size.height);
         let left = work.position.x as f64;
         let top = work.position.y as f64;
         let x = (position.x - width).clamp(left, left + work.size.width as f64 - width);
         let above = position.y - height - 5.0 * scale;
         let y = if above >= top { above } else { position.y + 5.0 * scale };
         let y = y.clamp(top, top + work.size.height as f64 - height);
-        let _ = window.set_size(PhysicalSize::new(width.round() as u32, height.round() as u32));
+        let _ = window.set_size(size);
         let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     }
     window.show()?;
@@ -192,13 +286,20 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
 }
 
 #[tauri::command]
-fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<bool, &'static str> {
-    if window.label() != TRAY_WINDOW || !matches!(action.as_str(), "help" | "quit" | "dismiss") {
+fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<Value, &'static str> {
+    if window.label() != TRAY_WINDOW {
+        return Err("Invalid tray action");
+    }
+    if action == "language" {
+        return Ok(json!(app.state::<Settings>().ui_language()));
+    }
+    if !matches!(action.as_str(), "settings" | "help" | "quit" | "dismiss") {
         return Err("Invalid tray action");
     }
     let _ = window.destroy();
     match action.as_str() {
-        "help" => welcome(&app),
+        "settings" => request_settings(&app),
+        "help" => welcome(&app, false),
         "quit" if cancel(&app, None, Notice::Hidden) => {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(POLL * 2).await;
@@ -207,7 +308,64 @@ fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<
         }
         _ => {}
     }
+    Ok(json!(true))
+}
+
+fn request_settings(app: &AppHandle) {
+    if cancel(app, None, Notice::Hidden) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { let _ = open_settings(&app).await; });
+    }
+}
+
+async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
+    let host = app.state::<Host>();
+    let _ordered = host.tray.lock().await;
+    if let Some(window) = app.get_webview_window(settings::WINDOW) {
+        window.show()?;
+        if window.is_minimized()? {
+            window.unminimize()?;
+        }
+        return window.set_focus();
+    }
+    WebviewWindowBuilder::new(app, settings::WINDOW, WebviewUrl::App("settings.html".into()))
+        .title("Synumi Settings")
+        .inner_size(590.0, 655.0)
+        .min_inner_size(400.0, 430.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .center()
+        .on_navigation(|url| app_page(url) && url.path() == "/settings.html")
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
+    if window.label() != settings::WINDOW {
+        return Err("Settings window required.");
+    }
+    let failed = |_| "Could not update the Settings window.";
+    match action.as_str() {
+        "state" => return window.is_maximized().map_err(failed),
+        "drag" => window.start_dragging(),
+        "minimize" => window.minimize(),
+        "maximize" if window.is_maximized().map_err(failed)? => window.unmaximize(),
+        "maximize" => window.maximize(),
+        "close" => window.close(),
+        _ => return Err("Invalid window action."),
+    }
+    .map_err(failed)?;
     Ok(true)
+}
+
+#[tauri::command]
+async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, value: Option<Value>) -> Result<Value, &'static str> {
+    let host = app.state::<Host>();
+    app.state::<Settings>().invoke(&app, host.workers.as_ref().map_err(|error| error.message()),
+        &action, value.unwrap_or(Value::Null), &window).await
 }
 
 fn refresh(app: &AppHandle) {
@@ -215,7 +373,7 @@ fn refresh(app: &AppHandle) {
     // Creating WebView2 on a worker avoids blocking a Windows event callback.
     tauri::async_runtime::spawn(async move {
         let host = app.state::<Host>();
-        let _ordered = host.window.lock().await;
+        let mut layout = host.window_layout.lock().await;
         let show = host.review.lock().unwrap().visible();
         if !show {
             if let Some(window) = app.get_webview_window(REVIEW_WINDOW) {
@@ -236,28 +394,82 @@ fn refresh(app: &AppHandle) {
                 return;
             }
         };
-        let (show, original, bounds) = {
+        let (show, original, bounds, welcome, draft_problem) = {
             let review = host.review.lock().unwrap();
             let snapshot = review.gate.job().and_then(|job| job.snapshot.as_ref());
+            let (original, bounds, draft_problem) = match review.notice {
+                Notice::DraftProblem { original, bounds, .. } => (Some(original), Some(bounds), true),
+                _ => (snapshot.map(|snapshot| snapshot.hwnd), snapshot.and_then(|snapshot| snapshot.bounds), false),
+            };
             (
                 review.visible(),
-                snapshot.map(|snapshot| snapshot.hwnd),
-                snapshot.and_then(|snapshot| snapshot.bounds),
+                original,
+                bounds,
+                match review.notice {
+                    Notice::Welcome { first_launch } if review.gate.job().is_none() => Some(first_launch),
+                    _ => None,
+                },
+                draft_problem,
             )
         };
         if !show || original.is_some_and(|target| !original_or_review_has_focus(&app, target)) {
             let _ = window.hide();
             return;
         }
-        let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
-        if !window.is_visible().unwrap_or(false) {
-            place(&window, bounds);
-            if let Some(hwnd) = window_handle(&window) {
-                // SW_SHOWNOACTIVATE presents the card without changing the source window.
-                unsafe {
-                    ShowWindowAsync(hwnd, 4);
+        let visible = window.is_visible().unwrap_or(false);
+        let next_layout = if welcome.is_some() {
+            PopupLayout::Guide
+        } else if draft_problem {
+            PopupLayout::DraftProblem
+        } else {
+            PopupLayout::Review
+        };
+        if !visible || *layout != next_layout {
+            if next_layout == PopupLayout::Guide {
+                place_guide(&window);
+            } else {
+                if *layout == PopupLayout::Guide {
+                    let _ = window.set_zoom(1.0);
+                }
+                let height = if draft_problem { PROBLEM_HEIGHT } else { REVIEW_HEIGHT };
+                if !place(&window, bounds, height, draft_problem) && draft_problem {
+                    let _ = window.hide();
+                    return;
                 }
             }
+            *layout = next_layout;
+        }
+        let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
+        if let Some(first_launch) = welcome {
+            if visible || window.show().is_ok() {
+                if first_launch {
+                    app.state::<Settings>().mark_welcome_shown();
+                }
+                let _ = window.set_focus();
+            }
+        } else if !visible {
+            if let Some(hwnd) = window_handle(&window) {
+                // SW_SHOWNOACTIVATE presents the card without changing the source window.
+                unsafe { ShowWindowAsync(hwnd, 4); }
+            }
+        }
+    });
+}
+
+fn present_notice(app: &AppHandle, notice: Notice) {
+    refresh(app);
+    let Notice::DraftProblem { id, original, .. } = notice else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let deadline = Instant::now() + PROBLEM_LIFETIME;
+        while Instant::now() < deadline && original_or_review_has_focus(&app, original) {
+            tokio::time::sleep(POLL).await;
+        }
+        let dismissed = app.state::<Host>().review.lock().unwrap().dismiss_draft_problem(id);
+        if dismissed {
+            refresh(&app);
         }
     });
 }
@@ -277,7 +489,7 @@ fn cancel(app: &AppHandle, id: Option<u64>, notice: Notice) -> bool {
         changed
     };
     if cancelled {
-        refresh(app);
+        present_notice(app, notice);
     }
     cancelled
 }
@@ -336,7 +548,8 @@ async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
         return Ok(());
     }
     refresh(app);
-    let Some(proposal) = while_live(app, id, target, workers.refine(&snapshot.text)).await else {
+    let options = app.state::<Settings>().options();
+    let Some(proposal) = while_live(app, id, target, workers.refine(&snapshot.text, options)).await else {
         return Ok(());
     };
     let proposal = proposal?;
@@ -369,35 +582,51 @@ async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
 }
 
 fn shortcut(app: &AppHandle) {
-    if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
+    if [TRAY_WINDOW, settings::WINDOW].into_iter().any(|label| app.get_webview_window(label)
+        .is_some_and(|window| window.is_focused().unwrap_or(false))) {
         return;
     }
-    let id = {
+    let guide_focused = app.get_webview_window(REVIEW_WINDOW)
+        .is_some_and(|window| window.is_focused().unwrap_or(false));
+    let (id, had_notice) = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
+        if guide_focused && matches!(review.notice, Notice::Welcome { .. }) {
+            return;
+        }
         let Some(id) = review.gate.start() else {
             return;
         };
+        let had_notice = !matches!(review.notice, Notice::Hidden);
         review.notice = Notice::Hidden;
-        id
+        (id, had_notice)
     };
+    if had_notice {
+        refresh(app);
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = capture_and_refine(&app, id).await {
-            cancel(&app, Some(id), Notice::Problem(error.message()));
+            let notice = {
+                let host = app.state::<Host>();
+                let review = host.review.lock().unwrap();
+                let snapshot = review.gate.job().filter(|job| job.id == id).and_then(|job| job.snapshot.as_ref());
+                Notice::for_draft(id, error, snapshot)
+            };
+            cancel(&app, Some(id), notice);
         }
     });
 }
 
-fn welcome(app: &AppHandle) {
+fn welcome(app: &AppHandle, first_launch: bool) {
     let Some(host) = app.try_state::<Host>() else {
         return;
     };
     let mut review = host.review.lock().unwrap();
     if review.gate.job().is_none() {
         review.notice = match &host.workers {
-            Ok(_) => Notice::Welcome,
-            Err(error) => Notice::Problem(error.message()),
+            Ok(_) => Notice::Welcome { first_launch },
+            Err(error) => Notice::Problem(*error),
         };
     }
     drop(review);
@@ -415,8 +644,35 @@ fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
 #[tauri::command]
 fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static str> {
     authorize(&window)?;
-    let view = app.state::<Host>().review.lock().unwrap().view();
+    let settings = app.state::<Settings>();
+    let (_, shortcut) = settings.labels();
+    let mut view = app.state::<Host>().review.lock().unwrap().view(&shortcut);
+    view["ui_language"] = json!(settings.ui_language());
     Ok(view)
+}
+
+#[tauri::command]
+async fn review_resize(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: u64,
+    height: u32,
+) -> Result<bool, &'static str> {
+    authorize(&window)?;
+    if !(MIN_REVIEW_HEIGHT..=MAX_REVIEW_HEIGHT).contains(&height) {
+        return Ok(false);
+    }
+    let host = app.state::<Host>();
+    let _ordered = host.window_layout.lock().await;
+    let bounds = {
+        let review = host.review.lock().unwrap();
+        let Some(job) = review.gate.job().filter(|job| job.id == id && job.phase == Phase::Ready) else {
+            return Ok(false);
+        };
+        job.snapshot.as_ref().and_then(|snapshot| snapshot.bounds)
+    };
+    place(&window, bounds, f64::from(height), false);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -440,6 +696,20 @@ fn review_edit(
 fn review_dismiss(window: WebviewWindow, app: AppHandle) -> Result<bool, &'static str> {
     authorize(&window)?;
     Ok(cancel(&app, None, Notice::Hidden))
+}
+
+#[tauri::command]
+async fn guide_drag(window: WebviewWindow, app: AppHandle) -> Result<(), &'static str> {
+    authorize(&window)?;
+    let host = app.state::<Host>();
+    let is_guide = {
+        let review = host.review.lock().unwrap();
+        review.gate.job().is_none() && matches!(review.notice, Notice::Welcome { .. })
+    };
+    if !is_guide {
+        return Err("Shortcut guide required.");
+    }
+    window.start_dragging().map_err(|_| "Could not move the shortcut guide.")
 }
 
 #[tauri::command]
@@ -490,47 +760,67 @@ async fn review_decision(
             .await
     }
     .await;
-    {
+    let notice = match &result {
+        Ok(()) => Notice::Hidden,
+        Err(error) => Notice::for_draft(id, *error, Some(&snapshot)),
+    };
+    let completed = {
         let mut review = host.review.lock().unwrap();
-        if review.gate.complete(id) {
-            review.notice = result
-                .as_ref()
-                .err()
-                .map_or(Notice::Hidden, |error| Notice::Problem(error.message()));
+        let completed = review.gate.complete(id);
+        if completed {
+            review.notice = notice;
         }
+        completed
+    };
+    if completed {
+        present_notice(&app, notice);
     }
-    refresh(&app);
     Ok(result.is_ok())
 }
 
 pub fn run() {
     let application = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| welcome(app)))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
-            if event.state() == ShortcutState::Pressed { shortcut(app); }
+        .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+            if arguments.iter().any(|argument| argument == "--settings") { request_settings(app); }
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
+            if event.state() == ShortcutState::Pressed && app.state::<Settings>().active(binding.id()) { shortcut(app); }
         }).build())
-        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_decision, review_dismiss, tray_action])
+        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, guide_drag, tray_action, settings_action, settings_window])
         .setup(|app| {
+            let (settings, directory, legacy) = settings::initialize(app.handle())?;
             app.manage(Host {
                 review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden }),
-                window: tokio::sync::Mutex::new(()), tray: tokio::sync::Mutex::new(()), workers: Workers::from_env(),
+                window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
+                tray: tokio::sync::Mutex::new(()), workers: Workers::new(directory, legacy),
             });
-            let icon = tauri::image::Image::from_bytes(include_bytes!("../../../electron/assets/tray.png"))?;
-            TrayIconBuilder::with_id("companion").icon(icon).tooltip("Word Refiner Tauri Preview")
+            app.manage(settings);
+            let icon = tauri::image::Image::from_bytes(include_bytes!("../../renderer/synumi.png"))?;
+            TrayIconBuilder::with_id("companion").icon(icon).tooltip("Synumi")
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { position, button: MouseButton::Right, button_state: MouseButtonState::Up, .. } = event {
                         let app = tray.app_handle().clone();
                         tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
                     }
                 }).build(app)?;
-            let hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyR);
-            if app.global_shortcut().register(hotkey).is_err() {
-                cancel(app.handle(), None, Notice::Problem("Ctrl+Alt+R is already in use. Quit the Electron app before testing this preview."));
+            let startup = std::env::args_os().any(|argument| argument == "--startup");
+            let settings = app.state::<Settings>();
+            let registered = settings.register(app.handle());
+            if !registered && !startup {
+                cancel(app.handle(), None, Notice::ShortcutUnavailable);
+            }
+            if std::env::args_os().any(|argument| argument == "--settings") {
+                request_settings(app.handle());
+            } else if !startup && registered && app.state::<Host>().workers.is_ok() && settings.needs_welcome() {
+                welcome(app.handle(), true);
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == settings::WINDOW {
+                    window.state::<Settings>().cancel_login();
+                }
                 if window.label() != REVIEW_WINDOW {
                     return;
                 }
@@ -548,6 +838,41 @@ pub fn run() {
                 api.prevent_exit();
             }
         }),
-        Err(_) => eprintln!("Could not initialize the Word Refiner Tauri preview."),
+        Err(_) => eprintln!("Could not initialize Synumi."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_failure_keeps_the_review_hidden() {
+        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden };
+        let id = review.gate.start().unwrap();
+        let snapshot = review.gate.job().unwrap().snapshot.as_ref();
+        let notice = Notice::for_draft(id, Failure::Capture, snapshot);
+        assert!(review.gate.cancel(Some(id)));
+        review.notice = notice;
+        assert!(!review.visible());
+        assert_eq!(review.view("Ctrl+Alt+R"), json!({"phase":"paused"}));
+        assert!(review.gate.start().is_some());
+    }
+
+    #[test]
+    fn a_draft_problem_timeout_only_dismisses_its_own_notice() {
+        let mut review = Review {
+            gate: Gate::new(),
+            notice: Notice::DraftProblem {
+                id: 2,
+                error: Failure::Model,
+                original: 1,
+                bounds: (20.0, 200.0, 500.0),
+            },
+        };
+        assert!(!review.dismiss_draft_problem(1));
+        assert!(review.visible());
+        assert!(review.dismiss_draft_problem(2));
+        assert!(!review.visible());
     }
 }

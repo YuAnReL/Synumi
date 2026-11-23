@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-desktop-settings"
+description = "Read local desktop settings, update them, or control the Settings window."
+commands.allow = ["settings_action", "settings_window"]

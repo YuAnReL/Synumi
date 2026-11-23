@@ -1,0 +1,361 @@
+use crate::worker::Workers;
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tokio::sync::Notify;
+
+pub const WINDOW: &str = "settings";
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+R";
+
+pub struct Settings {
+    file: PathBuf,
+    preferences: Mutex<Preferences>,
+    save: tokio::sync::Mutex<()>,
+    login: Mutex<Option<Arc<Notify>>>,
+}
+
+struct Preferences {
+    shortcut: String,
+    registered: Option<Shortcut>,
+    refinement: Value,
+    ui_language: String,
+}
+
+pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
+    let directory = match env::var_os("WORD_REFINER_TAURI_DATA").map(PathBuf::from) {
+        Some(directory) if directory.is_absolute() => directory,
+        Some(_) => return Err(io::Error::other("Settings directory must be absolute")),
+        None => app.path().app_config_dir().map_err(io::Error::other)?,
+    };
+    let legacy = app
+        .path()
+        .config_dir()
+        .map_err(io::Error::other)?
+        .join("Word Refiner");
+    fs::create_dir_all(&directory)?;
+    let file = directory.join("preferences.json");
+    let legacy_preferences = if env::var_os("WORD_REFINER_TAURI_DATA").is_none() {
+        read(&legacy.join("companion.json")).unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    let current = read(&file);
+    let existing = current.as_ref().unwrap_or(&legacy_preferences);
+    let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
+    let refinement = refinement(&existing["refinement"]).unwrap_or_else(|| {
+        json!({
+            "translate":false,"target_language":"en","style":"preserve"
+        })
+    });
+    let ui_language = current
+        .as_ref()
+        .and_then(|value| ui_language(&value["ui_language"]))
+        .unwrap_or("system")
+        .to_owned();
+
+    if env::var_os("WORD_REFINER_TAURI_SETTINGS").is_none() {
+        let provider = directory.join("provider.json");
+        if !provider.exists() {
+            let legacy_provider = legacy_preferences["settings"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute() && path.is_file())
+                .unwrap_or_else(|| legacy.join("provider.json"));
+            if env::var_os("WORD_REFINER_TAURI_DATA").is_none() {
+                for filename in [
+                    "provider-keys.bin",
+                    "chatgpt-accounts.bin",
+                    "chatgpt-host.json",
+                ] {
+                    if let Some(bytes) = bounded(&legacy.join(filename), 1024 * 1024) {
+                        seed(&directory.join(filename), &bytes)?;
+                    }
+                }
+            }
+            if let Some(bytes) = (env::var_os("WORD_REFINER_TAURI_DATA").is_none())
+                .then(|| bounded(&legacy_provider, 65536))
+                .flatten()
+            {
+                seed(&provider, &bytes)?;
+            } else {
+                seed(&provider, br#"{"provider":"openai_chatgpt","model":"gpt-6-luna","model_reasoning_effort":"none","timeout_seconds":60}"#)?;
+            }
+        }
+    }
+    if !file.exists() {
+        seed(&file, &encode(&shortcut, &refinement, &ui_language))?;
+    }
+    Ok((
+        Settings {
+            file,
+            preferences: Mutex::new(Preferences {
+                shortcut,
+                registered: None,
+                refinement,
+                ui_language,
+            }),
+            save: tokio::sync::Mutex::new(()),
+            login: Mutex::new(None),
+        },
+        directory,
+        legacy,
+    ))
+}
+
+fn bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn read(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&bounded(path, 65536)?).ok()
+}
+
+fn seed(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    replace(path, bytes)
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn encode(shortcut: &str, refinement: &Value, ui_language: &str) -> Vec<u8> {
+    json!({"shortcut":shortcut,"refinement":refinement,"ui_language":ui_language})
+        .to_string()
+        .into_bytes()
+}
+
+fn ui_language(value: &Value) -> Option<&str> {
+    let language = value.as_str()?;
+    matches!(language, "system" | "en" | "zh-CN" | "zh-TW").then_some(language)
+}
+
+fn shortcut(value: &str) -> Option<(Shortcut, String)> {
+    if value.len() > 100 || !value.is_ascii() {
+        return None;
+    }
+    let label = value
+        .trim()
+        .replace("CommandOrControl", "Ctrl")
+        .replace("Control", "Ctrl");
+    let parsed = label.parse::<Shortcut>().ok()?;
+    if parsed.mods.is_empty() {
+        return None;
+    }
+    Some((parsed, label))
+}
+
+fn refinement(options: &Value) -> Option<Value> {
+    let translate = options["translate"].as_bool()?;
+    let language = options["target_language"].as_str()?;
+    let style = options["style"].as_str()?;
+    if !matches!(
+        language,
+        "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "fr" | "de" | "pt" | "it" | "ru" | "ar"
+    ) || !matches!(
+        style,
+        "preserve" | "concise" | "professional" | "friendly" | "technical"
+    ) {
+        return None;
+    }
+    Some(json!({"translate":translate,"target_language":language,"style":style}))
+}
+
+impl Settings {
+    fn welcome_marker(&self) -> PathBuf {
+        self.file.with_file_name("welcome-shown")
+    }
+
+    pub fn needs_welcome(&self) -> bool {
+        self.welcome_marker().try_exists().is_ok_and(|exists| !exists)
+    }
+
+    pub fn mark_welcome_shown(&self) {
+        if let Err(error) = fs::File::create_new(self.welcome_marker()) {
+            if error.kind() != io::ErrorKind::AlreadyExists {
+                eprintln!("Could not save the Synumi welcome state: {}", error.kind());
+            }
+        }
+    }
+
+    pub fn register(&self, app: &AppHandle) -> bool {
+        let (_, next) = self.labels();
+        let Some((binding, _)) = shortcut(&next) else {
+            return false;
+        };
+        if app.global_shortcut().register(binding).is_err() {
+            return false;
+        }
+        self.preferences.lock().unwrap().registered = Some(binding);
+        true
+    }
+
+    pub fn active(&self, id: u32) -> bool {
+        self.preferences
+            .lock()
+            .unwrap()
+            .registered
+            .is_some_and(|registered| registered.id() == id)
+    }
+
+    pub fn labels(&self) -> (bool, String) {
+        let preferences = self.preferences.lock().unwrap();
+        (
+            preferences.registered.is_some(),
+            preferences.shortcut.clone(),
+        )
+    }
+
+    pub fn options(&self) -> Value {
+        self.preferences.lock().unwrap().refinement.clone()
+    }
+
+    pub fn ui_language(&self) -> String {
+        self.preferences.lock().unwrap().ui_language.clone()
+    }
+
+    fn state(&self) -> Value {
+        let preferences = self.preferences.lock().unwrap();
+        json!({"shortcut":preferences.shortcut,"registered":preferences.registered.is_some(),
+            "refinement":preferences.refinement,"ui_language":preferences.ui_language})
+    }
+
+    async fn change_language(&self, value: Value) -> Result<Value, &'static str> {
+        let language = ui_language(&value).ok_or("Invalid interface language.")?;
+        let _guard = self.save.lock().await;
+        let mut preferences = self.preferences.lock().unwrap();
+        let bytes = encode(&preferences.shortcut, &preferences.refinement, language);
+        replace(&self.file, &bytes).map_err(|_| "Could not save your preferences.")?;
+        preferences.ui_language = language.to_owned();
+        Ok(json!(language))
+    }
+
+    async fn change(&self, app: &AppHandle, value: Value) -> Result<Value, &'static str> {
+        let _guard = self.save.lock().await;
+        let (binding, label) = value["shortcut"]
+            .as_str()
+            .and_then(shortcut)
+            .ok_or("Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.")?;
+        let options = refinement(&value["refinement"]).ok_or("Invalid refinement preferences.")?;
+        let (old, language) = {
+            let preferences = self.preferences.lock().unwrap();
+            (preferences.registered, preferences.ui_language.clone())
+        };
+        let new_binding = old != Some(binding);
+        if new_binding {
+            app.global_shortcut()
+                .register(binding)
+                .map_err(|_| "This shortcut is unavailable. Choose another combination.")?;
+        }
+        if replace(&self.file, &encode(&label, &options, &language)).is_err() {
+            if new_binding {
+                let _ = app.global_shortcut().unregister(binding);
+            }
+            return Err("Could not save your preferences.");
+        }
+        *self.preferences.lock().unwrap() = Preferences {
+            shortcut: label,
+            registered: Some(binding),
+            refinement: options,
+            ui_language: language,
+        };
+        if new_binding {
+            if let Some(old) = old {
+                let _ = app.global_shortcut().unregister(old);
+            }
+        }
+        Ok(self.state())
+    }
+
+    pub fn cancel_login(&self) {
+        if let Some(login) = self.login.lock().unwrap().as_ref() {
+            login.notify_one();
+        }
+    }
+
+    pub async fn invoke(
+        &self,
+        app: &AppHandle,
+        workers: Result<&Workers, &'static str>,
+        action: &str,
+        value: Value,
+        window: &WebviewWindow,
+    ) -> Result<Value, &'static str> {
+        if window.label() != WINDOW {
+            return Err("Settings window required.");
+        }
+        match action {
+            "general_get" => Ok(self.state()),
+            "general_save" => self.change(app, value).await,
+            "language_set" => self.change_language(value).await,
+            "startup_get" => workers?.startup(None).await,
+            "startup_set" => {
+                let _guard = self.save.lock().await;
+                workers?
+                    .startup(Some(value.as_bool().ok_or("Invalid startup setting.")?))
+                    .await
+            }
+            "account_cancel" => {
+                self.cancel_login();
+                Ok(Value::Null)
+            }
+            "account_signin" => {
+                let login = Arc::new(Notify::new());
+                let workers = workers?;
+                if !window.is_visible().unwrap_or(false) {
+                    return Err("Open Settings to sign in.");
+                }
+                {
+                    let mut current = self.login.lock().unwrap();
+                    if current.is_some() {
+                        return Err("Sign-in is already in progress.");
+                    }
+                    *current = Some(login.clone());
+                }
+                if !window.is_visible().unwrap_or(false) {
+                    login.notify_one();
+                }
+                let result = tokio::select! {
+                    biased;
+                    _ = login.notified() => Err("Sign-in cancelled."),
+                    reply = workers.desktop_settings(action, value) => reply,
+                };
+                self.login.lock().unwrap().take();
+                result
+            }
+            "model_get" | "model_save" | "account_status" | "account_select"
+            | "account_signout" | "account_usage" => workers?.desktop_settings(action, value).await,
+            _ => Err("Invalid Settings action."),
+        }
+    }
+}

@@ -4900,12 +4900,20 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "word-refiner-tauri"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "percent-encoding",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "tokio",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

@@ -13,9 +13,9 @@ These instructions apply throughout this repository. Follow higher-priority syst
 
 ## Project boundaries
 
-- Word Refiner improves English in coding-assistant prompts while preserving meaning. The frontend is a standalone Electron input companion in `frontend/ui/electron/`, with an explicit shortcut and apply-only review. Its Windows connector supports focused text inputs and a specialized Codex profile. The earlier Word Refiner VS Code extension has been removed; do not reintroduce it as a dependency. Other OS composer connectors remain plans unless explicitly implemented.
+- Word Refiner improves English in coding-assistant prompts while preserving meaning. The frontend is the Windows Tauri companion in `frontend/ui/tauri/`, with an explicit shortcut and apply-only review. Its Windows connector supports focused text inputs and a specialized Codex profile. The earlier Word Refiner VS Code extension has been removed; do not reintroduce it as a dependency. Other OS composer connectors remain plans unless explicitly implemented.
 - `backend/` contains shared refinement, providers, stored suggestions, approval persistence, history, and the authenticated review server. `frontend/adapters/codex/` owns hook validation, native protocol mapping, and background classification. Preserve the compatibility entry points: `python3 hooks/word_refiner.py` and `python3 -m hooks.word_refiner`, plus the executable launcher `hooks/codex_adapter.py`.
-- `frontend/shared/` contains the JSON process transport and Python review client. `contracts/` owns legacy review protocol metadata. The removed `frontend/ui/vscode/` and `frontend/adapters/codex/vscode/` directories are not runtime components. `frontend/adapters/claude_code/` is reserved and not implemented. `prototypes/review-card/` is a prototype; editing it alone does not change the production Electron card. Dated documents may describe removed integrations as historical records.
+- `frontend/shared/` contains the Python review client. `contracts/` owns legacy review protocol metadata. The removed `frontend/ui/vscode/` and `frontend/adapters/codex/vscode/` directories are not runtime components. `frontend/adapters/claude_code/` is reserved and not implemented. `prototypes/review-card/` is a design prototype. The desktop renderer lives in `frontend/ui/tauri/renderer/`. Dated documents may describe removed integrations as historical records.
 - Keep client protocol details and private Codex UI symbols in the client integration. Shared refinement and storage logic must not depend on VS Code APIs or build-specific symbols.
 - `data/` and `dist/` are generated, ignored directories. Do not commit captured messages, debug snapshots, endpoint descriptors, SQLite files, screenshots, or VSIX artifacts.
 
@@ -44,7 +44,7 @@ These instructions apply throughout this repository. Follow higher-priority syst
 - Follow existing Python and CommonJS conventions. Prefer the Python standard library and Node built-ins; keep runtime dependencies minimal and justify any new dependency needed for the request.
 - Preserve existing CLI arguments, configuration defaults, review protocol fields, and hook/copy mode unless the requested change explicitly revises them. Update affected documentation when user-visible behavior changes.
 - Preserve stored messages during database migrations. Use the existing transactional storage patterns and handle concurrency without dropping submissions.
-- Add new Electron runtime assets to the explicit file list in `frontend/ui/electron/package-app.js`. Keep test-only tools, browser dependencies, credentials, and history out of the portable package. There is no VSIX packaging path.
+- Add new Tauri renderer assets to the explicit `frontendDist` file list in `frontend/ui/tauri/src-tauri/tauri.conf.json`. Keep test-only tools, credentials, and history out of runtime assets. There is no VSIX packaging path.
 
 ## Major change documentation
 
@@ -59,17 +59,18 @@ Run commands from the repository root:
 | Change | Required validation |
 | --- | --- |
 | Python hook, adapter, refinement, or storage | `python3 -m unittest discover -s tests -v` |
-| Electron JavaScript or review behavior | `npm --prefix frontend/ui/electron test` |
-| Python/Electron worker contract or submission flow | Both suites above |
+| Tauri renderer or review behavior | `node --test frontend/ui/tauri/test/bridge.test.cjs` and the Rust review gate tests in the Tauri guide |
+| Python/Tauri worker contract or submission flow | Python suite and applicable Tauri checks |
+| Tauri host or build | Locked Windows Cargo check. For asset changes, also verify the embedded renderer in a Windows build. |
 | Shared legacy review server or review-client transport | `node --test tests/review-server.test.js` plus relevant Python tests |
-| Production card HTML, CSS, keyboard behavior, or layout | Electron Node suite plus `npm --prefix frontend/ui/electron run test:ui` when a native Electron runtime is available |
+| Desktop card HTML, CSS, keyboard behavior, or layout | Tauri bridge test and a Windows WebView2 check when available |
 | Documentation or instruction files only | Review accuracy, references, and whitespace; application tests are unnecessary |
 
 - Use the existing fake runtimes, temporary databases, synthetic events, and loopback services. Do not substitute live provider calls for automated tests.
 - Add regression coverage for meaningful behavior changes, especially approval bypasses, stale decisions, cancellation, protected content, attachments, background classification, and transport responsiveness. Do not add tests that merely duplicate implementation or test prose edits.
 - Do not weaken assertions, disable checks, or change expected results solely to make a failure disappear. Investigate failures and distinguish pre-existing failures from regressions.
 - If optional browser tools are unavailable, report the skipped check and its limitation. Do not silently install dependencies or claim that simulated checks establish live editor behavior.
-- When packaging is part of the task, run the Electron packaging command after applicable tests pass. Building a package does not authorize editor changes or live provider calls.
+- When a release build is part of the task, run the Tauri build from the setup guide after applicable tests pass. Building does not authorize editor changes or live provider calls.
 - Review your final diff and run `git diff --check` before finishing. Limit any whitespace cleanup to files and lines you changed; report unrelated existing issues separately.
 
 ## Completion report

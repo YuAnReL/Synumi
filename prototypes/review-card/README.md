@@ -10,6 +10,6 @@ The card slides up, limits its text height with scrolling, supports narrow views
 
 ## Integration boundary
 
-This preview owns its composer to demonstrate the earlier design. The production app is the [standalone Electron companion](../../frontend/ui/electron/README.md), which captures a focused input on an explicit shortcut and applies the reviewed wording back to that input.
+This preview owns its composer to demonstrate the earlier design. The [Tauri companion](../../frontend/ui/tauri/README.md) captures a focused input on an explicit shortcut and applies the reviewed wording back to that input.
 
-The earlier Word Refiner VS Code extension and its sidebar card have been [removed](../../docs/2026-10-25-remove-vscode-extension.md). This prototype has no dependency on that integration, and editing it does not change the production Electron UI.
+The earlier Word Refiner VS Code extension and its sidebar card were retired. The live UI is maintained in the [Tauri renderer](../../frontend/ui/tauri/renderer/).

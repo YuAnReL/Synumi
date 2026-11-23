@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <section id="shortcut-guide" class="glass-frame" aria-labelledby="shortcut-title" tabindex="-1" hidden>
+      <header class="guide-header">
+        <div id="guide-drag" class="brand"><img class="brand-icon" src="synumi.png" alt="" width="32" height="32"> Synumi</div>
+        <button id="guide-close" type="button" aria-label="Close guide" data-i18n-aria-label="guideClose" title="Close guide" data-i18n-title="guideClose">×</button>
+      </header>
+      <div class="guide-content">
+        <div class="guide-copy">
+          <h1 id="shortcut-title" data-i18n="guideTitle">From draft to refinement</h1>
+          <ol class="guide-steps">
+            <li data-i18n="guideFocus">Focus a text field</li>
+            <li data-i18n="guidePress">Press the shortcut</li>
+            <li data-i18n="guideApply">Review and apply</li>
+          </ol>
+        </div>
+        <div class="guide-demo">
+          <div class="guide-field" aria-hidden="true"></div>
+          <div id="shortcut-keys" dir="ltr" class="guide-keys" role="group" aria-label="Refinement shortcut" data-i18n-aria-label="shortcut"></div>
+        </div>
+      </div>
+      <footer class="guide-footer">
+        <span data-i18n="guideEscape">Press Esc to close</span>
+        <button id="guide-done" type="button" data-i18n="guideDone">Got it</button>
+      </footer>
+    </section>
+    <section id="review" aria-label="Review refinement" data-i18n-aria-label="review">
+      <textarea id="refined" dir="auto" rows="2" maxlength="131072" aria-label="Edit refined wording" data-i18n-aria-label="editRefinement" aria-describedby="review-help" placeholder="Enter text before applying" data-i18n-placeholder="enterText" spellcheck="true" hidden></textarea>
+      <p id="review-status" role="status"></p>
+      <p id="edit-status" role="status"></p>
+      <button id="apply" class="glass-apply" type="button" aria-label="Apply refinement" data-i18n-aria-label="apply" title="Apply refinement" data-i18n-title="apply" hidden>
+        <img class="apply-icon" src="synumi.png" alt="" width="28" height="28">
+      </button>
+      <svg class="review-optics" aria-hidden="true" focusable="false" width="0" height="0">
+        <defs>
+          <filter id="review-rim-lens" x="0" y="0" width="1" height="1" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB">
+            <feImage href="review-rim.png" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="rim"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.69" xChannelSelector="R" yChannelSelector="G" result="red-bend"/>
+            <feColorMatrix in="red-bend" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.63" xChannelSelector="R" yChannelSelector="G" result="green-bend"/>
+            <feColorMatrix in="green-bend" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="green"/>
+            <feDisplacementMap in="SourceGraphic" in2="rim" scale="0.57" xChannelSelector="R" yChannelSelector="G" result="blue-bend"/>
+            <feColorMatrix in="blue-bend" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blue"/>
+            <feBlend in="red" in2="green" mode="screen" result="red-green"/>
+            <feBlend in="red-green" in2="blue" mode="screen"/>
+          </filter>
+        </defs>
+      </svg>
+      <p id="review-help" class="visually-hidden" data-i18n="reviewHelp">Apply updates the original input and leaves it unsent. Press Escape to dismiss the review.</p>
+    </section>
+  </main>
+  <script src="messages.js"></script>
+  <script src="i18n.js"></script>
+  <script src="tauri-bridge.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

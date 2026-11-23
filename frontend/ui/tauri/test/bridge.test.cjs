@@ -7,6 +7,13 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 
 const bridge = fs.readFileSync(path.join(__dirname, "../tauri-bridge.js"), "utf8");
+const rendererSource = (name) => fs.readFileSync(path.join(__dirname, "../renderer", name), "utf8");
+
+function loadLocale(window, document, languages = ["en-US"]) {
+  const context = { window, document, navigator: { languages } };
+  vm.runInNewContext(rendererSource("messages.js"), context);
+  vm.runInNewContext(rendererSource("i18n.js"), context);
+}
 
 test("the renderer can read states and send explicit review decisions through a limited IPC bridge", async () => {
   let notify, state = { phase: "paused" }, subscribed = false, release;
@@ -33,12 +40,317 @@ test("the renderer can read states and send explicit review decisions through a 
   notify({ payload: { phase: "ignored" } });
   assert.deepEqual(await delivered, state);
   await window.companion.edit(17, "An edited suggestion");
+  await window.companion.resize(17, 46);
   await window.companion.decide(17, "apply", "Final wording");
   await window.companion.dismiss();
+  await window.companion.dragGuide();
   assert.deepEqual(requests, [["review_state", undefined], ["review_state", undefined],
-    ["review_edit", { id: 17, text: "An edited suggestion" }],
-    ["review_decision", { id: 17, action: "apply", text: "Final wording" }], ["review_dismiss", undefined]]);
-  assert.equal((await window.companion.model("save")).ok, false);
-  assert.equal((await window.companion.account("signin")).ok, false);
-  assert.equal(requests.length, 5);
+    ["review_edit", { id: 17, text: "An edited suggestion" }], ["review_resize", { id: 17, height: 46 }],
+    ["review_decision", { id: 17, action: "apply", text: "Final wording" }], ["review_dismiss", undefined],
+    ["guide_drag", undefined]]);
+  assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "dragGuide", "edit", "onState", "resize", "state"]);
+});
+
+test("the welcome guide shows the configured shortcut, supports dragging, and dismisses from all three controls", async () => {
+  const requests = [];
+  const nodes = new Map();
+  let render, renderInitial, focused;
+  class Element extends EventTarget {
+    setAttribute() {}
+    focus() { focused = this; }
+    replaceChildren(...children) {
+      this.textContent = children.map((child) => child.textContent).join(" ");
+    }
+  }
+
+  const document = new EventTarget();
+  document.documentElement = { lang: "en" };
+  document.querySelectorAll = () => [];
+  document.getElementById = (id) => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  document.createElement = () => new Element();
+  const state = { phase: "welcome", shortcut: "Ctrl+Shift+F8" };
+  const window = { companion: {
+    onState: (callback) => { render = callback; },
+    state: () => new Promise((resolve) => { renderInitial = resolve; }),
+    dragGuide: async () => { requests.push("drag"); },
+    dismiss: () => {
+      requests.push("dismiss");
+      render({ phase: "paused" });
+    },
+  } };
+  loadLocale(window, document);
+  const renderer = rendererSource("renderer.js");
+  vm.runInNewContext(renderer, {
+    window, document, CSS: { supports: () => false },
+    ResizeObserver: class { observe() {} },
+  });
+
+  renderInitial(state);
+  await Promise.resolve();
+  const guide = nodes.get("shortcut-guide");
+  assert.equal(guide.hidden, false);
+  assert.equal(nodes.get("review").hidden, true);
+  assert.equal(focused, guide);
+  assert.equal(nodes.get("shortcut-keys").textContent, "Ctrl + Shift + F8");
+
+  const titleBar = nodes.get("guide-drag");
+  const drag = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
+  titleBar.dispatchEvent(drag);
+  assert.equal(drag.defaultPrevented, true);
+  nodes.get("guide-close").dispatchEvent(new Event("click"));
+  assert.equal(guide.hidden, true);
+  titleBar.dispatchEvent(drag);
+  render(state);
+  nodes.get("guide-done").dispatchEvent(new Event("click"));
+  assert.equal(guide.hidden, true);
+  render(state);
+  const escape = new Event("keydown", { cancelable: true });
+  escape.key = "Escape";
+  document.dispatchEvent(escape);
+  assert.equal(guide.hidden, true);
+  assert.equal(nodes.get("review").hidden, false);
+  assert.deepEqual(requests, ["drag", "dismiss", "dismiss", "dismiss"]);
+  render({ phase: "setup-error", message_key: "verifyFailed", ui_language: "zh-TW" });
+  assert.equal(document.documentElement.lang, "zh-TW");
+  assert.equal(nodes.get("review-status").textContent, window.synumiMessages["zh-TW"].verifyFailed);
+});
+
+test("every interface language covers all English message keys and the embedded HTML labels", () => {
+  const window = {};
+  loadLocale(window, {});
+  const catalogs = window.synumiMessages;
+  const supported = ["en", "zh-CN", "zh-TW"];
+  assert.deepEqual(Object.keys(window.synumiLocale.languages), supported);
+  assert.deepEqual(Object.keys(catalogs), supported);
+  const keys = Object.keys(catalogs.en).sort();
+  for (const [code, messages] of Object.entries(catalogs)) {
+    assert.deepEqual(Object.keys(messages).sort(), keys, code);
+    assert.ok(Object.values(messages).every((message) => typeof message === "string" && message.trim()), code);
+  }
+  for (const page of ["index.html", "settings.html", "tray.html"]) {
+    for (const [, key] of rendererSource(page).matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) {
+      assert.ok(Object.hasOwn(catalogs.en, key), key);
+    }
+  }
+});
+
+test("system language recognizes regional and script variants and falls back to English", () => {
+  for (const [languages, expected] of [
+    [["zh-Hant"], "zh-TW"], [["zh-Hant-CN"], "zh-TW"], [["zh-HK"], "zh-TW"],
+    [["zh-SG"], "zh-CN"], [["zh-Hans-TW"], "zh-CN"], [["en-GB", "zh-TW"], "en"],
+    [["ja-JP", "zh-MO"], "zh-TW"], [["ar-EG", "zh-SG"], "zh-CN"], [["de-DE", "fr-FR"], "en"],
+  ]) {
+    const window = {};
+    const document = { documentElement: {}, querySelectorAll: () => [] };
+    loadLocale(window, document, languages);
+    window.synumiLocale.use("system");
+    assert.equal(document.documentElement.lang, expected);
+    window.synumiLocale.use("zh-CN");
+    assert.equal(document.documentElement.lang, "zh-CN");
+    window.synumiLocale.use("ar");
+    assert.equal(document.documentElement.lang, expected);
+  }
+});
+
+function settingsFixture() {
+  const nodes = new Map();
+  const requests = [];
+  let focused;
+  class Element extends EventTarget {
+    attributes = new Map();
+    dataset = {};
+    append() {}
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name); }
+    toggleAttribute(name, enabled) {
+      if (enabled) this.attributes.set(name, "");
+      else this.attributes.delete(name);
+    }
+    focus() { focused = this; }
+    querySelectorAll() { return []; }
+    replaceChildren() {}
+  }
+  const byId = (id) => {
+    if (!nodes.has(id)) nodes.set(id, new Element());
+    return nodes.get(id);
+  };
+  const html = fs.readFileSync(path.join(__dirname, "../renderer/settings.html"), "utf8");
+  const tabIds = Array.from(html.matchAll(/<button\b[^>]*\brole="tab"[^>]*>/g), ([button]) => {
+    const id = /\bid="([^"]+)"/.exec(button)[1];
+    byId(id).setAttribute("aria-controls", /\baria-controls="([^"]+)"/.exec(button)[1]);
+    return id;
+  });
+  assert.deepEqual(tabIds, ["refine-tab", "model-tab"]);
+  const [generalTab, providerTab] = tabIds.map(byId);
+  const tabList = new Element();
+  tabList.querySelectorAll = () => [generalTab, providerTab];
+  const form = byId("configuration");
+  form.querySelector = () => tabList;
+  const controls = new Element();
+  controls.querySelector = () => new Element();
+
+  let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
+    refinement: { translate: false, target_language: "en", style: "preserve" } };
+  const model = { revision: 1, settings: { provider: "openai_chatgpt", model: "example-model" } };
+  const window = new EventTarget();
+  window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
+    requests.push({ action, value });
+    if (action === "general_save") {
+      if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
+      general = { ...general, ...value };
+      return general;
+    }
+    if (action === "language_set") {
+      if (value === "zh-CN") throw "Could not save your preferences.";
+      general.ui_language = value;
+      return value;
+    }
+    return { general_get: general, model_get: model, model_save: model,
+      startup_get: { available: true }, account_status: {} }[action];
+  } } };
+  const document = {
+    getElementById: byId, querySelector: () => controls, documentElement: { lang: "en" },
+    querySelectorAll: (selector) => selector === "[data-i18n]" ?
+      [...nodes.values()].filter((node) => node.dataset.i18n) : [],
+  };
+  loadLocale(window, document);
+  const renderer = rendererSource("settings.js");
+  vm.runInNewContext(renderer, {
+    window, document, Option: class extends Element {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
+  });
+  const settle = () => new Promise(setImmediate);
+  const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+  return { byId, requests, window, document, generalTab, providerTab, tabList, focused: () => focused, settle, submit };
+}
+
+test("Settings opens on General and saves the active settings tab", async () => {
+  const { byId, requests, generalTab, providerTab, tabList, focused, settle, submit } = settingsFixture();
+  const save = byId("save-settings");
+  assert.equal(save.disabled, true);
+  await settle();
+
+  assert.equal(generalTab.getAttribute("aria-selected"), "true");
+  assert.equal(byId("refine-panel").hidden, false);
+  assert.equal(byId("model-panel").hidden, true);
+  assert.equal(save.textContent, "Save general settings");
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "general_save");
+
+  const press = (key) => tabList.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
+  press("End");
+  assert.equal(focused(), providerTab);
+  assert.equal(byId("model-panel").hidden, false);
+  assert.equal(save.textContent, "Save provider");
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "model_save");
+
+  press("Home");
+  assert.equal(focused(), generalTab);
+  assert.equal(byId("model-panel").hidden, true);
+});
+
+function pressShortcut(button, key, options = {}) {
+  const event = Object.assign(new Event("keydown", { cancelable: true }), {
+    key, getModifierState: () => false, ...options,
+  });
+  button.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("setting the interface language saves immediately without applying pending refinement or shortcut changes", async () => {
+  const { byId, requests, window, document, settle, submit } = settingsFixture();
+  const language = byId("interface-language");
+  await settle();
+  assert.equal(language.value, "en");
+  assert.equal(language.disabled, false);
+  byId("refine-style").value = "technical";
+  const recorder = byId("refinement-shortcut");
+  recorder.dispatchEvent(new Event("click"));
+  pressShortcut(recorder, "F8", { ctrlKey: true });
+  language.value = "zh-TW";
+  language.dispatchEvent(new Event("change"));
+  await settle();
+  assert.equal(requests.at(-1).action, "language_set");
+  assert.equal(requests.at(-1).value, "zh-TW");
+  assert.equal(document.documentElement.lang, "zh-TW");
+  assert.equal(byId("save-settings").textContent, window.synumiMessages["zh-TW"].saveGeneral);
+  assert.equal(byId("shortcut-value").textContent, "Ctrl+F8");
+  assert.equal(byId("refine-style").value, "technical");
+
+  language.value = "zh-CN";
+  language.dispatchEvent(new Event("change"));
+  await settle();
+  assert.equal(language.value, "zh-TW");
+  assert.equal(document.documentElement.lang, "zh-TW");
+  assert.equal(byId("interface-language-status").textContent, window.synumiMessages["zh-TW"].saveFailed);
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).value.shortcut, "Ctrl+F8");
+  assert.equal(requests.at(-1).value.refinement.style, "technical");
+});
+
+test("General records a shortcut with keys and commits it only on Save", async () => {
+  const { byId, requests, settle, submit } = settingsFixture();
+  const recorder = byId("refinement-shortcut");
+  const label = byId("shortcut-value");
+  const help = byId("shortcut-help");
+  await settle();
+  assert.equal(label.textContent, "Ctrl+Alt+R");
+  recorder.dispatchEvent(new Event("click"));
+  assert.equal(label.textContent, "Press shortcut…");
+  assert.equal(pressShortcut(recorder, "Control", { ctrlKey: true }), true);
+  assert.equal(pressShortcut(recorder, "r", { keyCode: 82 }), true);
+  assert.match(help.textContent, /Use a modifier/);
+  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, isComposing: true });
+  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, altKey: true, getModifierState: () => true });
+  assert.equal(label.textContent, "Press shortcut…");
+
+  assert.equal(pressShortcut(recorder, "+", { keyCode: 187, ctrlKey: true, shiftKey: true }), true);
+  assert.equal(label.textContent, "Ctrl+Shift+=");
+  assert.match(help.textContent, /Save general settings/);
+  assert.equal(requests.some(({ action }) => action === "general_save"), false);
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).value.shortcut, "Ctrl+Shift+=");
+  assert.equal(label.textContent, "Ctrl+Shift+=");
+  assert.equal(byId("config-status").textContent, "General settings saved.");
+});
+
+test("cancelling or leaving the shortcut recorder preserves the candidate and a failed registration can be retried", async () => {
+  const { byId, requests, window, settle, submit } = settingsFixture();
+  const recorder = byId("refinement-shortcut");
+  const label = byId("shortcut-value");
+  const activate = () => recorder.dispatchEvent(new Event("click"));
+  await settle();
+  activate();
+  pressShortcut(recorder, "F9", { ctrlKey: true, altKey: true });
+  submit();
+  await settle();
+  assert.match(byId("config-status").textContent, /shortcut is unavailable/);
+  assert.equal(label.textContent, "Ctrl+Alt+F9");
+
+  activate();
+  assert.equal(pressShortcut(recorder, "Escape"), true);
+  assert.equal(label.textContent, "Ctrl+Alt+F9");
+  activate();
+  assert.equal(pressShortcut(recorder, "Tab", { shiftKey: true }), false);
+  recorder.dispatchEvent(new Event("blur"));
+  assert.equal(label.textContent, "Ctrl+Alt+F9");
+  activate();
+  window.dispatchEvent(new Event("blur"));
+  assert.equal(label.textContent, "Ctrl+Alt+F9");
+
+  activate();
+  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, repeat: true });
+  assert.equal(label.textContent, "Press shortcut…");
+  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, shiftKey: true });
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).value.shortcut, "Ctrl+Shift+R");
+  assert.equal(byId("config-status").textContent, "General settings saved.");
 });

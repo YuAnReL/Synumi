@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "The dedicated local Settings window may manage desktop settings.",
+  "windows": ["settings"],
+  "permissions": ["allow-desktop-settings"]
+}

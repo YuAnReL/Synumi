@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="trayTitle">Synumi tray</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="tray-body">
+  <section class="glass-frame tray-panel" aria-labelledby="tray-title">
+    <h1 id="tray-title" class="brand"><img class="brand-icon" src="synumi.png" alt="" width="24" height="24"> Synumi</h1>
+    <div class="tray-actions">
+      <button type="button" data-action="settings">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3m4 1v3m-4 1v3"/></svg>
+        <span data-i18n="traySettings">Settings…</span>
+      </button>
+      <button type="button" data-action="help">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M4.5 6.5h.1m3.4 0h.1m3.4 0h.1M5 9.5h6"/></svg>
+        <span data-i18n="trayHelp">How to refine</span>
+      </button>
+      <button type="button" data-action="quit">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H3v10h4m0-5h7m-2.5-2.5L14 8l-2.5 2.5"/></svg>
+        <span data-i18n="quit">Quit</span>
+      </button>
+    </div>
+  </section>
+  <script src="messages.js"></script>
+  <script src="i18n.js"></script>
+  <script src="tray.js"></script>
+</body>
+</html>

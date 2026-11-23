@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="settingsTitle">Synumi Settings</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main class="card glass-frame settings-card">
+    <header id="settings-header">
+      <div id="settings-drag"><h1 id="settings-title" class="brand"><img class="brand-icon" src="synumi.png" alt="" width="24" height="24"> <span data-i18n="settingsTitle">Synumi Settings</span></h1></div>
+      <div class="window-controls" role="group" aria-label="Window controls" data-i18n-aria-label="windowControls">
+        <button type="button" data-window-action="minimize" aria-label="Minimize" data-i18n-aria-label="minimize" title="Minimize" data-i18n-title="minimize">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 11.5h9"/></svg>
+        </button>
+        <button type="button" data-window-action="maximize" aria-label="Maximize" data-i18n-aria-label="maximize" title="Maximize" data-i18n-title="maximize">
+          <svg class="maximize-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx=".8"/></svg>
+          <svg class="restore-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="5.5" width="7" height="7" rx=".8"/><path d="M5.5 5.5V4.3a.8.8 0 0 1 .8-.8h5.4a.8.8 0 0 1 .8.8v5.4a.8.8 0 0 1-.8.8h-1.2"/></svg>
+        </button>
+        <button type="button" data-window-action="close" aria-label="Close" data-i18n-aria-label="close" title="Close" data-i18n-title="close">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
+        </button>
+      </div>
+    </header>
+    <form id="configuration" aria-labelledby="settings-title" novalidate>
+      <div class="settings-tabs" role="tablist" aria-label="Settings" data-i18n-aria-label="settings">
+        <button id="refine-tab" type="button" role="tab" aria-selected="true" aria-controls="refine-panel" data-i18n="general">General</button>
+        <button id="model-tab" type="button" role="tab" aria-selected="false" aria-controls="model-panel" tabindex="-1" data-i18n="modelProvider">Model provider</button>
+      </div>
+      <div id="settings-content">
+        <section id="model-panel" role="tabpanel" aria-labelledby="model-tab" hidden>
+          <label class="stacked"><span data-i18n="provider">Provider</span><select id="model-provider">
+            <option value="openai_chatgpt" data-i18n="chatgptAccount">ChatGPT account</option>
+            <option value="openai_api">OpenAI API</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai_compatible" data-i18n="openaiCompatible">OpenAI compatible</option>
+            <option value="anthropic" data-i18n="anthropicCompatible">Claude / Anthropic compatible</option>
+          </select></label>
+          <section id="chatgpt-connection" class="settings-section" aria-label="ChatGPT account" data-i18n-aria-label="chatgptAccount">
+            <p id="account-status" role="status" class="muted" data-i18n="accountDisconnected">Connect your ChatGPT plan for refinement.</p>
+            <label class="stacked"><span data-i18n="connection">Connection</span><select id="account-profile"><option value="" data-i18n="addConnection">Add a connection</option></select></label>
+            <div class="form-actions account-actions"><button id="account-signin" type="button" class="secondary" data-i18n="continueChatgpt">Continue with ChatGPT</button><button id="account-usage" type="button" class="quiet" data-i18n="manageUsage">Manage usage</button><button id="account-signout" type="button" class="quiet" disabled data-i18n="signOut">Sign out</button><button id="account-cancel" type="button" class="quiet" hidden data-i18n="cancelSignIn">Cancel sign-in</button></div>
+            <p id="account-message" role="status" class="muted"></p>
+          </section>
+          <label class="stacked"><span data-i18n="model">Model</span><input id="model-name" dir="ltr" maxlength="256" required spellcheck="false" placeholder="Model ID from your provider" data-i18n-placeholder="modelId"></label>
+          <div id="api-connection" hidden>
+            <label class="stacked"><span data-i18n="baseUrl">Base URL</span><input id="model-base-url" dir="ltr" type="url" maxlength="4096" spellcheck="false" required></label>
+            <label class="stacked"><span data-i18n="apiKey">API key</span><input id="model-api-key" dir="ltr" type="password" maxlength="32768" autocomplete="new-password" spellcheck="false" aria-describedby="api-key-status"></label>
+            <p id="api-key-status" class="muted" data-i18n="apiKeyHint">Enter a key, or configure the provider's environment variable.</p>
+          </div>
+          <details id="model-advanced" class="settings-disclosure">
+            <summary data-i18n="modelOptions">Model options</summary>
+            <label id="reasoning-label"><span data-i18n="reasoning">Reasoning</span><select id="model-reasoning"><option value="" data-i18n="providerDefault">Provider default</option><option value="none" data-i18n="off">Off</option><option value="minimal" data-i18n="minimal">Minimal</option><option value="low" data-i18n="low">Low</option><option value="medium" data-i18n="medium">Medium</option><option value="high" data-i18n="high">High</option><option value="xhigh" data-i18n="extraHigh">Extra high</option><option value="max" data-i18n="max">Max</option><option value="ultra" data-i18n="ultra">Ultra</option></select></label>
+            <label><span data-i18n="timeout">Timeout (seconds)</span><input id="model-timeout" type="number" min="1" max="120" value="60" required></label>
+            <div id="api-model-options" hidden>
+              <label><span data-i18n="outputTokens">Max output tokens</span><input id="model-max-tokens" type="number" min="256" max="65536" value="16384" required></label>
+              <label id="output-format-label"><span data-i18n="jsonOutput">JSON output</span><select id="model-output-format"><option value="prompt" data-i18n="promptedJson">Prompted JSON</option><option value="json_object" data-i18n="jsonObject">JSON object</option><option value="json_schema" data-i18n="jsonSchema">JSON schema</option></select></label>
+              <label><span data-i18n="apiKeyVariable">API key variable</span><input id="model-key-env" dir="ltr" maxlength="256" pattern="[A-Za-z_][A-Za-z0-9_]*" spellcheck="false"></label>
+            </div>
+          </details>
+        </section>
+        <section id="refine-panel" role="tabpanel" aria-labelledby="refine-tab">
+          <section class="settings-section">
+            <label class="stacked"><span data-i18n="interfaceLanguage">Interface language</span><select id="interface-language" aria-describedby="interface-language-status" disabled>
+              <option value="system" data-i18n="systemLanguage">System language</option>
+            </select></label>
+            <p id="interface-language-status" role="status" class="muted"></p>
+          </section>
+          <section class="settings-section">
+            <h2 data-i18n="startup">Startup</h2>
+            <label class="toggle"><input id="start-at-login" type="checkbox" aria-describedby="startup-help startup-status" disabled><span data-i18n="startAtLogin">Start Synumi when I sign in</span></label>
+            <p id="startup-help" class="muted" data-i18n="startupHelp">Start in the tray after Windows sign-in. Changes are saved immediately.</p>
+            <p id="startup-status" role="status" class="muted"></p>
+          </section>
+          <section class="settings-section" aria-labelledby="language-title">
+            <h2 id="language-title" data-i18n="draftLanguage">Draft language</h2>
+            <label class="toggle"><input id="refine-translate" type="checkbox"><span data-i18n="translate">Convert to a target language</span></label>
+            <label class="stacked"><span data-i18n="targetLanguage">Target language</span><select id="refine-language" disabled>
+              <option value="en">English</option><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option>
+              <option value="ja">日本語</option><option value="ko">한국어</option><option value="es">Español</option>
+              <option value="fr">Français</option><option value="de">Deutsch</option><option value="pt">Português</option>
+              <option value="it">Italiano</option><option value="ru">Русский</option><option value="ar">العربية</option>
+            </select></label>
+            <p class="muted" data-i18n="translationHelp">With conversion off, Synumi refines English and keeps other languages unchanged. Code, links and paths stay protected.</p>
+          </section>
+          <div class="field-pair">
+            <label class="stacked"><span data-i18n="refinementStyle">Refinement style</span><select id="refine-style"><option value="preserve" data-i18n="keepTone">Keep original tone</option><option value="concise" data-i18n="concise">Concise</option><option value="professional" data-i18n="professional">Professional</option><option value="friendly" data-i18n="friendly">Friendly</option><option value="technical" data-i18n="technical">Technical</option></select></label>
+            <div class="shortcut-field">
+              <label id="shortcut-label" for="refinement-shortcut" data-i18n="shortcut">Keyboard shortcut</label>
+              <button id="refinement-shortcut" type="button" aria-labelledby="shortcut-label shortcut-value" aria-describedby="shortcut-help" disabled><span id="shortcut-value"></span></button>
+              <p id="shortcut-help" class="muted" role="status" data-i18n="recordShortcut">Select to record a shortcut.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="settings-footer">
+        <p id="model-status" role="status" class="muted" hidden></p>
+        <p id="config-status" role="status" class="muted"></p>
+        <div class="form-actions"><button id="save-settings" type="submit" class="primary" disabled data-i18n="saveGeneral">Save general settings</button></div>
+      </div>
+    </form>
+  </main>
+  <script src="messages.js"></script>
+  <script src="i18n.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

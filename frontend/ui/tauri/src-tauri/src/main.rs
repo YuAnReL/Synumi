@@ -1,9 +1,21 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod account;
+#[cfg(windows)]
+mod account_http;
+#[cfg(windows)]
+mod credentials;
+#[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
 mod host;
+#[cfg(windows)]
+mod model_settings;
 #[cfg(any(windows, test))]
 mod review;
+#[cfg(windows)]
+mod settings;
 #[cfg(windows)]
 mod worker;
 
@@ -11,5 +23,5 @@ fn main() {
     #[cfg(windows)]
     host::run();
     #[cfg(not(windows))]
-    eprintln!("The Word Refiner Tauri preview supports Windows.");
+    eprintln!("Synumi supports Windows.");
 }
