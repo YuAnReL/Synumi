@@ -1,55 +1,70 @@
-# Word Refiner
+# Synomi
 
-Word Refiner improves English drafts while preserving meaning, code and literal content. Its frontend is a standalone Electron input companion.
+[English](docs/readme/README.en.md) · **简体中文** · [繁體中文](docs/readme/README.zh-TW.md)
 
-On Windows, focus a text input and press **Ctrl+Alt+R**. Edit the suggestion in the floating box and click the kite button on the right (**Apply refinement**) to update the original input. To keep your draft, press **Esc** with the review focused. Send from the original application when ready. Ordinary Enter/Send is not intercepted.
+**把发给编程助手的英文写得更清楚。**
 
-The Windows connector supports standard editable text controls exposed through public accessibility APIs, including browser forms and plain contenteditable regions. Codex in Windows VS Code uses a specialized profile with conversation and attachment checks. Passwords, read-only fields, embedded objects and controls without verified editing access are refused. Individual applications still need validation; macOS and Linux input connectors remain planned. See [focused input support](docs/2026-10-18-focused-inputs.md).
+Synomi 是一款 Windows 桌面工具，用来润色你正在写的英文提示词。写好草稿，按一下快捷键，就能在原输入框旁看到修改建议。你可以继续编辑建议，满意后应用，再在原应用里发送。
 
-## Run and configure
+Synomi 会调整语法和措辞，保留你的原意、语气和要求。草稿里的代码、路径、链接和 Markdown 格式也会保留。
 
-For source development, use Node.js 22.12+ and Python 3.10+. Run Electron on the machine where you type; use a Windows terminal for native Windows input access.
+## 看个例子
 
-The [Tauri migration preview](frontend/ui/tauri/README.md) is a separate Windows development target for testing the shortcut and review flow.
+**原稿**
 
-```sh
-npm --prefix frontend/ui/electron ci
-npm --prefix frontend/ui/electron start
+> Can you check why `loadConfig()` fail when `.env` is not exist? Please only explain the cause for now.
+
+**润色后**
+
+> Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
+
+## 快速开始
+
+1. **启动 Synomi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，之后可在托盘菜单里选择 **如何润色** 重看。
+2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。连接 ChatGPT 账号，或选择 API 服务并填入 API Key。选好模型后，点击 **保存模型服务**。
+3. **润色草稿。** 将光标留在输入框里，按默认快捷键 `Ctrl+Alt+R`。在浮窗中查看或编辑建议，点击紫色龙猫按钮 **应用润色**，或按 `Ctrl+Enter`，将修改写回原输入框。想保留原稿时，在浮窗里按 `Esc`。
+
+切换到其他应用会取消当前润色。修改过原输入框里的草稿后，可以再次按快捷键获取新建议。你可以在 **设置 → 常规** 自定义快捷键，或设置登录 Windows 时启动。
+
+## 界面语言
+
+Synomi 默认跟随系统语言，系统语言不受支持时使用英语。可在 **设置 → 常规 → 界面语言** 中切换，选择会立即保存。界面语言与草稿的目标语言分别设置。
+
+## 支持范围
+
+Synomi 目前支持 Windows，包括 VS Code 中的 Codex 输入框，以及兼容的浏览器表单和标准文本框。应用只处理能够验证读写的文本区域，具体范围见[输入框支持说明](docs/2026-10-18-focused-inputs.md)。
+
+润色时，当前草稿会发给你配置的模型服务。在浮窗里手动做的修改留在本地。
+
+## 从源码构建
+
+在满足 Tauri 开发要求的 Windows 环境中，从仓库根目录运行以下命令。
+
+```powershell
+cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-Portable Windows builds include Electron and do not need Node.js. Python remains an external prerequisite. The app opens Settings on first launch and stays in the tray. See the [Electron guide](frontend/ui/electron/README.md) for native Python, WSL backend setup and portable packaging.
+从仓库根目录启动源码构建的程序，并使用 Windows 原生 Python 3.10 或更高版本。便携版自带 Python 和润色所需的文件，使用系统的 Windows WebView2 Runtime，也可以通过 `Settings.cmd` 直接打开设置。便携版打包和本地测试步骤见 [Windows 构建指南](frontend/ui/tauri/README.md)。
 
-Settings has two tabs:
+## 项目架构
 
-- **Model provider**: ChatGPT account, official OpenAI API, OpenRouter, OpenAI-compatible services, or Claude/Anthropic-compatible services. Select the model and applicable connection details; **Save provider** writes only provider settings. API keys and subscription credentials stay encrypted in OS-backed storage. Saving provider settings does not generate a refinement.
-- **General**: Startup appears first, followed by optional target-language conversion, style, shortcut and collapsed advanced runtime settings. Translation is off by default, preserving non-English prose. The Windows startup switch saves immediately and is off by default; a configured app starts in the tray after sign-in. **Save general settings** saves refinement preferences and the shortcut.
-
-See [provider and refinement settings](docs/2026-10-20-provider-refine-settings.md) and [automatic startup](docs/2026-10-25-start-at-login.md). Model/API access depends on the selected provider and account.
-
-If your settings used Codex CLI for refinement, open **Model provider**, select ChatGPT account or an API provider, and choose **Save provider**. The settings screen offers ChatGPT account as a starting point and backs up your previous file when you save. See [Codex provider removal](docs/2026-11-17-remove-codex-refinement-provider.md).
-
-Manual edits to a suggestion stay local and require an explicit Apply. Switching to another window hides and retains a pending review until its original five-minute expiry. Returning to the original window restores it only after the input, text and context are verified. A changed draft needs a fresh refinement. See [editable suggestions](docs/2026-10-18-editable-refinement.md) and [window switching](docs/2026-10-18-window-switch-review-ux.md).
-
-## Architecture
-
-| Location | Responsibility |
+| 目录或文件 | 职责 |
 | --- | --- |
-| `frontend/ui/electron/` | Tray, settings, shortcut, floating review and explicit Apply lifecycle. |
-| `frontend/platforms/windows/` | Native focused-input capture, verification and writing, including the specialized Codex profile. |
-| `frontend/shared/json-process.js` | Bounded private JSON process transport. |
-| `backend/api/refine_draft.py` and `backend/api/model_settings.py` | Draft refinement, local prerequisite checks and model settings. |
-| `backend/refinement/` and `backend/providers/` | Protected-content validation, editing instructions and isolated provider calls. |
-| `backend/storage/`, `backend/reviews/` | Preserved history, stored suggestions and legacy approval persistence. |
-| `frontend/adapters/codex/`, `hooks/`, `contracts/` | Preserved Codex hook/app-server compatibility entry points and review metadata. |
-| `backend/api/review-server.js`, `frontend/shared/review_client.py` | Shared authenticated legacy review transport; a separate host must supply the explicit review decision callback. |
+| `frontend/ui/tauri/` | Windows 托盘、快捷键、WebView2 界面和手动应用流程。 |
+| `frontend/platforms/windows/` | 原生输入框的草稿读取、校验和写入，含 Codex 专用配置。 |
+| `backend/api/refine_draft.py` and `backend/api/model_settings.py` | 草稿润色、本地运行条件检查和模型设置。 |
+| `backend/refinement/` and `backend/providers/` | 受保护内容校验、编辑指令和隔离的模型调用。 |
+| `backend/storage/`, `backend/reviews/` | 历史记录、存储的建议和旧版审批记录。 |
+| `frontend/adapters/codex/`, `hooks/`, `contracts/` | 兼容旧版 Codex 钩子和 app-server 的入口，以及审阅元数据。 |
+| `backend/api/review-server.js`, `frontend/shared/review_client.py` | 经身份验证的旧版审阅传输，由独立宿主提供明确的审阅决策回调。 |
 
-Electron sends drafts privately to its Python worker, either natively or through the configured WSL bridge. Editing requests are isolated from the repository, tools and parent conversation. Protected code, inline literals, URLs, paths and Markdown structure are validated before a suggestion is accepted. The editing model must not answer or execute the draft, invent details or change its constraints or certainty. Translation is requested only when explicitly enabled in General.
+Tauri 通过私有通道把草稿交给原生 Python 工作进程。润色请求与代码仓库、工具和原对话隔离。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
 
-The Word Refiner VS Code extension, its webviews and private Codex UI patch have been removed from this repository. Electron requires no Word Refiner extension or submit-time hook. The specialized native Codex connector remains available. See [extension retirement](docs/2026-10-25-remove-vscode-extension.md) for the removed components and compatibility boundaries.
+桌面应用内置 Codex 专用连接。旧版 VS Code 集成的历史见[扩展停用记录](docs/2026-10-25-remove-vscode-extension.md)。
 
-## Preserved compatibility and history
+## 兼容性与历史记录
 
-The existing launchers remain available:
+以下启动入口仍可使用。
 
 ```sh
 python3 hooks/word_refiner.py --help
@@ -57,36 +72,29 @@ python3 -m hooks.word_refiner --help
 python3 hooks/codex_adapter.py --version
 ```
 
-Legacy hook/capture and app-server code remain for compatibility, with their CLI arguments and history schema preserved. A submission requiring review still blocks if no compatible review service is available; Electron does not host that submit-time review UI. The adapter forwards backend responses unchanged. If you still use the legacy adapter, it locates the native Codex executable for forwarding; `codex_path` is an optional override for that adapter. For legacy submit-time refinement, configure an API provider with its key in the hook or adapter process environment.
+项目保留旧版钩子、采集和 app-server 的命令行参数与历史记录格式。需要审阅的提交在审阅服务不可用时仍会被拦住。适配器原样转发后端响应，自动定位原生 Codex 程序，也可通过 `codex_path` 指定路径。若使用旧版提交时润色，请配置 API 服务，并在钩子或适配器进程的环境中提供密钥。
 
-Keep `"interaction_mode": "shortcut"` in the project model settings when using Electron so an old registered hook or adapter does not request another review. Existing external installations are separate from repository source removal. Follow the [legacy cleanup record](docs/2026-10-18-legacy-plugin-cleanup.md) when migrating an old installation; removing files here does not restore installed-client patches or editor settings.
+如需让桌面快捷键与已注册的旧版钩子或适配器共存，请在项目模型设置中保留 `"interaction_mode": "shortcut"`。迁移旧安装见[旧版清理记录](docs/2026-10-18-legacy-plugin-cleanup.md)。
 
-Captured messages remain under ignored `data/`. Existing history can be inspected locally:
+采集的消息保存在被 Git 忽略的 `data/` 中。可以用以下命令查看本地历史记录。
 
 ```sh
 python3 hooks/word_refiner.py messages
 python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
 ```
 
-Debug capture remains explicitly opt-in through the legacy `debug` setting. Captured drafts, debug snapshots, credentials, databases and generated packages must stay out of commits.
+旧版调试采集需通过 `debug` 主动开启。提交代码时请排除采集的草稿、调试快照、凭据、数据库和生成的安装包。
 
-## Validate and package
+## 验证
 
-Run from the repository root:
+在仓库根目录运行以下命令。
 
 ```sh
 python3 -m unittest discover -s tests -v
-npm --prefix frontend/ui/electron test
 node --test tests/review-server.test.js
+node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
-Tests use synthetic drafts, fake providers, temporary databases and loopback services. Shared review transport tests run independently of VS Code. For the production renderer/preload smoke test, run the following on a machine with a native Electron runtime:
+测试使用合成草稿、模拟服务商、临时数据库和回环服务。[Windows 构建指南](frontend/ui/tauri/README.md)说明了如何用本地测试服务和受支持的 Windows 输入框进行验证。
 
-```sh
-npm --prefix frontend/ui/electron run test:ui
-npm --prefix frontend/ui/electron run package -- win32 x64
-```
-
-Packaging creates a portable directory under `dist/electron/`; use `--out-name NAME` for an isolated build directory. See the [Electron build guide](frontend/ui/electron/README.md#validation-and-portable-builds) for cached-runtime checksum checks and supported targets. No VSIX is produced.
-
-The [split Review design](prototypes/review-card/split-review.html) is the approved visual reference for the current popup. The dated files in `docs/` record earlier experiments and implementations. Commands and paths in those historical reports can describe components that have since been retired. The [review-card prototype](prototypes/review-card/README.md) also records the earlier design.
+当前浮窗采用[分区审阅设计](prototypes/review-card/split-review.html)。`docs/` 下带日期的文件和[审阅卡片原型](prototypes/review-card/README.md)记录了早期实验和实现，其中的命令和路径可能涉及已停用的组件。
