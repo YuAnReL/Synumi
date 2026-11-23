@@ -26,10 +26,6 @@ These instructions apply throughout this repository. Follow higher-priority syst
 - `backend/api/refine_draft.py` and `backend/api/model_settings.py` serve the desktop's private Python worker. Shared editing and provider logic lives in `backend/refinement/` and `backend/providers/`. The desktop supports ChatGPT account authorization and API providers. Keep account authorization and Windows credential storage in the Rust host.
 - The desktop interface and repository README support English, Simplified Chinese, and Traditional Chinese. Keep interface locale independent of draft translation and its target language.
 
-### Retired integrations
-
-- Keep desktop refinement and review on the shortcut, native connector, and private worker paths. The repository's Codex submit hook, app-server wrapper, and standalone legacy review transport are retired, along with the earlier Electron frontend, Word Refiner VS Code extension, and Codex CLI editing provider. Dated documents and `prototypes/review-card/` record earlier designs and integrations.
-
 ## Required behavior
 
 ### Word Refiner
@@ -53,10 +49,10 @@ These instructions apply throughout this repository. Follow higher-priority syst
 - Installing or activating editor extensions, reloading the editor, changing Codex trust or executable settings, patching an installed Codex bundle, and making live model calls require authorization for that action. Ordinary code changes and automated tests do not imply it. Prepare and validate the repository changes before requesting any missing authorization.
 - Resolve desktop resources relative to the checkout or portable package. Keep machine-specific paths out of the source.
 
-## Implementation and compatibility
+## Implementation
 
 - Follow existing Rust, PowerShell, Python, and JavaScript conventions. Prefer the Python standard library and Node built-ins. Keep runtime dependencies minimal and justify new dependencies.
-- Preserve desktop launcher arguments, configuration defaults, and the worker and review contracts unless the requested change explicitly revises them. Update affected documentation when user-visible behavior changes.
+- Update affected documentation when user-visible behavior changes.
 - Add new Tauri renderer assets to the explicit `frontendDist` file list in `frontend/ui/tauri/src-tauri/tauri.conf.json`. Keep test-only tools, credentials, and history out of runtime assets.
 
 ## Major change documentation
