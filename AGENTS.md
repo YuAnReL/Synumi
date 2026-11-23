@@ -13,18 +13,42 @@ These instructions apply throughout this repository. Follow higher-priority syst
 
 ## Project boundaries
 
-- Word Refiner improves English in coding-assistant prompts while preserving meaning. The frontend is the Windows Tauri companion in `frontend/ui/tauri/`, with an explicit shortcut and apply-only review. Its Windows connector supports focused text inputs and a specialized Codex profile. The earlier Word Refiner VS Code extension has been removed; do not reintroduce it as a dependency. Other OS composer connectors remain plans unless explicitly implemented.
-- `backend/` contains shared refinement, providers, stored suggestions, approval persistence, history, and the authenticated review server. `frontend/adapters/codex/` owns hook validation, native protocol mapping, and background classification. Preserve the compatibility entry points: `python3 hooks/word_refiner.py` and `python3 -m hooks.word_refiner`, plus the executable launcher `hooks/codex_adapter.py`.
-- `frontend/shared/` contains the Python review client. `contracts/` owns legacy review protocol metadata. The removed `frontend/ui/vscode/` and `frontend/adapters/codex/vscode/` directories are not runtime components. `frontend/adapters/claude_code/` is reserved and not implemented. `prototypes/review-card/` is a design prototype. The desktop renderer lives in `frontend/ui/tauri/renderer/`. Dated documents may describe removed integrations as historical records.
-- Keep client protocol details and private Codex UI symbols in the client integration. Shared refinement and storage logic must not depend on VS Code APIs or build-specific symbols.
-- `data/` and `dist/` are generated, ignored directories. Do not commit captured messages, debug snapshots, endpoint descriptors, SQLite files, screenshots, or VSIX artifacts.
+### Product direction
+
+- The product direction is a desktop platform for short workflows users define and run with shortcuts. Users decide what their workflows do and can start from a built-in template such as Word Refiner. Keep refinement-specific behavior in Word Refiner when designing shared workflow features.
+- The Windows app ships the first built-in workflow, Word Refiner. User-defined workflows and editable workflow templates are future work.
+
+### Current desktop app
+
+- `frontend/ui/tauri/` owns the Windows desktop app, including the Rust host, WebView2 renderer, tray, shortcuts, settings, and apply-only review. The Windows x64 portable ZIP includes the Python worker and uses the system WebView2 Runtime. See [the Windows guide](frontend/ui/tauri/README.md) for build and distribution details.
+- `frontend/platforms/windows/` owns focused-input capture, verification, and writeback for supported Windows controls, including the specialized Codex input profile in VS Code. Keep app-specific UI details inside the connector. Other OS connectors are future work.
+- `backend/api/refine_draft.py` and `backend/api/model_settings.py` serve the desktop's private Python worker. Shared editing and provider logic lives in `backend/refinement/` and `backend/providers/`. The desktop supports ChatGPT account authorization and API providers. Keep account authorization and Windows credential storage in the Rust host.
+- The desktop interface and repository README support English, Simplified Chinese, and Traditional Chinese. Keep interface locale independent of draft translation and its target language.
+
+### Legacy compatibility
+
+- `frontend/adapters/codex/` owns legacy hook validation, native app-server protocol mapping, and background classification. Preserve `python3 hooks/word_refiner.py`, `python3 -m hooks.word_refiner`, and the executable launcher `hooks/codex_adapter.py`.
+- `backend/storage/` and `backend/reviews/` hold stored messages, review records, and approvals. The legacy review transport uses `backend/api/review-server.js`, `frontend/shared/review_client.py`, and `contracts/`. Keep shared refinement and storage independent of client-specific APIs and protocol details.
+- The Electron frontend, the Word Refiner VS Code extension, and the Codex CLI editing provider are retired. `frontend/adapters/claude_code/` is a placeholder. Dated documents and `prototypes/review-card/` may describe earlier designs and integrations.
+- `data/` and `dist/` are generated, ignored directories. Keep captured messages, debug snapshots, endpoint descriptors, SQLite files, screenshots, and generated packages out of Git.
 
 ## Required behavior
 
-- Preserve the user's meaning, tone, constraints, questions, and certainty. The editing model must not answer the draft, perform its instructions, invent details, or translate non-English prose.
-- Preserve protected code, inline literals, URLs, paths, Markdown structure, attachments, and unrelated native request fields. Validate model output and protected-token order and multiplicity before accepting a revision.
-- Every reviewed composer draft requires an explicit decision, including unchanged suggestions. Never add automatic approval or reuse a decision for another draft. Cancellation, dismissal, expiry, interruption, an unavailable review service, or a storage failure must block a submission requiring review.
-- A model failure may offer **Send original** or **Don't send**; it must not silently forward the draft. Preserve capture-only mode's documented behavior of allowing submission when saving fails.
+### Word Refiner
+
+- Preserve the user's meaning, constraints, questions, and certainty. Keep the original tone by default and honor any explicitly selected refinement style. The editing model must treat the draft as text to edit and avoid answering it, carrying out its instructions, or inventing details.
+- Refine English and leave other prose unchanged by default. When the user enables conversion, translate ordinary prose into the configured target language.
+- Preserve protected code, inline literals, URLs, paths, and Markdown structure. Validate model output and protected-token order and multiplicity before accepting a revision.
+
+### Desktop review and writeback
+
+- Start refinement on the user's shortcut, capture the supported focused input, and present the suggestion for editing. Require explicit Apply for every writeback, including an unchanged suggestion. Bind Apply to the current review and verify the original input and draft again before writing. Leave sending to the user in the original app.
+- Cancel a pending review on dismissal, expiry, or switching to another app. Require a new review if the draft changes. Abort writeback when capture, refinement, or verification fails. Review edits stay local.
+
+### Legacy Codex submission
+
+- Preserve attachments and unrelated native request fields. Require an explicit decision for every submission subject to review, including unchanged suggestions. Block submission on cancellation, dismissal, expiry, interruption, an unavailable review service, or storage failure.
+- A model failure may offer **Send original** or **Don't send**. Release the original after a model failure only on an explicit **Send original** decision. Preserve capture-only mode's documented behavior of allowing submission when saving fails.
 - Bind decisions and single-use approvals to the correct request, selected text, conversation, and workspace. A changed draft needs a new review; stale, cancelled, or expired decisions cannot release another submission.
 - Classify composer input through protocol metadata and complete structured envelopes. Background title generation, subagent traffic, tool continuations, and structured question replies must pass through unchanged without refinement, review, or capture. Do not infer background traffic from words in ordinary user prose.
 - Keep other app-server requests and responses flowing while review is pending. Preserve request IDs, errors, attachments, and ordering requirements; do not block the entire transport on one review.
@@ -33,18 +57,18 @@ These instructions apply throughout this repository. Follow higher-priority syst
 
 ## Privacy and local environment
 
-- Keep the review service authenticated, bound to loopback, workspace-scoped, and bounded in request size and time. Preserve webview content escaping, Content Security Policy, and request-ID checks.
-- Keep editing-model requests isolated from repository context, tools, hooks, and the parent coding conversation. Preserve ephemeral, read-only execution and hook-recursion prevention.
+- Keep the legacy review service authenticated, bound to loopback, workspace-scoped, and bounded in request size and time. Preserve desktop WebView content escaping, Content Security Policy, window capabilities, and request-ID checks.
+- Keep editing-model requests isolated from repository context, tools, hooks, and the parent coding conversation. Use private worker input and non-persistent provider requests where supported.
 - Do not print or transmit credentials, endpoint tokens, captured prompts, or raw model process logs during routine diagnostics. Use synthetic examples and temporary databases for validation. Preserve explicit debug settings and local snapshot behavior.
-- Installing or activating a VSIX, reloading the editor, changing Codex trust or executable settings, patching an installed Codex bundle, and making live model calls require authorization for that action. Ordinary code changes and automated tests do not imply it. Prepare and validate the repository changes before requesting any missing authorization.
-- Resolve project resources from the project root and preserve Windows, Linux, macOS, WSL, and remote-workspace path handling. Do not add machine-specific absolute paths or assume the workspace extension runs on the user's local machine.
+- Installing or activating editor extensions, reloading the editor, changing Codex trust or executable settings, patching an installed Codex bundle, and making live model calls require authorization for that action. Ordinary code changes and automated tests do not imply it. Prepare and validate the repository changes before requesting any missing authorization.
+- Resolve desktop resources relative to the checkout or portable package. Preserve Windows, Linux, macOS, WSL, and remote-workspace path handling for shared and legacy entry points. Keep machine-specific paths out of the source.
 
 ## Implementation and compatibility
 
-- Follow existing Python and CommonJS conventions. Prefer the Python standard library and Node built-ins; keep runtime dependencies minimal and justify any new dependency needed for the request.
+- Follow existing Rust, PowerShell, Python, and JavaScript conventions. Prefer the Python standard library and Node built-ins. Keep runtime dependencies minimal and justify new dependencies.
 - Preserve existing CLI arguments, configuration defaults, review protocol fields, and hook/copy mode unless the requested change explicitly revises them. Update affected documentation when user-visible behavior changes.
 - Preserve stored messages during database migrations. Use the existing transactional storage patterns and handle concurrency without dropping submissions.
-- Add new Tauri renderer assets to the explicit `frontendDist` file list in `frontend/ui/tauri/src-tauri/tauri.conf.json`. Keep test-only tools, credentials, and history out of runtime assets. There is no VSIX packaging path.
+- Add new Tauri renderer assets to the explicit `frontendDist` file list in `frontend/ui/tauri/src-tauri/tauri.conf.json`. Keep test-only tools, credentials, and history out of runtime assets.
 
 ## Major change documentation
 
