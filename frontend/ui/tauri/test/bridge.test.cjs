@@ -229,6 +229,7 @@ function settingsFixture() {
 test("Settings opens on General and saves the active settings tab", async () => {
   const { byId, requests, generalTab, providerTab, tabList, focused, settle, submit } = settingsFixture();
   const save = byId("save-settings");
+  const content = byId("settings-content");
   assert.equal(save.disabled, true);
   await settle();
 
@@ -236,22 +237,28 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(byId("refine-panel").hidden, false);
   assert.equal(byId("model-panel").hidden, true);
   assert.equal(save.textContent, "Save general settings");
+  content.scrollTop = 120;
   submit();
   await settle();
   assert.equal(requests.at(-1).action, "general_save");
+  assert.equal(content.scrollTop, 120);
 
   const press = (key) => tabList.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
   press("End");
   assert.equal(focused(), providerTab);
   assert.equal(byId("model-panel").hidden, false);
+  assert.equal(content.scrollTop, 0);
   assert.equal(save.textContent, "Save provider");
+  content.scrollTop = 180;
   submit();
   await settle();
   assert.equal(requests.at(-1).action, "model_save");
+  assert.equal(content.scrollTop, 180);
 
   press("Home");
   assert.equal(focused(), generalTab);
   assert.equal(byId("model-panel").hidden, true);
+  assert.equal(content.scrollTop, 0);
 });
 
 function pressShortcut(button, key, options = {}) {

@@ -6,13 +6,13 @@ The review box follows the height of the suggestion and leaves 10 pixels of spac
 
 The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
 
-Settings opens on **General**, which contains the interface language, shortcut, wording preferences and Windows startup switch. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
-Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. Configure the language of the draft separately under **Draft language**.
+Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.
 
 Select **Keyboard shortcut** and press a modifier such as Ctrl or Alt with another key. Check the recorded combination, then select **Save general settings** to activate it. Press **Esc** or move focus away to cancel recording. If Windows reports that the shortcut is unavailable, choose another combination and save again.
 
-Choose the provider and model under **Settings → Model provider**. The account option opens the system browser for ChatGPT authorization. API providers can use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`.
+Under **Settings → Model provider**, choose a provider, configure its connection, and enter a model ID. The account option opens the system browser for ChatGPT authorization. API providers can use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`. Open **Advanced options** to adjust settings such as reasoning and timeout.
 
 Drag the **Settings** header to move the window. Minimize, Maximize or Restore, and Close are on the right side of that row.
 

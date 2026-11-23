@@ -102,6 +102,7 @@ window.addEventListener("resize", syncWindowState);
 syncWindowState();
 
 function showTab(index, focus = false) {
+  if (index !== tab) byId("settings-content").scrollTop = 0;
   tab = index;
   const onModel = tabs[tab] === modelTab;
   if (onModel) stopShortcutRecording();
@@ -110,7 +111,6 @@ function showTab(index, focus = false) {
     button.tabIndex = position === index ? 0 : -1;
     byId(button.getAttribute("aria-controls")).hidden = position !== index;
   });
-  byId("settings-content").scrollTop = 0;
   setMessage("save-settings", onModel ? "saveProvider" : "saveGeneral");
   save.disabled = saving || (onModel ? !model || accountBusy : !general);
   byId("model-status").hidden = !onModel;
