@@ -1,14 +1,42 @@
-# Word Refiner Tauri preview
+# Synumi for Windows
 
-The preview uses the shared review interface, Windows focused-input connector, and Python provider worker. Right-click its tray icon to open the glass menu with **How to refine** and **Quit**. **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the kite button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
+The Windows companion uses WebView2, the Windows focused-input connector, and the Python provider worker. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the purple chinchilla button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
-The preview reads an explicitly selected API configuration from disk and the provider key from the environment. It uses a separate app identifier and keeps the existing Electron account and API key stores out of its configuration. The Electron app currently provides ChatGPT sign-in, saved API keys, Settings, customizable shortcuts, startup registration, WSL backend configuration, and the portable distribution.
+The review box follows the height of the suggestion and leaves 10 pixels of space above and below the text area. It shows up to two lines at a time. Longer suggestions scroll inside the box.
 
-Use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows), Node.js 22.12+ for staging the web files, and a native Python 3.10+. Start from the repository root:
+The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
+
+Settings opens on **General**, which contains the interface language, shortcut, wording preferences and Windows startup switch. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+
+Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. Configure the language of the draft separately under **Draft language**.
+
+Select **Keyboard shortcut** and press a modifier such as Ctrl or Alt with another key. Check the recorded combination, then select **Save general settings** to activate it. Press **Esc** or move focus away to cancel recording. If Windows reports that the shortcut is unavailable, choose another combination and save again.
+
+Choose the provider and model under **Settings → Model provider**. The account option opens the system browser for ChatGPT authorization. API providers can use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`.
+
+Drag the **Settings** header to move the window. Minimize, Maximize or Restore, and Close are on the right side of that row.
+
+ChatGPT authorization and credential storage run in the Rust host. Authorization uses `HTTPS_PROXY` and `NO_PROXY` when set and otherwise uses Windows proxy settings. Use a normal app launch to keep a ChatGPT connection. A launcher that assigns `WORD_REFINER_TAURI_DATA` to a temporary preview folder keeps settings and connections only for that preview session.
+
+The default configuration is in `%APPDATA%\com.wordrefiner.tauri-preview`. On first use, the companion copies supported settings and encrypted credential files from `%APPDATA%\Word Refiner` when present. Credential import requires the same Windows user and, for the AES-encrypted format, the old `Local State` file. Reconnect or enter the API key again if Windows cannot unlock the prior credential. Startup registration is per app and can be enabled from General after switching to the standalone Tauri app.
+
+Synumi shows the shortcut guide once per configuration folder on a normal launch. It shows three steps and a static text field with the configured shortcut. Drag the Synumi title bar to move the guide. Choose **Got it**, select **×**, or press **Esc** to dismiss it. Existing profiles without a welcome marker see the guide once. Windows sign-in and explicit Settings launches leave the guide for the next normal launch. **How to refine** in the tray menu opens it on demand.
+
+Extract the entire **Windows x64 portable ZIP** and run `word-refiner-tauri.exe` to see the shortcut guide. Open **Settings** from the tray menu or launch **Settings.cmd** to configure the app. The package includes the Python standard library and its model worker. It uses the system [WebView2 Evergreen Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which is included in Windows 11. For a machine missing it, use the [Microsoft Evergreen Runtime download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
+
+For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Run the source executable from the repository root with native Python 3.10+ available. The companion checks the bundled Python directory, `PATH` and uv-managed Python. `WORD_REFINER_TAURI_PYTHON` and `WORD_REFINER_TAURI_SETTINGS` can select absolute paths for a specific launch. Start from the repository root:
 
 ```powershell
-node frontend/ui/tauri/stage-ui.cjs
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+```
+
+To assemble the portable package, download the official Windows embeddable x64 ZIP from the [Python 3.13.17 release](https://www.python.org/downloads/release/python-31317/). Then run the packaging script from the repository root. It validates the archive checksum and creates a folder and a ZIP with the same basename.
+
+```powershell
+& frontend/ui/tauri/package-windows.ps1 `
+  -Executable frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe `
+  -PythonArchive data/python-3.13.17-embed-amd64.zip `
+  -OutputDirectory dist/word-refiner-windows-x64
 ```
 
 For a test without a live model, run `node frontend/ui/tauri/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
@@ -20,6 +48,8 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 & frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe
 ```
 
-Quit the Electron app from its tray menu before starting the preview so the two apps do not compete for the hotkey. Type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. The preview can be closed from its tray menu.
+With the test provider running, type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. Close the companion from its tray menu.
 
-Use `node --test frontend/ui/tauri/test/*.test.cjs` to test the renderer IPC bridge. The Rust review gate can also be tested without the Tauri dependencies by compiling `src/review.rs` with `rustc --edition 2021 --test`. The repository checkout supplies the worker files at runtime. This target builds a preview executable for testing from the repository root.
+Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. The repository checkout supplies the Python and focused-input worker files at runtime.
+
+Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check the guide across a normal launch, restart, second-instance launch, Settings launch, and Windows sign-in launch.
