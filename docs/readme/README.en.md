@@ -54,36 +54,14 @@ Launch the source build from the repository root with native Windows Python 3.10
 | `frontend/platforms/windows/` | Native focused-input capture, verification and writing, including the Codex profile. |
 | `backend/api/refine_draft.py`, `backend/api/model_settings.py` | Draft refinement, prerequisite checks and provider settings. |
 | `backend/refinement/`, `backend/providers/` | Protected-content validation, editing instructions and isolated model calls. |
-| `backend/storage/`, `backend/reviews/` | History, stored suggestions and legacy approval persistence. |
-| `frontend/adapters/codex/`, `hooks/`, `contracts/` | Legacy Codex entry points and review metadata. |
-| `backend/api/review-server.js`, `frontend/shared/review_client.py` | Authenticated legacy review transport. A separate host supplies the explicit decision callback. |
 
 Tauri sends the draft privately to a native Python worker. Model requests run in isolation from the repository, tools and parent conversation. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
 
 The desktop companion provides the native Codex connector. Read the history of the earlier VS Code integration. [VS Code extension retirement](../../docs/2026-10-25-remove-vscode-extension.md)
 
-## Compatibility and history
+## Migrating from older versions
 
-The existing launchers remain available.
-
-```sh
-python3 hooks/word_refiner.py --help
-python3 -m hooks.word_refiner --help
-python3 hooks/codex_adapter.py --version
-```
-
-Legacy hook, capture and app-server compatibility preserves the CLI and history schema. Submissions requiring review block if the review service is unavailable. The adapter forwards backend responses unchanged and locates the native Codex executable, with optional `codex_path`. To refine at submission time, configure an API provider with a key in the hook or adapter process environment.
-
-Keep `"interaction_mode": "shortcut"` in project model settings for desktop use alongside an existing hook or adapter. [Legacy installation cleanup](../../docs/2026-10-18-legacy-plugin-cleanup.md)
-
-Captured messages stay in the ignored `data/` directory. Inspect history locally.
-
-```sh
-python3 hooks/word_refiner.py messages
-python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
-```
-
-Legacy debug capture is opt-in through `debug`. Keep captured drafts, snapshots, credentials, databases and generated packages out of commits.
+The Codex submission hook, app-server adapter and standalone review service have been retired. If you registered a hook manually or pointed Codex to the adapter, remove the old hook registration or restore the native Codex executable path, then use the desktop shortcut. Existing history databases stay on disk. [Migration and access to older history](../2026-11-23-retire-legacy-codex-integration.md)
 
 ## Validation
 
@@ -91,10 +69,9 @@ Run from the repository root.
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test tests/review-server.test.js
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
-Tests use synthetic drafts, fake providers, temporary databases and loopback services. The Windows guide describes validation with a local test provider and a supported input.
+Tests use synthetic drafts, fake providers, temporary settings and loopback services. The Windows guide describes validation with a local test provider and a supported input.
 
 The current popup follows the [split Review design](../../prototypes/review-card/split-review.html). Dated reports and the [review card prototype](../../prototypes/review-card/README.md) cover earlier versions and may refer to retired components.

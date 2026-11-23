@@ -8,8 +8,6 @@ from unittest.mock import patch
 
 from backend.api.refine_draft import prepare_draft, check_backend, main as draft_main
 from backend.providers import RefinementError
-from frontend.adapters.codex import word_refiner
-from frontend.adapters.codex.interaction import interaction_mode
 
 
 class DraftRefinementTests(unittest.TestCase):
@@ -67,25 +65,6 @@ class DraftRefinementTests(unittest.TestCase):
             result = prepare_draft("hello", "unused", generator=fail)
             self.assertEqual(result["reason"], reason if reason == "model_timeout" else "model_request_failed")
             self.assertNotIn("secret model output", json.dumps(result))
-
-    def test_shortcut_mode_bypasses_registered_review_without_capture(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            settings = root / "settings.json"
-            settings.write_text(json.dumps({"interaction_mode": "shortcut"}), encoding="utf-8")
-            payload = {"hook_event_name": "UserPromptSubmit", "prompt": "ordinary native send"}
-            stdout = io.StringIO()
-            with patch("sys.stdin", io.StringIO(json.dumps(payload))), redirect_stdout(stdout), patch.object(word_refiner, "capture_prompt") as capture:
-                result = word_refiner.main(["capture", "--review", "--refine", "--settings", str(settings), "--db", str(root / "unused.sqlite3")])
-            self.assertEqual(result, 0)
-            self.assertEqual(stdout.getvalue(), "")
-            capture.assert_not_called()
-            self.assertFalse((root / "unused.sqlite3").exists())
-            settings.write_text('{}', encoding="utf-8")
-            self.assertEqual(interaction_mode(settings), "submit")
-            settings.write_text('{"interaction_mode":"unknown"}', encoding="utf-8")
-            with self.assertRaises(ValueError):
-                interaction_mode(settings)
 
 
 if __name__ == "__main__":

@@ -54,36 +54,14 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | `frontend/platforms/windows/` | 原生輸入框的讀取、驗證和寫入，含 Codex 專用設定。 |
 | `backend/api/refine_draft.py`, `backend/api/model_settings.py` | 草稿潤飾、執行條件檢查和模型設定。 |
 | `backend/refinement/`, `backend/providers/` | 受保護內容驗證、編輯指示和隔離的模型呼叫。 |
-| `backend/storage/`, `backend/reviews/` | 歷史記錄、儲存的建議和舊版核准記錄。 |
-| `frontend/adapters/codex/`, `hooks/`, `contracts/` | 舊版 Codex 相容入口和審閱中繼資料。 |
-| `backend/api/review-server.js`, `frontend/shared/review_client.py` | 經身分驗證的舊版審閱傳輸，由獨立主機提供明確的審閱決策回呼。 |
 
 Tauri 透過私人通道將草稿交給原生 Python 背景程序。模型請求與存放庫、工具和原始對話隔離。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。
 
 桌面應用程式內建 Codex 專用連線。舊版 VS Code 整合的歷史可參考以下記錄。 [擴充功能停用記錄](../../docs/2026-10-25-remove-vscode-extension.md)
 
-## 相容性與歷史記錄
+## 從舊版移轉
 
-以下啟動入口仍可使用。
-
-```sh
-python3 hooks/word_refiner.py --help
-python3 -m hooks.word_refiner --help
-python3 hooks/codex_adapter.py --version
-```
-
-專案保留舊版掛鉤、擷取和 app-server 的命令列引數與歷史記錄格式。需要審閱的提交在審閱服務無法使用時會被阻擋。配接器原樣轉送回應，並尋找原生 Codex 執行檔，可用 `codex_path` 指定路徑。若要在提交時潤飾，請設定 API 供應商並在掛鉤或配接器的程序環境中提供金鑰。
-
-若要讓桌面快速鍵與已註冊的舊版掛鉤或配接器並存，請在專案模型設定中保留 `"interaction_mode": "shortcut"`。 [舊版安裝清理記錄](../../docs/2026-10-18-legacy-plugin-cleanup.md)
-
-擷取的訊息留在 Git 忽略的 `data/` 目錄。可在本機檢視歷史記錄。
-
-```sh
-python3 hooks/word_refiner.py messages
-python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
-```
-
-舊版除錯擷取需透過 `debug` 主動啟用。請勿將擷取的草稿、快照、認證資料、資料庫或產生的套件提交到版本控制。
+舊版 Codex 提交掛鉤、app-server 配接器和獨立審閱服務已停用。若曾手動註冊掛鉤或將 Codex 執行檔路徑指向舊配接器，請移除舊註冊或將路徑還原成原生 Codex 程式，再使用桌面快速鍵。既有歷史資料庫會留在本機。 [移轉與查閱舊記錄](../2026-11-23-retire-legacy-codex-integration.md)
 
 ## 驗證
 
@@ -91,10 +69,9 @@ python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test tests/review-server.test.js
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
-測試使用合成草稿、模擬服務、暫存資料庫和回送服務。Windows 指南說明如何使用本機測試服務和支援的輸入框驗證。
+測試使用合成草稿、模擬服務、暫存設定和回送服務。Windows 指南說明如何使用本機測試服務和支援的輸入框驗證。
 
 目前的浮動視窗採用[分區審閱設計](../../prototypes/review-card/split-review.html)。帶日期的報告和 [審閱卡片原型](../../prototypes/review-card/README.md) 記錄早期版本，可能提及已停用的元件。

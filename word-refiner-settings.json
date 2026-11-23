@@ -1,9 +1,0 @@
-{
-  "provider": "openai_chatgpt",
-  "model": "gpt-6-luna",
-  "model_reasoning_effort": "none",
-  "timeout_seconds": 60,
-  "debug": true,
-  "include_ide_context": false,
-  "interaction_mode": "shortcut"
-}

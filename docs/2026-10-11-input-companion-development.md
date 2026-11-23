@@ -14,19 +14,19 @@ The [submission-hold report](2026-10-11-submission-hold-experiments.md) records 
 
 ## Starting point
 
-This table records the historical starting point. The [Word Refiner VS Code extension was removed on 2026-10-25](2026-10-25-remove-vscode-extension.md); use the current repository README for supported commands and component boundaries.
+This table records the historical starting point. The [Word Refiner VS Code extension was removed on 2026-10-25](2026-10-25-remove-vscode-extension.md). The [legacy Codex submission integration](2026-11-23-retire-legacy-codex-integration.md) was retired later. See the current repository README for supported commands and component boundaries.
 
 | Existing component | Reuse and limitation |
 | --- | --- |
 | [Shared refinement](../backend/refinement/core.py) | Minimal editing, literal protection, and strict response validation; independent of client transport. |
 | [Providers](../backend/providers/) | Provider boundary exists; only the Codex provider is implemented. Provider calls must remain isolated from the coding conversation. |
-| [Review service](../backend/reviews/service.py) and [storage](../backend/storage/) | Suggestion preparation, local history, and approvals. Existing `sent_refined` means approval for forwarding, not confirmed delivery. |
-| [Review server](../backend/api/review-server.js) | Authenticated loopback `POST /review`, workspace validation, bounded requests, and cancellation. VS Code supplies the UI callback and starts it in its workspace host. |
-| [Protocol 3](../contracts/review-protocol.json) and [review client](../frontend/shared/review_client.py) | Existing suggestion/decision transport; no standalone draft/refinement endpoint. Preserve compatibility. |
-| [Shared frontend assets](../frontend/shared/) | Review rendering and diff helpers. An external native card may reuse logic without reusing its host. |
+| Review service (`backend/reviews/service.py`) and storage (`backend/storage/`) | Suggestion preparation, local history, and approvals. Existing `sent_refined` means approval for forwarding, not confirmed delivery. |
+| Review server (`backend/api/review-server.js`) | Authenticated loopback `POST /review`, workspace validation, bounded requests, and cancellation. VS Code supplies the UI callback and starts it in its workspace host. |
+| Protocol 3 (`contracts/review-protocol.json`) and review client (`frontend/shared/review_client.py`) | Existing suggestion/decision transport; no standalone draft/refinement endpoint. Preserve compatibility. |
+| Shared frontend assets (`frontend/shared/`) | Review rendering and diff helpers. An external native card may reuse logic without reusing its host. |
 | [Electron companion](../frontend/ui/electron/) | Selected standalone host: tray, explicit shortcut, floating card, private worker transport, and native/WSL backend configuration. |
 | [Draft editing worker](../backend/api/refine_draft.py) | Shared bounded JSON-in/JSON-out entry point, independent of the coding conversation and submit-time approvals. |
-| [Codex adapter](../frontend/adapters/codex/) | Current hooks, app-server replacement, background classification, and acknowledgement handling. Keep available during research. |
+| Codex adapter (`frontend/adapters/codex/`) | Current hooks, app-server replacement, background classification, and acknowledgement handling. Keep available during research. |
 | VS Code frontend (`frontend/ui/vscode/`, since removed) | Earlier nearby review pane; workspace execution could be remote. It did not expose Codex's composer. |
 | [Claude Code namespace](../frontend/adapters/claude_code/) | Reserved; there is no mod implementation yet. |
 

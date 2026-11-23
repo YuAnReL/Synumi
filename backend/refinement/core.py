@@ -77,7 +77,6 @@ LITERALS = re.compile(
 class Refinement:
     original_text: str
     refined_text: str
-    refined_prompt: str
 
 
 def protect_literals(text):
@@ -105,12 +104,11 @@ def protect_literals(text):
 def refine_text(prompt, generate, *, options=None):
     """Call a configured LLM and reject changes to protected literal content."""
     instructions = editing_instructions(options)
-    body = prompt
-    if not body.strip():
-        return Refinement(body, body, prompt)
-    leading = body[:len(body) - len(body.lstrip())]
-    trailing = body[len(body.rstrip()):]
-    editable = body.strip()
+    editable = prompt.strip()
+    if not editable:
+        return Refinement(prompt, prompt)
+    leading = prompt[:len(prompt) - len(prompt.lstrip())]
+    trailing = prompt[len(prompt.rstrip()):]
     masked, literals, token_prefix = protect_literals(editable)
     response = generate(instructions, masked, OUTPUT_SCHEMA)
     if not isinstance(response, dict) or set(response) != {"refined_text"}:
@@ -125,4 +123,4 @@ def refine_text(prompt, generate, *, options=None):
     for token, literal in literals.items():
         revised = revised.replace(token, literal)
     revised = leading + revised + trailing
-    return Refinement(body, revised, revised)
+    return Refinement(prompt, revised)

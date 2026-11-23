@@ -142,7 +142,7 @@ On cancellation, retain the user's latest unsent draft. If applying selected tex
 
 ## API, storage, and compatibility
 
-The implemented [review protocol 3](../contracts/review-protocol.json) is a review transport. The current server accepts an already-prepared suggestion and delegates UI to VS Code; it is not a standalone draft/refinement API.
+The implemented review protocol 3 (`contracts/review-protocol.json` in the earlier tree) was a review transport. The server accepted an already-prepared suggestion and delegated the UI to VS Code. [Retirement record](2026-11-23-retire-legacy-codex-integration.md)
 
 Introduce a separately versioned draft API only after composer feasibility is established. Proposed operations cover draft creation/refinement, cancellation, explicit decisions, and delivery reporting. Proposed fields include frontend capabilities, draft revision, opaque target identity, scope, expiry, and acceptance evidence. These fields and endpoints are not implemented by this document.
 

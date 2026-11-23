@@ -54,36 +54,14 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | `frontend/platforms/windows/` | 原生输入框的草稿读取、校验和写入，含 Codex 专用配置。 |
 | `backend/api/refine_draft.py` and `backend/api/model_settings.py` | 草稿润色、本地运行条件检查和模型设置。 |
 | `backend/refinement/` and `backend/providers/` | 受保护内容校验、编辑指令和隔离的模型调用。 |
-| `backend/storage/`, `backend/reviews/` | 历史记录、存储的建议和旧版审批记录。 |
-| `frontend/adapters/codex/`, `hooks/`, `contracts/` | 兼容旧版 Codex 钩子和 app-server 的入口，以及审阅元数据。 |
-| `backend/api/review-server.js`, `frontend/shared/review_client.py` | 经身份验证的旧版审阅传输，由独立宿主提供明确的审阅决策回调。 |
 
 Tauri 通过私有通道把草稿交给原生 Python 工作进程。润色请求与代码仓库、工具和原对话隔离。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
 
 桌面应用内置 Codex 专用连接。旧版 VS Code 集成的历史见[扩展停用记录](docs/2026-10-25-remove-vscode-extension.md)。
 
-## 兼容性与历史记录
+## 从旧版迁移
 
-以下启动入口仍可使用。
-
-```sh
-python3 hooks/word_refiner.py --help
-python3 -m hooks.word_refiner --help
-python3 hooks/codex_adapter.py --version
-```
-
-项目保留旧版钩子、采集和 app-server 的命令行参数与历史记录格式。需要审阅的提交在审阅服务不可用时仍会被拦住。适配器原样转发后端响应，自动定位原生 Codex 程序，也可通过 `codex_path` 指定路径。若使用旧版提交时润色，请配置 API 服务，并在钩子或适配器进程的环境中提供密钥。
-
-如需让桌面快捷键与已注册的旧版钩子或适配器共存，请在项目模型设置中保留 `"interaction_mode": "shortcut"`。迁移旧安装见[旧版清理记录](docs/2026-10-18-legacy-plugin-cleanup.md)。
-
-采集的消息保存在被 Git 忽略的 `data/` 中。可以用以下命令查看本地历史记录。
-
-```sh
-python3 hooks/word_refiner.py messages
-python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
-```
-
-旧版调试采集需通过 `debug` 主动开启。提交代码时请排除采集的草稿、调试快照、凭据、数据库和生成的安装包。
+旧版 Codex 提交钩子、app-server 适配器和独立审阅服务已退役。曾手动注册这些入口的用户，需要移除旧钩子注册或将 Codex 可执行路径恢复为原生程序，然后使用桌面快捷键。既有历史数据库保留在本地。迁移和查看旧历史的方法见[退役说明](docs/2026-11-23-retire-legacy-codex-integration.md)。
 
 ## 验证
 
@@ -91,10 +69,9 @@ python3 hooks/word_refiner.py messages --limit 100 --session YOUR_SESSION_ID
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test tests/review-server.test.js
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
-测试使用合成草稿、模拟服务商、临时数据库和回环服务。[Windows 构建指南](frontend/ui/tauri/README.md)说明了如何用本地测试服务和受支持的 Windows 输入框进行验证。
+测试使用合成草稿、模拟服务商、临时设置和回环服务。[Windows 构建指南](frontend/ui/tauri/README.md)说明了如何用本地测试服务和受支持的 Windows 输入框进行验证。
 
 当前浮窗采用[分区审阅设计](prototypes/review-card/split-review.html)。`docs/` 下带日期的文件和[审阅卡片原型](prototypes/review-card/README.md)记录了早期实验和实现，其中的命令和路径可能涉及已停用的组件。
