@@ -6,7 +6,7 @@ The review box follows the height of the suggestion and leaves 10 pixels of spac
 
 The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
 
-The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve. [Windows input and writeback details](../../../docs/2026-11-23-unified-windows-writeback.md)
+The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve.
 
 Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
