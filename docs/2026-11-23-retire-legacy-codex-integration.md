@@ -2,7 +2,7 @@
 
 The Windows Tauri app now provides the supported Word Refiner workflow. A shortcut reads the focused draft, opens an editable review, and applies the result after the user confirms. The native Windows connector verifies the draft and field before writing. The user sends the draft in the original app.
 
-The repository previously shipped a second path for capturing Codex prompts and reviewing them at submission time. The project hook registration, Python hook and app-server launchers, request classification, stored approvals and capture code, and standalone review transport have been removed. The portable app already used the Rust host, the PowerShell connectors in `frontend/platforms/windows/`, and the private Python worker. The Windows connector's specialized profile for the VS Code Codex input is part of that desktop path.
+The repository previously shipped a second path for capturing Codex prompts and reviewing them at submission time. The project hook registration, Python hook and app-server launchers, request classification, stored approvals and capture code, and standalone review transport have been removed. The portable app already used the Rust host, the PowerShell connectors in `frontend/platforms/windows/`, and the private Python worker. The desktop path at the time used a specialized profile for the VS Code Codex input. [Later connector consolidation](2026-11-23-unified-windows-writeback.md)
 
 The shared refinement tests now exercise literal, fenced code, and model output validation directly. The three README editions and `AGENTS.md` describe the supported desktop path. Dated design records document the earlier implementations.
 

@@ -6,6 +6,8 @@ The review box follows the height of the suggestion and leaves 10 pixels of spac
 
 The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
 
+The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve. [Windows input and writeback details](../../../docs/2026-11-23-unified-windows-writeback.md)
+
 Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
 Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.
@@ -51,5 +53,7 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 With the test provider running, type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. Close the companion from its tray menu.
 
 Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. The repository checkout supplies the Python and focused-input worker files at runtime.
+
+Run `node --test frontend/ui/tauri/test/focused-input.test.cjs` on Windows to check rejection of a stale snapshot from the retired input profile.
 
 Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check the guide across a normal launch, restart, second-instance launch, Settings launch, and Windows sign-in launch.

@@ -32,7 +32,7 @@ Synomi 默认跟随系统语言，系统语言不受支持时使用英语。可�
 
 ## 支持范围
 
-Synomi 目前支持 Windows，包括 VS Code 中的 Codex 输入框，以及兼容的浏览器表单和标准文本框。应用只处理能够验证读写的文本区域，具体范围见[输入框支持说明](docs/2026-10-18-focused-inputs.md)。
+Synomi 支持 Windows 上能够验证读写的纯文本输入框，包括符合条件的浏览器表单、原生文本框和 VS Code 中的 Codex 草稿框。具体支持范围见[输入框说明](docs/2026-11-23-unified-windows-writeback.md)。
 
 润色时，当前草稿会发给你配置的模型服务。在浮窗里手动做的修改留在本地。
 
@@ -51,13 +51,11 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | 目录或文件 | 职责 |
 | --- | --- |
 | `frontend/ui/tauri/` | Windows 托盘、快捷键、WebView2 界面和手动应用流程。 |
-| `frontend/platforms/windows/` | 原生输入框的草稿读取、校验和写入，含 Codex 专用配置。 |
+| `frontend/platforms/windows/` | 读取、校验和写回 Windows 中受支持的焦点输入框。 |
 | `backend/api/refine_draft.py` and `backend/api/model_settings.py` | 草稿润色、本地运行条件检查和模型设置。 |
 | `backend/refinement/` and `backend/providers/` | 受保护内容校验、编辑指令和隔离的模型调用。 |
 
 Tauri 通过私有通道把草稿交给原生 Python 工作进程。润色请求与代码仓库、工具和原对话隔离。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
-
-桌面应用内置 Codex 专用连接。旧版 VS Code 集成的历史见[扩展停用记录](docs/2026-10-25-remove-vscode-extension.md)。
 
 ## 从旧版迁移
 

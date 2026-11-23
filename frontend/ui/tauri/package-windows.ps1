@@ -45,7 +45,6 @@ $files = @(
     'backend/__init__.py',
     'backend/api/model_settings.py',
     'backend/api/refine_draft.py',
-    'frontend/platforms/windows/composer.ps1',
     'frontend/platforms/windows/focused-input.ps1'
 )
 foreach ($module in 'backend/providers', 'backend/refinement') {

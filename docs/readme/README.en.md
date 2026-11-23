@@ -32,7 +32,7 @@ Synumi follows the system language by default, with English as the fallback. Cho
 
 ## Supported inputs and privacy
 
-Synumi supports Windows, including the Codex composer in VS Code, compatible browser forms and standard text fields. It works in inputs whose contents it can verify and update. [Supported inputs](../../docs/2026-10-18-focused-inputs.md)
+Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes compatible browser forms, native text fields and Codex drafts in VS Code that meet the same requirements. [Supported inputs](../2026-11-23-unified-windows-writeback.md)
 
 The current draft is sent to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 
@@ -51,13 +51,11 @@ Launch the source build from the repository root with native Windows Python 3.10
 | Location | Responsibility |
 | --- | --- |
 | `frontend/ui/tauri/` | Windows tray, shortcut, WebView2 interface and explicit Apply flow. |
-| `frontend/platforms/windows/` | Native focused-input capture, verification and writing, including the Codex profile. |
+| `frontend/platforms/windows/` | Capture, verification and writeback for supported focused Windows inputs. |
 | `backend/api/refine_draft.py`, `backend/api/model_settings.py` | Draft refinement, prerequisite checks and provider settings. |
 | `backend/refinement/`, `backend/providers/` | Protected-content validation, editing instructions and isolated model calls. |
 
 Tauri sends the draft privately to a native Python worker. Model requests run in isolation from the repository, tools and parent conversation. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
-
-The desktop companion provides the native Codex connector. Read the history of the earlier VS Code integration. [VS Code extension retirement](../../docs/2026-10-25-remove-vscode-extension.md)
 
 ## Migrating from older versions
 

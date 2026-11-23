@@ -278,10 +278,7 @@ try {
     $request = $json | ConvertFrom-Json
     if ($request.operation -notin @('capture', 'verify', 'apply', 'wait_foreground')) { throw 'invalid_request' }
     if ($request.operation -ne 'capture' -and $request.snapshot.profile -cne 'focused_input') {
-        # The Codex profile keeps its specialized attachment/conversation and
-        # streaming-context validation. No generic retry after profile failure.
-        & (Join-Path $PSScriptRoot 'composer.ps1') -RequestJson $json
-        exit $LASTEXITCODE
+        $failure = 'stale_draft'; $reason = 'destination_changed'; throw 'destination_changed'
     }
     Add-Type @'
 using System;
@@ -405,13 +402,6 @@ public static class WordRefinerFocusedAccess {
                     [WordRefinerFocusedAccess]::NativeWriter($element.Current.NativeWindowHandle))) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw 'input_not_focused' }
             Start-Sleep -Milliseconds 25
-        }
-        $path = Get-InputPath $element $root
-        if ($process.ProcessName -ceq 'Code' -and @($path | Where-Object {
-            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document -and $_.Current.Name -ceq 'Codex'
-        }).Count -gt 0) {
-            & (Join-Path $PSScriptRoot 'composer.ps1') -RequestJson $json
-            exit $LASTEXITCODE
         }
     } else {
         $element = Resolve-InputPath $root $request.snapshot

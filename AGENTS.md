@@ -22,7 +22,7 @@ These instructions apply throughout this repository. Follow higher-priority syst
 ### Current desktop app
 
 - `frontend/ui/tauri/` owns the Windows desktop app, including the Rust host, WebView2 renderer, tray, shortcuts, settings, and apply-only review. The Windows x64 portable ZIP includes the Python worker and uses the system WebView2 Runtime. See [the Windows guide](frontend/ui/tauri/README.md) for build and distribution details.
-- `frontend/platforms/windows/` owns focused-input capture, verification, and writeback for supported Windows controls, including the specialized Codex input profile in VS Code. Keep app-specific UI details inside the connector. Other OS connectors are future work.
+- `frontend/platforms/windows/` owns focused-input capture, verification, and writeback for supported Windows controls. Apply the same checks across applications using the capabilities exposed by the focused control. Other OS connectors are future work.
 - `backend/api/refine_draft.py` and `backend/api/model_settings.py` serve the desktop's private Python worker. Shared editing and provider logic lives in `backend/refinement/` and `backend/providers/`. The desktop supports ChatGPT account authorization and API providers. Keep account authorization and Windows credential storage in the Rust host.
 - The desktop interface and repository README support English, Simplified Chinese, and Traditional Chinese. Keep interface locale independent of draft translation and its target language.
 
@@ -42,7 +42,7 @@ These instructions apply throughout this repository. Follow higher-priority syst
 
 - Start refinement on the user's shortcut, capture the supported focused input, and present the suggestion for editing. Require explicit Apply for every writeback, including an unchanged suggestion. Bind Apply to the current review and verify the original input and draft again before writing. Leave sending to the user in the original app.
 - Cancel a pending review on dismissal, expiry, or switching to another app. Require a new review if the draft changes. Abort writeback when capture, refinement, or verification fails. Review edits stay local.
-- Keep writeback scoped to the verified draft text. Preserve attachments and other field context. Use the specialized Windows connector for supported Codex inputs.
+- Keep writeback scoped to the verified draft text. Use the focused control's supported Windows write interface. Skip controls where a plain-text replacement cannot preserve embedded objects or other field context.
 
 ## Privacy and local environment
 
@@ -73,7 +73,7 @@ Run commands from the repository root:
 | --- | --- |
 | Python refinement, provider, or model settings | `python3 -m unittest discover -s tests -v` |
 | Tauri renderer or review behavior | `node --test frontend/ui/tauri/test/bridge.test.cjs` and the Rust review gate tests in the Tauri guide |
-| Python/Tauri worker contract or writeback flow | Python suite and applicable Tauri checks |
+| Python/Tauri worker contract or writeback flow | Python suite and applicable Tauri checks. For Windows connector changes, also run `node --test frontend/ui/tauri/test/focused-input.test.cjs` on Windows. |
 | Tauri host or build | Locked Windows Cargo check. For asset changes, also verify the embedded renderer in a Windows build. |
 | Desktop card HTML, CSS, keyboard behavior, or layout | Tauri bridge test and a Windows WebView2 check when available |
 | Documentation or instruction files only | Review accuracy, references, and whitespace; application tests are unnecessary |

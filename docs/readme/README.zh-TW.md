@@ -32,7 +32,7 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 
 ## 支援範圍與隱私
 
-Synumi 支援 Windows 上的 VS Code Codex 輸入框，以及相容的瀏覽器表單和標準文字欄位。應用程式會驗證欄位是否可讀寫。 [輸入框支援說明](../../docs/2026-10-18-focused-inputs.md)
+Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容的瀏覽器表單、原生文字欄位，以及符合相同條件的 VS Code Codex 草稿欄位。 [輸入欄位說明](../2026-11-23-unified-windows-writeback.md)
 
 目前的草稿會送往你設定的模型服務。在浮動視窗手動編輯的內容留在本機。
 
@@ -51,13 +51,11 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | 位置 | 職責 |
 | --- | --- |
 | `frontend/ui/tauri/` | Windows 系統匣、快速鍵、WebView2 介面和手動套用流程。 |
-| `frontend/platforms/windows/` | 原生輸入框的讀取、驗證和寫入，含 Codex 專用設定。 |
+| `frontend/platforms/windows/` | 讀取、驗證和寫回 Windows 中受支援的焦點輸入欄位。 |
 | `backend/api/refine_draft.py`, `backend/api/model_settings.py` | 草稿潤飾、執行條件檢查和模型設定。 |
 | `backend/refinement/`, `backend/providers/` | 受保護內容驗證、編輯指示和隔離的模型呼叫。 |
 
 Tauri 透過私人通道將草稿交給原生 Python 背景程序。模型請求與存放庫、工具和原始對話隔離。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。
-
-桌面應用程式內建 Codex 專用連線。舊版 VS Code 整合的歷史可參考以下記錄。 [擴充功能停用記錄](../../docs/2026-10-25-remove-vscode-extension.md)
 
 ## 從舊版移轉
 
