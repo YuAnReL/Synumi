@@ -77,6 +77,7 @@ Run commands from the repository root:
 - Use the existing fake providers, isolated settings, synthetic drafts and events, and loopback services. Do not substitute live provider calls for automated tests.
 - Add regression coverage for meaningful behavior changes, especially unauthorized writeback, stale drafts, cancellation, protected content, and attachments. Do not add tests that merely duplicate implementation or test prose edits.
 - Do not weaken assertions, disable checks, or change expected results solely to make a failure disappear. Investigate failures and distinguish pre-existing failures from regressions.
+- When behavior is highly unexpected, verify it from multiple independent angles before attempting a fix. Choose checks that distinguish plausible causes, such as reproducing the issue, comparing against a known baseline, or inspecting the relevant code, inputs, and environment.
 - If optional browser tools are unavailable, report the skipped check and its limitation. Do not silently install dependencies or claim that simulated checks establish live editor behavior.
 - When a release build is part of the task, run the Tauri build from the setup guide after applicable tests pass. Building does not authorize editor changes or live provider calls.
 - Review your final diff and run `git diff --check` before finishing. Limit any whitespace cleanup to files and lines you changed; report unrelated existing issues separately.
