@@ -233,7 +233,13 @@ impl Workers {
             let identity = &snapshot.capture.identity;
             let mut checkpoints = self.checkpoints.lock().unwrap();
             checkpoints.retain(|(previous, _)| previous != identity);
-            checkpoints.insert(0, (identity.clone(), Checkpoint::new(&prefix)));
+            checkpoints.insert(
+                0,
+                (
+                    identity.clone(),
+                    Checkpoint::new(snapshot.range.start, &prefix),
+                ),
+            );
             checkpoints.truncate(MAX_CHECKPOINTS);
         }
         Ok(())

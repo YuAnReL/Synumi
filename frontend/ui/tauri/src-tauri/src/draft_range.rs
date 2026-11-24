@@ -19,14 +19,14 @@ static LITERALS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub struct Checkpoint {
-    position: usize,
+    applied: Range<usize>,
     digest: [u8; 32],
 }
 
 impl Checkpoint {
-    pub fn new(prefix: &str) -> Self {
+    pub fn new(start: usize, prefix: &str) -> Self {
         Self {
-            position: prefix.len(),
+            applied: start..prefix.len(),
             digest: Sha256::digest(prefix.as_bytes()).into(),
         }
     }
@@ -52,12 +52,17 @@ pub fn select(
     }
     let caret = range.start;
     if let Some(checkpoint) = checkpoint {
-        if checkpoint.position <= caret
-            && text_boundary(text, checkpoint.position)
-            && Sha256::digest(text[..checkpoint.position].as_bytes()).as_slice()
-                == checkpoint.digest
+        let end = checkpoint.applied.end;
+        if end <= caret
+            && text_boundary(text, end)
+            && Sha256::digest(text[..end].as_bytes()).as_slice() == checkpoint.digest
         {
-            return Some(checkpoint.position..caret);
+            if end < caret {
+                return Some(end..caret);
+            }
+            if text_boundary(text, checkpoint.applied.start) {
+                return Some(checkpoint.applied.clone());
+            }
         }
     }
     let start = text[..caret]
@@ -119,7 +124,7 @@ mod tests {
             range: caret..caret,
             source: Source::Native,
         };
-        let checkpoint = Checkpoint::new(&draft[..current + 3]);
+        let checkpoint = Checkpoint::new(current, &draft[..current + 3]);
         assert_eq!(select(draft, None, Some(&checkpoint)), Some(0..draft.len()));
         assert_eq!(select(draft, Some(&selection), None), Some(current..caret));
         assert_eq!(
@@ -147,14 +152,56 @@ mod tests {
             select(draft, Some(&before), Some(&checkpoint)),
             Some(0..draft.find('\r').unwrap())
         );
-        let position = checkpoint.position;
+        let position = checkpoint.applied.end;
         let at_checkpoint = Selection {
             range: position..position,
             source: Source::Native,
         };
         assert_eq!(
             select(draft, Some(&at_checkpoint), Some(&checkpoint)),
-            Some(position..position)
+            Some(current..position)
+        );
+    }
+
+    #[test]
+    fn repeated_shortcut_can_refine_the_same_whole_draft() {
+        let applied = "First paragraph.\r\nSecond paragraph.";
+        let checkpoint = Checkpoint::new(0, applied);
+        let caret = applied.len();
+        let selection = Selection {
+            range: caret..caret,
+            source: Source::Uia,
+        };
+        assert_eq!(
+            select(applied, Some(&selection), Some(&checkpoint)),
+            Some(0..caret)
+        );
+
+        let extended = format!("{applied} A new sentence.");
+        let end = extended.len();
+        let selection = Selection {
+            range: end..end,
+            source: Source::Uia,
+        };
+        assert_eq!(
+            select(&extended, Some(&selection), Some(&checkpoint)),
+            Some(caret..end)
+        );
+    }
+
+    #[test]
+    fn repeated_shortcut_uses_the_paragraph_if_the_applied_start_splits_crlf() {
+        let applied = "First.\r\nSecond.";
+        let start = applied.find('\n').unwrap();
+        let caret = applied.len();
+        let checkpoint = Checkpoint::new(start, applied);
+        let selection = Selection {
+            range: caret..caret,
+            source: Source::Uia,
+        };
+        assert_eq!(
+            select(applied, Some(&selection), Some(&checkpoint)),
+            Some(start + 1..caret)
         );
     }
 

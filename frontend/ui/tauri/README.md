@@ -8,7 +8,7 @@ The shortcut stays quiet when the focused input is empty or Synumi cannot read a
 
 The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve.
 
-For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Positions are kept in memory for the current Synomi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
+For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synomi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
 
 Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
