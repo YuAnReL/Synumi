@@ -272,6 +272,12 @@ function stopShortcutRecording() {
   renderShortcut();
 }
 
+function recordShortcut(label) {
+  shortcutDraft = label;
+  stopShortcutRecording();
+  setText("config-status", "");
+}
+
 shortcutButton.addEventListener("click", () => {
   if (!general || saving) return;
   recordingShortcut = !recordingShortcut;
@@ -279,6 +285,9 @@ shortcutButton.addEventListener("click", () => {
 });
 shortcutButton.addEventListener("blur", stopShortcutRecording);
 window.addEventListener("blur", stopShortcutRecording);
+window.addEventListener("synumi-registered-shortcut", () => {
+  if (recordingShortcut && document.activeElement === shortcutButton) recordShortcut(general.shortcut);
+});
 shortcutButton.addEventListener("keydown", (event) => {
   if (event.repeat && ["Enter", " "].includes(event.key)) event.preventDefault();
   if (!recordingShortcut || (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey)) return;
@@ -299,9 +308,7 @@ shortcutButton.addEventListener("keydown", (event) => {
     setMessage("shortcut-help", "shortcutKeyHint");
     return;
   }
-  shortcutDraft = [...modifiers, key].join("+");
-  stopShortcutRecording();
-  setText("config-status", "");
+  recordShortcut([...modifiers, key].join("+"));
 });
 
 function renderGeneral(value) {

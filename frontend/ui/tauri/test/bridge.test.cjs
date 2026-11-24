@@ -269,6 +269,7 @@ function settingsFixture({ modelSaveError, testConnection } = {}) {
   } } };
   const document = {
     getElementById: byId, querySelector: () => controls, documentElement: { lang: "en" },
+    get activeElement() { return focused; },
     querySelectorAll: (selector) => selector === "[data-i18n]" ?
       [...nodes.values()].filter((node) => node.dataset.i18n) : [],
   };
@@ -488,6 +489,27 @@ test("General records a shortcut with keys and commits it only on Save", async (
   assert.equal(requests.at(-1).value.shortcut, "Ctrl+Shift+=");
   assert.equal(label.textContent, "Ctrl+Shift+=");
   assert.equal(byId("config-status").textContent, "General settings saved.");
+});
+
+test("the focused recorder can receive the currently registered Windows shortcut", async () => {
+  const { byId, requests, window, settle } = settingsFixture();
+  await settle();
+  const recorder = byId("refinement-shortcut");
+  const label = byId("shortcut-value");
+  const registered = () => window.dispatchEvent(new Event("synumi-registered-shortcut"));
+
+  recorder.focus();
+  registered();
+  assert.equal(label.textContent, "Ctrl+Alt+R");
+  recorder.dispatchEvent(new Event("click"));
+  byId("refine-style").focus();
+  registered();
+  assert.equal(label.textContent, "Press shortcut…");
+  recorder.focus();
+  registered();
+  assert.equal(label.textContent, "Ctrl+Alt+R");
+  assert.equal(recorder.getAttribute("data-recording"), undefined);
+  assert.ok(!requests.some(({ action }) => action === "general_save"));
 });
 
 test("cancelling or leaving the shortcut recorder preserves the candidate and a failed registration can be retried", async () => {

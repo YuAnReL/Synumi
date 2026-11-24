@@ -3,6 +3,7 @@ use std::ops::Range;
 use windows::{
     core::{Interface, BSTR, PCWSTR},
     Win32::{
+        Foundation::{E_NOINTERFACE, E_POINTER, S_OK},
         System::Variant::{
             VariantClear, VariantToBoolean, VariantToInt32, VARIANT, VT_BOOL, VT_UNKNOWN,
         },
@@ -94,19 +95,16 @@ pub(crate) fn pattern<T: Interface>(
     id: UIA_PATTERN_ID,
 ) -> Result<Option<T>> {
     match unsafe { element.GetCurrentPatternAs(id) } {
-        Ok(value) => Ok(Some(value)),
         Err(error)
-            if matches!(
-                error.code(),
-                windows::Win32::Foundation::E_NOINTERFACE | windows::Win32::Foundation::E_POINTER
-            ) || matches!(
-                error.code().0 as u32,
-                UIA_E_NOTSUPPORTED | UIA_E_INVALIDOPERATION
-            ) =>
+            if error.code() == E_NOINTERFACE
+                || matches!(
+                    error.code().0 as u32,
+                    UIA_E_NOTSUPPORTED | UIA_E_INVALIDOPERATION
+                ) =>
         {
             Ok(None)
         }
-        Err(error) => Err(error.into()),
+        result => optional_interface(result),
     }
 }
 
@@ -263,12 +261,14 @@ fn read_writable(
     Ok((content, writer))
 }
 
-pub(crate) fn optional_element(
-    result: windows::core::Result<IUIAutomationElement>,
-) -> Result<Option<IUIAutomationElement>> {
+pub(crate) fn optional_interface<T: Interface>(
+    result: windows::core::Result<T>,
+) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error) if error.code() == windows::Win32::Foundation::E_POINTER => Ok(None),
+        // UI Automation returns a null pointer for an absent pattern or relative.
+        // The Windows bindings wrap that successful null result as an empty error.
+        Err(error) if matches!(error.code(), S_OK | E_POINTER) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -281,7 +281,7 @@ fn assert_text_children(
     let mut pending = vec![element.clone()];
     let mut count = 0;
     while let Some(parent) = pending.pop() {
-        let mut child = optional_element(unsafe { walker.GetFirstChildElement(&parent) })?;
+        let mut child = optional_interface(unsafe { walker.GetFirstChildElement(&parent) })?;
         while let Some(node) = child {
             count += 1;
             let kind = unsafe { node.CurrentControlType() }?;
@@ -294,7 +294,7 @@ fn assert_text_children(
             {
                 return Err(Error::Unsupported);
             }
-            child = optional_element(unsafe { walker.GetNextSiblingElement(&node) })?;
+            child = optional_interface(unsafe { walker.GetNextSiblingElement(&node) })?;
             pending.push(node);
         }
     }
@@ -410,4 +410,23 @@ pub(crate) fn restore_caret(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::E_ACCESSDENIED;
+
+    #[test]
+    fn empty_automation_results_are_optional_and_failures_stay_errors() {
+        assert!(
+            optional_interface::<IUIAutomationElement>(Err(windows::core::Error::empty()))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            optional_interface::<IUIAutomationElement>(Err(E_ACCESSDENIED.into())).err(),
+            Some(Error::Unavailable)
+        );
+    }
 }

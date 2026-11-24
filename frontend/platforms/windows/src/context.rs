@@ -82,7 +82,7 @@ pub(crate) fn resolve(
     for runtime_id in rest {
         let mut found = None;
         let mut count = 0;
-        let mut child = control::optional_element(unsafe {
+        let mut child = control::optional_interface(unsafe {
             walker.GetFirstChildElement(path.last().unwrap())
         })?;
         while let Some(node) = child {
@@ -96,7 +96,7 @@ pub(crate) fn resolve(
                 }
                 found = Some(node.clone());
             }
-            child = control::optional_element(unsafe { walker.GetNextSiblingElement(&node) })?;
+            child = control::optional_interface(unsafe { walker.GetNextSiblingElement(&node) })?;
         }
         path.push(found.ok_or(Error::Stale)?);
     }

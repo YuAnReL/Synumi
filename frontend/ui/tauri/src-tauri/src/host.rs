@@ -582,8 +582,14 @@ async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
 }
 
 fn shortcut(app: &AppHandle) {
-    if [TRAY_WINDOW, settings::WINDOW].into_iter().any(|label| app.get_webview_window(label)
-        .is_some_and(|window| window.is_focused().unwrap_or(false))) {
+    if let Some(window) = app.get_webview_window(settings::WINDOW)
+        .filter(|window| window.is_focused().unwrap_or(false))
+    {
+        // Windows delivers the registered chord to the host before WebView2 can see it.
+        let _ = window.eval("window.dispatchEvent(new Event('synumi-registered-shortcut'))");
+        return;
+    }
+    if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
         return;
     }
     let guide_focused = app.get_webview_window(REVIEW_WINDOW)
