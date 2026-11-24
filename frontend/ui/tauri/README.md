@@ -20,7 +20,7 @@ Under **Settings → Model provider**, choose a provider, configure its connecti
 
 For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synomi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
 
-Saving checks the form and writes the local settings. The status message identifies rejected Base URL formats and configuration file errors. Synomi contacts the API provider when you trigger refinement.
+For an API provider, **Save and test connection** checks and saves the local settings before sending a fixed sample to the selected model. A valid response confirms the provider by name. A failed test keeps the saved settings and shows the reason. The sample runs as a normal API request and may count toward usage. For ChatGPT accounts, use the sign-in controls and click **Save provider** to save the model selection.
 
 Drag the **Settings** header to move the window. Minimize, Maximize or Restore, and Close are on the right side of that row.
 

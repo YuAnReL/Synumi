@@ -12,10 +12,25 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use synomi_refinement::Client;
+use synomi_refinement::{api_provider, Client, Error as ProviderError};
 use synomi_windows_input::{Capture, Connector, Error as InputError, Identity};
 
 const MAX_CHECKPOINTS: usize = 32;
+const CONNECTION_TEST_DRAFT: &str = "This is a connection test.";
+
+fn connection_error(error: ProviderError) -> &'static str {
+    match error {
+        ProviderError::Authorization => "providerConnectionAuthorization",
+        ProviderError::AccessDenied => "providerConnectionAccessDenied",
+        ProviderError::BadRequest => "providerConnectionBadRequest",
+        ProviderError::NotFound => "providerConnectionNotFound",
+        ProviderError::RateLimited => "providerConnectionRateLimited",
+        ProviderError::ServiceUnavailable => "providerConnectionUnavailable",
+        ProviderError::Timeout => "providerConnectionTimeout",
+        ProviderError::Output => "providerConnectionOutput",
+        ProviderError::InvalidDraft | ProviderError::Request => "providerConnectionFailed",
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Failure {
@@ -94,13 +109,42 @@ impl Workers {
         action: &str,
         value: Value,
     ) -> Result<Value, &'static str> {
-        let _guard = self
+        let guard = self
             .settings_lock
             .try_lock()
             .map_err(|_| "Another settings action is in progress.")?;
         match action {
             "model_get" => self.model_settings.read(),
             "model_save" => self.model_settings.save(value),
+            "model_test" => {
+                let revision = value.as_str().ok_or("providerConnectionChanged")?;
+                let settings = self
+                    .model_settings
+                    .configured_at_revision(revision)
+                    .map_err(|_| "providerConnectionChanged")?;
+                if !api_provider(&settings.provider) {
+                    return Err("providerConnectionFailed");
+                }
+                let secret = self
+                    .model_settings
+                    .authorization(&settings)
+                    .map_err(|_| "providerConnectionAuthorization")?;
+                drop(guard);
+                let tested = self
+                    .client
+                    .refine(
+                        &settings,
+                        secret.as_deref(),
+                        CONNECTION_TEST_DRAFT,
+                        &Value::Null,
+                    )
+                    .await;
+                self.model_settings
+                    .configured_at_revision(revision)
+                    .map_err(|_| "providerConnectionChanged")?;
+                tested.map_err(connection_error)?;
+                Ok(Value::Null)
+            }
             _ => self.account.settings(action, value).await,
         }
     }

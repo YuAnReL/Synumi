@@ -48,6 +48,7 @@ function setError(id, error) {
 function renderLanguage(preference) {
   uiLanguage = languagePicker.value = preference;
   useLanguage(uiLanguage);
+  if (byId("model-status").dataset.i18n === "providerConnected") renderConnectionSuccess();
 }
 
 languagePicker.addEventListener("change", async () => {
@@ -69,6 +70,8 @@ const form = byId("configuration");
 const tabList = form.querySelector('[role="tablist"]');
 const tabs = tabList.querySelectorAll('[role="tab"]');
 const modelTab = byId("model-tab");
+const modelStatus = byId("model-status");
+const providerPicker = byId("model-provider");
 const save = byId("save-settings");
 const picker = byId("account-profile");
 const startup = byId("start-at-login");
@@ -118,9 +121,10 @@ function showTab(index, focus = false) {
     button.tabIndex = position === index ? 0 : -1;
     byId(button.getAttribute("aria-controls")).hidden = position !== index;
   });
-  setMessage("save-settings", onModel ? "saveProvider" : "saveGeneral");
+  const providerAction = providerPicker.value === "openai_chatgpt" ? "saveProvider" : "saveAndTestProvider";
+  setMessage("save-settings", onModel ? providerAction : "saveGeneral");
   save.disabled = saving || (onModel ? !model || accountBusy : !general);
-  byId("model-status").hidden = !onModel;
+  modelStatus.hidden = !onModel;
   byId("config-status").hidden = onModel;
   if (focus) tabs[index].focus();
 }
@@ -133,14 +137,14 @@ tabList.addEventListener("keydown", (event) => {
 });
 
 function keyHint() {
-  const provider = byId("model-provider").value;
+  const provider = providerPicker.value;
   const savedAtSameEndpoint = model?.has_api_key && model.settings.provider === provider &&
     (model.settings.base_url || baseUrls[provider]) === byId("model-base-url").value.replace(/\/+$/, "");
   setMessage("api-key-status", savedAtSameEndpoint ? "storedKeyHint" : "apiKeyHint");
 }
 
 function providerFields() {
-  const provider = byId("model-provider").value;
+  const provider = providerPicker.value;
   const chatgpt = provider === "openai_chatgpt";
   const compatible = provider === "openai_compatible";
   const baseUrl = byId("model-base-url");
@@ -160,7 +164,7 @@ function providerFields() {
 function renderModel(value) {
   model = value;
   const current = value.settings;
-  byId("model-provider").value = current.provider;
+  providerPicker.value = current.provider;
   byId("model-name").value = current.model || "";
   byId("model-base-url").value = current.base_url || baseUrls[current.provider] || "";
   byId("model-reasoning").value = current.model_reasoning_effort || "";
@@ -172,22 +176,26 @@ function renderModel(value) {
   providerFields();
 }
 
-byId("model-provider").addEventListener("change", (event) => {
+providerPicker.addEventListener("change", (event) => {
   const provider = event.target.value;
   if (provider === model?.settings.provider) {
     renderModel(model);
-    return;
+  } else {
+    byId("model-name").value = provider === "openai_chatgpt" ? "gpt-6-luna" : "";
+    byId("model-base-url").value = baseUrls[provider] || "";
+    byId("model-reasoning").value = "";
+    byId("model-key-env").value = keyVariables[provider] || "";
+    byId("model-api-key").value = "";
+    byId("model-output-format").value = "prompt";
+    providerFields();
   }
-  byId("model-name").value = provider === "openai_chatgpt" ? "gpt-6-luna" : "";
-  byId("model-base-url").value = baseUrls[provider] || "";
-  byId("model-reasoning").value = "";
-  byId("model-key-env").value = keyVariables[provider] || "";
-  byId("model-api-key").value = "";
-  byId("model-output-format").value = "prompt";
-  providerFields();
   setMessage("model-status", "saveProviderHint");
+  showTab(tab);
 });
 byId("model-base-url").addEventListener("input", keyHint);
+byId("model-panel").addEventListener("input", () => {
+  if (modelStatus.dataset.i18n === "providerConnected") setMessage("model-status", "saveProviderHint");
+});
 
 function renderAccount() {
   const add = new Option(text("addConnection"), "");
@@ -324,7 +332,7 @@ startup.addEventListener("change", async () => {
 });
 
 function providerPayload() {
-  const provider = byId("model-provider").value;
+  const provider = providerPicker.value;
   const settings = { provider, model: byId("model-name").value.trim(), timeout_seconds: byId("model-timeout").valueAsNumber };
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;
   if (provider !== "openai_chatgpt") {
@@ -334,6 +342,34 @@ function providerPayload() {
     if (!byId("output-format-label").hidden) settings.response_format = byId("model-output-format").value;
   }
   return { revision: model.revision, settings, api_key: byId("model-api-key").value };
+}
+
+const connectionErrorKeys = new Set([
+  "providerConnectionAuthorization", "providerConnectionAccessDenied", "providerConnectionBadRequest",
+  "providerConnectionNotFound", "providerConnectionRateLimited", "providerConnectionUnavailable",
+  "providerConnectionTimeout", "providerConnectionOutput", "providerConnectionChanged",
+]);
+
+function renderConnectionSuccess() {
+  const provider = providerPicker.selectedOptions[0].textContent;
+  modelStatus.dataset.i18n = "providerConnected";
+  modelStatus.textContent = text("providerConnected").replace("{provider}", () => provider);
+}
+
+async function saveProvider() {
+  renderModel(await invoke("model_save", providerPayload()));
+  if (model.settings.provider === "openai_chatgpt") {
+    setMessage("model-status", "providerSaved");
+    return;
+  }
+  setMessage("model-status", "providerTesting");
+  try {
+    await invoke("model_test", model.revision);
+    renderConnectionSuccess();
+  } catch (error) {
+    const key = String(error);
+    setMessage("model-status", connectionErrorKeys.has(key) ? key : "providerConnectionFailed");
+  }
 }
 
 form.addEventListener("submit", async (event) => {
@@ -360,11 +396,13 @@ form.addEventListener("submit", async (event) => {
   panel.inert = true;
   setMessage(status, "saving");
   try {
-    if (onModel) renderModel(await invoke("model_save", providerPayload()));
-    else renderGeneral(await invoke("general_save", { shortcut: shortcutDraft,
-      refinement: { translate: byId("refine-translate").checked, target_language: byId("refine-language").value,
-        style: byId("refine-style").value } }));
-    setMessage(status, onModel ? "providerSaved" : "generalSaved");
+    if (onModel) await saveProvider();
+    else {
+      renderGeneral(await invoke("general_save", { shortcut: shortcutDraft,
+        refinement: { translate: byId("refine-translate").checked, target_language: byId("refine-language").value,
+          style: byId("refine-style").value } }));
+      setMessage(status, "generalSaved");
+    }
   } catch (error) { setError(status, error); }
   finally { saving = false; panel.inert = false; showTab(tab); }
 });

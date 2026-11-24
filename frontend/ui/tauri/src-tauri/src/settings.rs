@@ -353,7 +353,7 @@ impl Settings {
                 self.login.lock().unwrap().take();
                 result
             }
-            "model_get" | "model_save" | "account_status" | "account_select"
+            "model_get" | "model_save" | "model_test" | "account_status" | "account_select"
             | "account_signout" | "account_usage" => workers?.desktop_settings(action, value).await,
             _ => Err("Invalid Settings action."),
         }

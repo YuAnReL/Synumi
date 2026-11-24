@@ -10,7 +10,10 @@ pub enum Error {
     InvalidDraft,
     Authorization,
     AccessDenied,
+    BadRequest,
+    NotFound,
     RateLimited,
+    ServiceUnavailable,
     Timeout,
     Request,
     Output,
@@ -88,9 +91,12 @@ impl Client {
         let response = request.send().await.map_err(request_error)?;
         match response.status().as_u16() {
             200..=299 => {}
+            400 | 422 => return Err(Error::BadRequest),
             401 => return Err(Error::Authorization),
             403 => return Err(Error::AccessDenied),
+            404 => return Err(Error::NotFound),
             429 => return Err(Error::RateLimited),
+            500..=599 => return Err(Error::ServiceUnavailable),
             _ => return Err(Error::Request),
         }
         let content_type = response
@@ -573,6 +579,38 @@ mod tests {
             Err(Error::Request)
         );
         worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn provider_http_failures_preserve_connection_diagnostics() {
+        let client = Client(Client::builder().no_proxy().build().unwrap());
+        for (status, expected) in [
+            (400, Error::BadRequest),
+            (401, Error::Authorization),
+            (403, Error::AccessDenied),
+            (404, Error::NotFound),
+            (429, Error::RateLimited),
+            (503, Error::ServiceUnavailable),
+        ] {
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                write!(
+                    conn,
+                    "HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            let result = client
+                .refine(
+                    &compatible_settings(&base, 3),
+                    Some("synthetic"),
+                    "Synthetic draft.",
+                    &Value::Null,
+                )
+                .await;
+            worker.join().unwrap();
+            assert_eq!(result, Err(expected), "HTTP {status}");
+        }
     }
 
     #[tokio::test]

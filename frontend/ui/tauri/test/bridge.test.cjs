@@ -204,7 +204,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ modelSaveError } = {}) {
+function settingsFixture({ modelSaveError, testConnection } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -244,7 +244,7 @@ function settingsFixture({ modelSaveError } = {}) {
 
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
     refinement: { translate: false, target_language: "en", style: "preserve" } };
-  const model = { revision: 1, settings: { provider: "openai_chatgpt", model: "example-model" } };
+  let model = { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
   const window = new EventTarget();
   window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
     requests.push({ action, value });
@@ -258,8 +258,13 @@ function settingsFixture({ modelSaveError } = {}) {
       general.ui_language = value;
       return value;
     }
-    if (action === "model_save" && modelSaveError) throw modelSaveError;
-    return { general_get: general, model_get: model, model_save: model,
+    if (action === "model_save") {
+      if (modelSaveError) throw modelSaveError;
+      model = { revision: "saved", settings: value.settings };
+      return model;
+    }
+    if (action === "model_test") return testConnection(value);
+    return { general_get: general, model_get: model,
       startup_get: { available: true }, account_status: {} }[action];
   } } };
   const document = {
@@ -360,6 +365,62 @@ test("Settings shows the cause when Base URL validation fails", async () => {
   assert.equal(status.dataset.i18n, "baseUrlHttpsRequired");
   assert.match(status.textContent, /请使用 HTTPS/);
   assert.equal(byId("save-settings").disabled, false);
+});
+
+test("API provider save confirms the connection only after the saved revision passes its test", async () => {
+  let completeTest;
+  const testConnection = () => new Promise((resolve) => { completeTest = resolve; });
+  const { byId, providerTab, requests, window, settle, submit } = settingsFixture({ testConnection });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const provider = byId("model-provider");
+  const status = byId("model-status");
+  const save = byId("save-settings");
+  provider.value = "openai_compatible";
+  provider.dispatchEvent(new Event("change"));
+  Object.defineProperty(provider, "selectedOptions", {
+    get: () => [{ textContent: window.synumiLocale.text("openaiCompatible") }],
+  });
+  assert.equal(save.dataset.i18n, "saveAndTestProvider");
+  submit();
+  await settle();
+  assert.equal(requests.at(-2).action, "model_save");
+  assert.deepEqual(requests.at(-1), { action: "model_test", value: "saved" });
+  assert.equal(status.dataset.i18n, "providerTesting");
+  assert.equal(save.disabled, true);
+
+  completeTest();
+  await settle();
+  assert.equal(status.textContent, "Saved and connected to OpenAI compatible.");
+  assert.equal(save.disabled, false);
+
+  const language = byId("interface-language");
+  language.value = "zh-TW";
+  language.dispatchEvent(new Event("change"));
+  await settle();
+  assert.match(status.textContent, /已成功連線至/);
+  assert.ok(status.textContent.includes(window.synumiLocale.text("openaiCompatible")));
+  byId("model-panel").dispatchEvent(new Event("input"));
+  assert.equal(status.dataset.i18n, "saveProviderHint");
+});
+
+test("a failed connection test keeps the saved revision and shows the provider error", async () => {
+  const testConnection = async () => { throw "providerConnectionNotFound"; };
+  const { byId, providerTab, requests, settle, submit } = settingsFixture({ testConnection });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const provider = byId("model-provider");
+  provider.value = "openai_compatible";
+  provider.dispatchEvent(new Event("change"));
+  submit();
+  await settle();
+  assert.equal(byId("model-status").dataset.i18n, "providerConnectionNotFound");
+  assert.match(byId("model-status").textContent, /^Saved\./);
+  assert.equal(byId("save-settings").disabled, false);
+
+  submit();
+  await settle();
+  assert.equal(requests.at(-2).value.revision, "saved");
 });
 
 function pressShortcut(button, key, options = {}) {

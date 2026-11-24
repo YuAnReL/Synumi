@@ -23,7 +23,7 @@ Synomi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 ### 快速开始
 
 1. **启动 Synomi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，之后可在托盘菜单里选择 **如何润色** 重看。
-2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。连接 ChatGPT 账号，或选择 API 服务并填入 API Key。选好模型后，点击 **保存模型服务**。
+2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。使用 ChatGPT 账号时，连接账号、选择模型，再点击 **保存模型服务**。使用 API 服务时，配置密钥和模型，再点击 **保存并测试连接**。
 3. **润色草稿。** 将光标留在输入框里，按默认快捷键 `Ctrl+Alt+R`。在浮窗中查看或编辑建议，点击紫色龙猫按钮 **应用润色**，或按 `Ctrl+Enter`，将修改写回原输入框。想保留原稿时，在浮窗里按 `Esc`。
 
 切换到其他应用会取消当前润色。修改过原输入框里的草稿后，可以再次按快捷键获取新建议。你可以在 **设置 → 常规** 自定义快捷键，或设置登录 Windows 时启动。
@@ -98,7 +98,7 @@ Synumi improves grammar and wording while preserving your meaning, tone and requ
 ### Quick start
 
 1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch. Select **How to refine** in the tray to reopen it.
-2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. Connect a ChatGPT account or choose an API provider and enter its key. Select a model and click **Save provider**.
+2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account, choose a model and click **Save provider**. For an API provider, configure the key and model, then click **Save and test connection**.
 3. **Refine a draft.** Leave the cursor in the input and press the default `Ctrl+Alt+R` shortcut. Review or edit the suggestion. Click the purple chinchilla button **Apply refinement** or press `Ctrl+Enter` to write it back. Press `Esc` in the popup to keep the original.
 
 Switching apps cancels the current refinement. After editing the original draft, use the shortcut again for a fresh suggestion. Customize the shortcut or enable Windows sign-in startup in **Settings → General**.
@@ -173,7 +173,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 ### 快速開始
 
 1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，之後可在系統匣內選擇 **如何潤飾** 再次查看。
-2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。 連結 ChatGPT 帳號，或選擇 API 供應商並輸入金鑰。選擇模型後，點擊 **儲存模型服務**。
+2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。 使用 ChatGPT 帳號時，連結帳號、選擇模型，再點擊 **儲存模型服務**。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
 3. **潤飾草稿。** 將游標留在輸入框中，按預設快速鍵 `Ctrl+Alt+R`。在浮動視窗檢查或編輯建議，點擊紫色龍貓按鈕 **套用潤飾**，或按 `Ctrl+Enter` 寫回原輸入框。若要保留原稿，在浮動視窗按 `Esc`。
 
 切換到其他應用程式會取消目前的潤飾。修改原草稿後，可再次按快速鍵取得新建議。若要自訂快速鍵，或設定登入 Windows 時啟動，請開啟 **設定 → 一般**。

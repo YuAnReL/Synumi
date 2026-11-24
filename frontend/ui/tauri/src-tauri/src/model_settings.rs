@@ -87,6 +87,14 @@ impl ModelSettings {
         self.file()?.settings().ok_or(INVALID)
     }
 
+    pub fn configured_at_revision(&self, revision: &str) -> Result<Settings> {
+        let file = self.file()?;
+        if file.view()["revision"] != revision {
+            return Err(FILE_CHANGED);
+        }
+        file.settings().ok_or(INVALID)
+    }
+
     pub fn read(&self) -> Result<Value> {
         self.public_view(self.file()?.view())
     }
@@ -249,6 +257,8 @@ mod tests {
             "settings": {"provider": "openai_compatible", "model": "synthetic"},
             "api_key": "synthetic-api-key"
         });
+        let revision = request["revision"].as_str().unwrap().to_owned();
+        assert!(settings.configured_at_revision(&revision).is_ok());
         for (url, error) in [
             ("http://192.168.1.1/v1", "baseUrlHttpsRequired"),
             (
@@ -276,6 +286,10 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), original);
 
         fs::write(&file, br#"{"provider":"openai_chatgpt","model":"other"}"#).unwrap();
+        assert_eq!(
+            settings.configured_at_revision(&revision).err(),
+            Some(FILE_CHANGED)
+        );
         assert_eq!(settings.save(request), Err(FILE_CHANGED));
         fs::write(&file, b"invalid JSON").unwrap();
         assert_eq!(settings.read(), Err(READ_FAILED));
