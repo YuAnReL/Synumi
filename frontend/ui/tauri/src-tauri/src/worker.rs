@@ -1,17 +1,13 @@
-use crate::{
-    account::Account,
-    desktop,
-    model_settings::{api_provider, ModelSettings},
-    review::valid_draft,
-};
+use crate::{account::Account, desktop, model_settings::ModelSettings, review::valid_draft};
 use serde_json::{json, Value};
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
     time::Duration,
 };
+use synomi_refinement::Client;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -44,7 +40,7 @@ impl Failure {
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::Setup => "Open Settings to configure the provider and credentials, and check that native Python is available.",
+            Self::Setup => "Open Settings to configure the provider and credentials.",
             Self::Capture => "Could not read a supported, focused input. Focus the draft and try again.",
             Self::Verify => "The original input could not be verified. Review the current draft again.",
             Self::Model => "Could not refine the draft. Check the preview's API settings and connection.",
@@ -64,8 +60,7 @@ pub struct Snapshot {
 
 pub struct Workers {
     root: PathBuf,
-    python: PathBuf,
-    settings: PathBuf,
+    client: Client,
     powershell: PathBuf,
     account: Account,
     model_settings: ModelSettings,
@@ -96,16 +91,12 @@ impl Workers {
             }
             None => directory.join("provider.json"),
         };
-        let python = python_runtime(&root)
-            .or_else(|| uv_python(legacy.parent()?))
-            .unwrap_or_else(|| "python.exe".into());
         Ok(Self {
             root,
-            python,
-            settings,
+            client: Client::new().map_err(|_| Failure::Setup)?,
             powershell,
             account: Account::new(directory.clone(), legacy.clone()),
-            model_settings: ModelSettings::new(directory, legacy),
+            model_settings: ModelSettings::new(directory, legacy, settings),
             settings_lock: tokio::sync::Mutex::new(()),
             checkpoints: Mutex::new(Vec::new()),
         })
@@ -121,29 +112,9 @@ impl Workers {
             .try_lock()
             .map_err(|_| "Another settings action is in progress.")?;
         match action {
-            "model_get" => self.model_settings.read(self).await,
-            "model_save" => self.model_settings.save(self, value).await,
+            "model_get" => self.model_settings.read(),
+            "model_save" => self.model_settings.save(value),
             _ => self.account.settings(action, value).await,
-        }
-    }
-
-    pub async fn provider_settings(
-        &self,
-        action: &str,
-        value: Value,
-    ) -> Result<Value, &'static str> {
-        let mut command = self.python();
-        command.args(["--settings-action", action]);
-        let result = json_process(command, value, CONNECTOR_TIMEOUT)
-            .await
-            .map_err(|error| match error {
-                ProcessError::Launch => "Could not start the Python provider worker.",
-                ProcessError::Reply => "The provider worker did not respond.",
-            })?;
-        if result["status"] == "ok" {
-            Ok(result)
-        } else {
-            Err("Could not update the provider. Check the fields, then reopen Settings if the file changed.")
         }
     }
 
@@ -182,7 +153,9 @@ impl Workers {
     pub async fn capture(&self, companion: Option<Value>) -> Result<Snapshot, Failure> {
         let checkpoints = self.checkpoints.lock().unwrap().clone();
         let result = self
-            .composer(json!({"operation":"capture", "companion":companion, "checkpoints":checkpoints}))
+            .composer(
+                json!({"operation":"capture", "companion":companion, "checkpoints":checkpoints}),
+            )
             .await
             .map_err(|_| Failure::Capture)?;
         if result["status"] != "ok" {
@@ -271,105 +244,47 @@ impl Workers {
         }
     }
 
-    fn python(&self) -> Command {
-        let mut command = Command::new(&self.python);
-        command
-            .current_dir(&self.root)
-            .args(["-B", "-m", "backend.api.refine_draft", "--settings"])
-            .arg(&self.settings);
-        command
-    }
-
     pub async fn refine(&self, text: &str, options: Value) -> Result<String, Failure> {
-        let mut check = self.python();
-        check.arg("--check");
-        let setup = json_process(check, json!({}), CONNECTOR_TIMEOUT)
-            .await
-            .map_err(|_| Failure::Setup)?;
-        let provider = setup["provider"].as_str().ok_or(Failure::Setup)?;
-        if setup["status"] != "ready" || (provider != "openai_chatgpt" && !api_provider(provider)) {
-            return Err(Failure::Setup);
-        }
-        let authorization = {
+        let (settings, secret) = {
             let _guard = self.settings_lock.try_lock().map_err(|_| Failure::Setup)?;
-            if provider == "openai_chatgpt" {
-                let model = setup["model"].as_str().ok_or(Failure::Setup)?;
-                self.account.authorization(model).await
+            let settings = self
+                .model_settings
+                .configured()
+                .map_err(|_| Failure::Setup)?;
+            let secret = if settings.provider == "openai_chatgpt" {
+                let authorization = self
+                    .account
+                    .authorization(&settings.model)
+                    .await
+                    .map_err(|_| Failure::Setup)?;
+                Some(
+                    authorization["access_token"]
+                        .as_str()
+                        .ok_or(Failure::Setup)?
+                        .to_owned(),
+                )
             } else {
-                self.model_settings.authorization(&setup)
-            }
-            .map_err(|_| Failure::Setup)?
+                self.model_settings
+                    .authorization(&settings)
+                    .map_err(|_| Failure::Setup)?
+            };
+            (settings, secret)
         };
-        let reply = json_process(
-            self.python(),
-            json!({"text":text,"authorization":authorization,"refinement":options}),
-            Duration::from_secs(125),
-        )
-        .await
-        .map_err(|_| Failure::Model)?;
-        let result = &reply["refinement"];
-        if result["status"] != "success" || result["original_text"] != text {
+        let result = self
+            .client
+            .refine(&settings, secret.as_deref(), text, &options)
+            .await
+            .map_err(|_| Failure::Model)?;
+        if !valid_draft(&result) {
             return Err(Failure::Model);
         }
-        result["refined_text"]
-            .as_str()
-            .filter(|text| valid_draft(text))
-            .map(str::to_owned)
-            .ok_or(Failure::Model)
+        Ok(result)
     }
 }
 
 pub fn has_workers(root: &Path) -> bool {
-    root.join("backend/api/refine_draft.py").is_file()
-        && root
-            .join("frontend/platforms/windows/focused-input.ps1")
-            .is_file()
-}
-
-fn python_runtime(root: &Path) -> Option<PathBuf> {
-    env::var_os("WORD_REFINER_TAURI_PYTHON")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
-        .or_else(|| {
-            let embedded = root.join("runtime/python/python.exe");
-            embedded.is_file().then_some(embedded)
-        })
-        .or_else(|| {
-            env::var_os("PATH").and_then(|value| {
-                env::split_paths(&value)
-                    .filter(|directory| {
-                        directory.is_absolute() && !directory.ends_with("Microsoft/WindowsApps")
-                    })
-                    .map(|directory| directory.join("python.exe"))
-                    .find(|candidate| candidate.is_file())
-            })
-        })
-}
-
-fn uv_python(config: &Path) -> Option<PathBuf> {
-    fs::read_dir(config.join("uv/python"))
-        .ok()?
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("cpython-3.")
-        })
-        .map(|entry| entry.path().join("python.exe"))
-        .filter(|path| path.is_file())
-        .max_by_key(|path| {
-            let name = path
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                .unwrap_or("");
-            let version = name.split('-').nth(1).unwrap_or("");
-            let mut numbers = version
-                .split('.')
-                .map(|part| part.parse::<u32>().unwrap_or(0));
-            (numbers.next(), numbers.next(), numbers.next())
-        })
+    root.join("frontend/platforms/windows/focused-input.ps1")
+        .is_file()
 }
 
 enum ProcessError {

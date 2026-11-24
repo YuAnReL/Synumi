@@ -1,25 +1,17 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$PythonArchive,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $exe = (Resolve-Path -LiteralPath $Executable).Path
-$python = (Resolve-Path -LiteralPath $PythonArchive).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $zip = "$output.zip"
 
 if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath $zip)) {
     throw 'Choose a new output directory and ZIP name.'
-}
-
-# Python 3.13.17 Windows embeddable x64 package from python.org.
-$expectedHash = '9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38'
-if ((Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash -ne $expectedHash) {
-    throw 'The Python archive does not match the published x64 release checksum.'
 }
 
 $pe = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
@@ -35,30 +27,11 @@ try {
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$runtime = Join-Path $output 'runtime/python'
 [void][IO.Directory]::CreateDirectory($output)
-[IO.Compression.ZipFile]::ExtractToDirectory($python, $runtime)
-# The embedded runtime ignores system Python packages and uses these relative paths.
-@('python313.zip', '.', '..\..') | Set-Content -LiteralPath (Join-Path $runtime 'python313._pth') -Encoding Ascii
-
-$files = @(
-    'backend/__init__.py',
-    'backend/api/model_settings.py',
-    'backend/api/refine_draft.py',
-    'frontend/platforms/windows/focused-input.ps1'
-)
-foreach ($module in 'backend/providers', 'backend/refinement') {
-    $files += Get-ChildItem -LiteralPath (Join-Path $repo $module) -Filter '*.py' -File | ForEach-Object { "$module/$($_.Name)" }
-}
-foreach ($file in $files) {
-    $dest = Join-Path $output $file
-    [void][IO.Directory]::CreateDirectory((Split-Path $dest -Parent))
-    Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $dest
-}
-& (Join-Path $runtime 'python.exe') -B -m backend.api.refine_draft --help | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    throw 'The embedded Python worker could not load.'
-}
+$connector = 'frontend/platforms/windows/focused-input.ps1'
+$destination = Join-Path $output $connector
+[void][IO.Directory]::CreateDirectory((Split-Path $destination -Parent))
+Copy-Item -LiteralPath (Join-Path $repo $connector) -Destination $destination
 Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'word-refiner-tauri.exe')
 
 @'

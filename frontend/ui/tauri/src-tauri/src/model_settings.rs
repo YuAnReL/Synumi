@@ -1,8 +1,8 @@
-use crate::{credentials::Vault, worker::Workers};
+use crate::credentials::Vault;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use url::{Host, Url};
+use synomi_refinement::{api_provider, endpoint, valid_key, Settings, SettingsFile};
 use uuid::Uuid;
 
 const INVALID: &str =
@@ -43,60 +43,16 @@ impl SavedKey {
 pub struct ModelSettings {
     directory: PathBuf,
     legacy: PathBuf,
-}
-
-pub fn api_provider(provider: &str) -> bool {
-    matches!(
-        provider,
-        "openai_api" | "openrouter" | "openai_compatible" | "anthropic"
-    )
-}
-
-fn endpoint(settings: &Value) -> Result<&str> {
-    let provider = settings["provider"].as_str().ok_or(INVALID)?;
-    let default = match provider {
-        "openai_api" => "https://api.openai.com/v1",
-        "openrouter" => "https://openrouter.ai/api/v1",
-        "anthropic" => "https://api.anthropic.com/v1",
-        "openai_compatible" => "",
-        _ => return Ok(""),
-    };
-    let value = settings["base_url"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .unwrap_or(default);
-    if value.len() > 4096
-        || value
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err(INVALID);
-    }
-    let url = Url::parse(value).map_err(|_| INVALID)?;
-    let loopback = match url.host().ok_or(INVALID)? {
-        Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
-        Host::Ipv4(address) => address.is_loopback(),
-        Host::Ipv6(address) => address.is_loopback(),
-    };
-    let value = value.trim_end_matches('/');
-    if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || ["/responses", "/chat/completions", "/messages"]
-            .iter()
-            .any(|suffix| value.ends_with(suffix))
-        || (matches!(provider, "openai_api" | "openrouter") && value != default)
-    {
-        return Err(INVALID);
-    }
-    Ok(value)
+    file: PathBuf,
 }
 
 impl ModelSettings {
-    pub fn new(directory: PathBuf, legacy: PathBuf) -> Self {
-        Self { directory, legacy }
+    pub fn new(directory: PathBuf, legacy: PathBuf, file: PathBuf) -> Self {
+        Self {
+            directory,
+            legacy,
+            file,
+        }
     }
 
     fn vault(&self) -> Result<Vault<KeyList>> {
@@ -107,9 +63,16 @@ impl ModelSettings {
         Ok(vault)
     }
 
-    pub async fn read(&self, workers: &Workers) -> Result<Value> {
-        let read = workers.provider_settings("get", json!({})).await?;
-        self.public_view(read)
+    fn file(&self) -> Result<SettingsFile> {
+        SettingsFile::load(&self.file).map_err(|_| INVALID)
+    }
+
+    pub fn configured(&self) -> Result<Settings> {
+        self.file()?.settings().ok_or(INVALID)
+    }
+
+    pub fn read(&self) -> Result<Value> {
+        self.public_view(self.file()?.view())
     }
 
     fn public_view(&self, read: Value) -> Result<Value> {
@@ -130,7 +93,7 @@ impl ModelSettings {
             .filter(|id| !id.is_empty())
         {
             Some(id) if api_provider(provider) => {
-                let base = endpoint(&settings)?;
+                let base = endpoint(&settings).ok_or(INVALID)?;
                 self.vault()?
                     .data
                     .entries
@@ -150,7 +113,7 @@ impl ModelSettings {
         Ok(view)
     }
 
-    pub async fn save(&self, workers: &Workers, value: Value) -> Result<Value> {
+    pub fn save(&self, value: Value) -> Result<Value> {
         let mut fields = value["settings"].as_object().ok_or(INVALID)?.clone();
         if value.as_object().is_none_or(|object| {
             object
@@ -165,11 +128,7 @@ impl ModelSettings {
             Some(value) => value.as_str().ok_or(INVALID)?,
             None => "",
         };
-        if key.len() > 32768
-            || key
-                .chars()
-                .any(|character| character.is_whitespace() || character.is_control())
-        {
+        if !key.is_empty() && !valid_key(key) {
             return Err(INVALID);
         }
         let provider = fields
@@ -178,66 +137,78 @@ impl ModelSettings {
             .filter(|provider| *provider == "openai_chatgpt" || api_provider(provider))
             .ok_or(INVALID)?
             .to_owned();
-        let current = self.read(workers).await?;
+        let file = self.file()?;
+        let current = file.view();
         if current["revision"] != revision || (!api_provider(&provider) && !key.is_empty()) {
             return Err(INVALID);
         }
-        let mut base = String::new();
+        let mut saved_key = None;
         if api_provider(&provider) {
-            base = endpoint(&Value::Object(fields.clone()))?.to_owned();
+            if fields.get("base_url").is_some_and(|value| value == "")
+                && provider != "openai_compatible"
+            {
+                fields.remove("base_url");
+            }
+            let base = endpoint(&Value::Object(fields.clone()))
+                .ok_or(INVALID)?
+                .to_owned();
             fields.insert("base_url".into(), json!(base));
             let old = &current["settings"];
-            if old["provider"] == provider && endpoint(old)? == base {
-                if let Some(id) = old.get("credential_id") {
-                    fields.insert("credential_id".into(), id.clone());
+            if key.is_empty() {
+                if old["provider"] == provider && endpoint(old) == Some(base.as_str()) {
+                    if let Some(id) = old.get("credential_id") {
+                        fields.insert("credential_id".into(), id.clone());
+                    }
                 }
+            } else {
+                let id = Uuid::new_v4().to_string();
+                fields.insert("credential_id".into(), json!(id));
+                saved_key = Some(SavedKey {
+                    id,
+                    provider,
+                    base_url: base,
+                    key: key.into(),
+                });
             }
         }
-        workers
-            .provider_settings("validate", json!({"revision":revision,"settings":fields}))
-            .await?;
-        if !key.is_empty() {
+        file.updated(revision, &fields).map_err(|_| INVALID)?;
+        if let Some(key) = saved_key {
             let mut vault = self.vault()?;
             if vault.data.entries.len() >= MAX_KEYS {
                 return Err(INVALID);
             }
-            let id = Uuid::new_v4().to_string();
-            fields.insert("credential_id".into(), json!(id));
-            vault.data.entries.push(SavedKey {
-                id,
-                provider,
-                base_url: base,
-                key: key.into(),
-            });
+            vault.data.entries.push(key);
             vault.save()?;
+            if file.save(revision, &fields).is_err() {
+                // SettingsFile only returns an error before replacing provider.json.
+                vault.data.entries.pop();
+                let _ = vault.save();
+                return Err(INVALID);
+            }
+        } else {
+            file.save(revision, &fields).map_err(|_| INVALID)?;
         }
-        let saved = workers
-            .provider_settings("save", json!({"revision":revision,"settings":fields}))
-            .await?;
-        self.public_view(saved)
+        self.read()
     }
 
-    pub fn authorization(&self, setup: &Value) -> Result<Value> {
-        let provider = setup["provider"]
-            .as_str()
-            .filter(|provider| api_provider(provider))
-            .ok_or(KEY_UNAVAILABLE)?;
-        let id = setup["credential_id"].as_str().ok_or(KEY_UNAVAILABLE)?;
-        if id.is_empty() {
-            return Ok(Value::Null);
+    pub fn authorization(&self, settings: &Settings) -> Result<Option<String>> {
+        if settings.credential_id.is_empty() {
+            return Ok(None);
         }
-        let base = setup["base_url"].as_str().ok_or(KEY_UNAVAILABLE)?;
-        let model = setup["model"].as_str().ok_or(KEY_UNAVAILABLE)?;
         let vault = self.vault()?;
         let key = vault
             .data
             .entries
-            .iter()
-            .find(|key| key.matches(provider, base, id))
+            .into_iter()
+            .find(|key| {
+                key.matches(
+                    &settings.provider,
+                    &settings.base_url,
+                    &settings.credential_id,
+                )
+            })
             .ok_or(KEY_UNAVAILABLE)?;
-        Ok(
-            json!({"provider":provider,"base_url":base,"model":model,"credential_id":id,"api_key":key.key}),
-        )
+        Ok(Some(key.key))
     }
 }
 
@@ -249,15 +220,19 @@ mod tests {
     fn a_saved_key_cannot_leak_to_another_provider_or_endpoint() {
         let directory = std::env::temp_dir().join(format!("wr-model-{}", Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
-        let settings = ModelSettings::new(directory.clone(), directory.clone());
+        let settings = ModelSettings::new(
+            directory.clone(),
+            directory.clone(),
+            directory.join("provider.json"),
+        );
         assert!(endpoint(
             &json!({"provider":"openai_api","base_url":"https://example.invalid/v1"})
         )
-        .is_err());
+        .is_none());
         assert!(endpoint(
             &json!({"provider":"openai_compatible","base_url":"http://192.168.1.1/v1"})
         )
-        .is_err());
+        .is_none());
         let mut vault = settings.vault().unwrap();
         vault.data.entries.push(SavedKey {
             id: "saved".into(),
@@ -268,7 +243,10 @@ mod tests {
         vault.save().unwrap();
         let mut request = json!({"provider":"openai_compatible","model":"synthetic", "base_url":"https://one.example.invalid/v1", "credential_id":"saved"});
         assert_eq!(
-            settings.authorization(&request).unwrap()["api_key"],
+            settings
+                .authorization(&Settings::parse(&request).unwrap())
+                .unwrap()
+                .unwrap(),
             "synthetic-private-key"
         );
         let view = settings
@@ -277,7 +255,9 @@ mod tests {
         assert_eq!(view["has_api_key"], true);
         assert!(!view.to_string().contains("synthetic-private-key"));
         request["base_url"] = json!("https://other.example.invalid/v1");
-        assert!(settings.authorization(&request).is_err());
+        assert!(settings
+            .authorization(&Settings::parse(&request).unwrap())
+            .is_err());
         std::fs::remove_file(directory.join("provider-keys.bin")).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }

@@ -30,7 +30,7 @@ const errorKeys = new Map([
   ["Invalid refinement preferences.", "refinementInvalid"],
   ["Sign-in cancelled.", "signInCancelled"],
   ["Could not read or change Windows startup settings.", "startupFailed"],
-  ["Open Settings to configure the provider and credentials, and check that native Python is available.", "workerSetup"],
+  ["Open Settings to configure the provider and credentials.", "workerSetup"],
 ]);
 function setError(id, error) {
   const key = errorKeys.get(String(error));

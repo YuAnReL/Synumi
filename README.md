@@ -48,7 +48,7 @@ Synomi 支持 Windows 上能够验证读写的纯文本输入框，包括符合�
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-从仓库根目录启动源码构建的程序，并使用 Windows 原生 Python 3.10 或更高版本。便携版自带 Python 和润色所需的文件，使用系统的 Windows WebView2 Runtime，也可以通过 `Settings.cmd` 直接打开设置。便携版打包和本地测试步骤见 [Windows 构建指南](frontend/ui/tauri/README.md)。
+从仓库根目录启动源码构建的程序。便携版将润色逻辑编入主程序，使用系统的 Windows WebView2 Runtime，也可以通过 `Settings.cmd` 直接打开设置。便携版打包和本地测试步骤见 [Windows 构建指南](frontend/ui/tauri/README.md)。
 
 ### 项目架构
 
@@ -56,10 +56,9 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | --- | --- |
 | `frontend/ui/tauri/` | Windows 托盘、快捷键、WebView2 界面和手动应用流程。 |
 | `frontend/platforms/windows/` | 读取、校验和写回 Windows 中受支持的焦点输入框。 |
-| `backend/api/refine_draft.py` and `backend/api/model_settings.py` | 草稿润色、本地运行条件检查和模型设置。 |
-| `backend/refinement/` and `backend/providers/` | 受保护内容校验、编辑指令和隔离的模型调用。 |
+| `backend/src/` | 草稿润色、受保护内容校验、模型设置和请求。 |
 
-Tauri 通过私有通道把草稿交给原生 Python 工作进程。润色请求与代码仓库、工具和原对话隔离。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
+Tauri 在主程序中处理润色请求。模型只收到本次草稿和编辑指令。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
 
 ### 从旧版迁移
 
@@ -70,7 +69,7 @@ Tauri 通过私有通道把草稿交给原生 Python 工作进程。润色请求
 在仓库根目录运行以下命令。
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
@@ -124,7 +123,7 @@ On Windows with the Tauri prerequisites installed, run this command from the rep
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-Launch the source build from the repository root with native Windows Python 3.10 or later. The portable version includes Python and the refinement files and uses the system WebView2 Runtime. Open Settings directly with `Settings.cmd`. [Windows build and test guide](frontend/ui/tauri/README.md)
+Launch the source build from the repository root. The portable executable includes the refinement logic and uses the system WebView2 Runtime. Open Settings directly with `Settings.cmd`. [Windows build and test guide](frontend/ui/tauri/README.md)
 
 ### Architecture
 
@@ -132,10 +131,9 @@ Launch the source build from the repository root with native Windows Python 3.10
 | --- | --- |
 | `frontend/ui/tauri/` | Windows tray, shortcut, WebView2 interface and explicit Apply flow. |
 | `frontend/platforms/windows/` | Capture, verification and writeback for supported focused Windows inputs. |
-| `backend/api/refine_draft.py`, `backend/api/model_settings.py` | Draft refinement, prerequisite checks and provider settings. |
-| `backend/refinement/`, `backend/providers/` | Protected-content validation, editing instructions and isolated model calls. |
+| `backend/src/` | Draft refinement, protected-content validation, model settings and requests. |
 
-Tauri sends the draft privately to a native Python worker. Model requests run in isolation from the repository, tools and parent conversation. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
+Tauri handles refinement in the main executable. Each model request contains the current draft and editing instructions. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
 
 ### Migrating from older versions
 
@@ -146,7 +144,7 @@ The Codex submission hook, app-server adapter and standalone review service have
 Run from the repository root.
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 
@@ -200,7 +198,7 @@ Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容�
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-在存放庫根目錄使用 Windows 原生 Python 3.10 以上版本啟動從原始碼建置的程式。可攜版隨附 Python 和潤飾檔案，並使用系統 WebView2 Runtime。也可執行 `Settings.cmd` 直接開啟設定。 [Windows 建置與測試指南](frontend/ui/tauri/README.md)
+在存放庫根目錄啟動從原始碼建置的程式。可攜版將潤飾邏輯編入主程式，並使用系統 WebView2 Runtime。也可執行 `Settings.cmd` 直接開啟設定。 [Windows 建置與測試指南](frontend/ui/tauri/README.md)
 
 ### 專案架構
 
@@ -208,10 +206,9 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 | --- | --- |
 | `frontend/ui/tauri/` | Windows 系統匣、快速鍵、WebView2 介面和手動套用流程。 |
 | `frontend/platforms/windows/` | 讀取、驗證和寫回 Windows 中受支援的焦點輸入欄位。 |
-| `backend/api/refine_draft.py`, `backend/api/model_settings.py` | 草稿潤飾、執行條件檢查和模型設定。 |
-| `backend/refinement/`, `backend/providers/` | 受保護內容驗證、編輯指示和隔離的模型呼叫。 |
+| `backend/src/` | 草稿潤飾、受保護內容驗證、模型設定和請求。 |
 
-Tauri 透過私人通道將草稿交給原生 Python 背景程序。模型請求與存放庫、工具和原始對話隔離。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。
+Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編輯指示。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。
 
 ### 從舊版移轉
 
@@ -222,7 +219,7 @@ Tauri 透過私人通道將草稿交給原生 Python 背景程序。模型請求
 從存放庫根目錄執行。
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
 ```
 

@@ -1,6 +1,6 @@
 # Synumi for Windows
 
-The Windows companion uses WebView2, the Windows focused-input connector, and the Python provider worker. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the purple chinchilla button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
+The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the purple chinchilla button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
 The review box follows the height of the suggestion and leaves 10 pixels of space above and below the text area. It shows up to two lines at a time. Longer suggestions scroll inside the box.
 
@@ -26,27 +26,25 @@ The default configuration is in `%APPDATA%\com.wordrefiner.tauri-preview`. On fi
 
 Synumi shows the shortcut guide once per configuration folder on a normal launch. It shows three steps and a static text field with the configured shortcut. Drag the Synumi title bar to move the guide. Choose **Got it**, select **×**, or press **Esc** to dismiss it. Existing profiles without a welcome marker see the guide once. Windows sign-in and explicit Settings launches leave the guide for the next normal launch. **How to refine** in the tray menu opens it on demand.
 
-Extract the entire **Windows x64 portable ZIP** and run `word-refiner-tauri.exe` to see the shortcut guide. Open **Settings** from the tray menu or launch **Settings.cmd** to configure the app. The package includes the Python standard library and its model worker. It uses the system [WebView2 Evergreen Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which is included in Windows 11. For a machine missing it, use the [Microsoft Evergreen Runtime download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
+Extract the entire **Windows x64 portable ZIP** and run `word-refiner-tauri.exe` to see the shortcut guide. Open **Settings** from the tray menu or launch **Settings.cmd** to configure the app. The executable includes the model provider and refinement engine. It uses the system [WebView2 Evergreen Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which is included in Windows 11. For a machine missing it, use the [Microsoft Evergreen Runtime download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
 
-For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Run the source executable from the repository root with native Python 3.10+ available. The companion checks the bundled Python directory, `PATH` and uv-managed Python. `WORD_REFINER_TAURI_PYTHON` and `WORD_REFINER_TAURI_SETTINGS` can select absolute paths for a specific launch. Start from the repository root:
+For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Run the source executable from the repository root. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
 
 ```powershell
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-To assemble the portable package, download the official Windows embeddable x64 ZIP from the [Python 3.13.17 release](https://www.python.org/downloads/release/python-31317/). Then run the packaging script from the repository root. It validates the archive checksum and creates a folder and a ZIP with the same basename.
+To assemble the portable package, run the packaging script from the repository root. It checks the executable architecture and creates a folder and a ZIP with the same basename.
 
 ```powershell
 & frontend/ui/tauri/package-windows.ps1 `
   -Executable frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe `
-  -PythonArchive data/python-3.13.17-embed-amd64.zip `
   -OutputDirectory dist/word-refiner-windows-x64
 ```
 
 For a test without a live model, run `node frontend/ui/tauri/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
 
 ```powershell
-$env:WORD_REFINER_TAURI_PYTHON = 'C:\path\to\python.exe'
 $env:WORD_REFINER_TAURI_SETTINGS = (Resolve-Path data/tauri-preview-settings.json).Path
 $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 & frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe
@@ -54,7 +52,7 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 
 With the test provider running, type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. Close the companion from its tray menu.
 
-Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. The repository checkout supplies the Python and focused-input worker files at runtime.
+Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. The repository checkout supplies the Windows focused-input script at runtime.
 
 Run `node --test frontend/ui/tauri/test/focused-input.test.cjs` on Windows to check selection and checkpoint handling, stale snapshots, and copy-only writeback rejection.
 
