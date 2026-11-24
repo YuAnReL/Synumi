@@ -75,7 +75,7 @@ node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.t
 
 测试使用合成草稿、模拟服务商、临时设置和回环服务。[Windows 构建指南](frontend/ui/tauri/README.md)说明了如何用本地测试服务和受支持的 Windows 输入框进行验证。
 
-当前浮窗采用[分区审阅设计](prototypes/review-card/split-review.html)。[审阅卡片原型](prototypes/review-card/README.md)记录了早期设计。
+当前浮窗沿用了[分区审阅设计](prototypes/review-card/split-review.html)的布局。
 
 ## English
 
@@ -150,7 +150,7 @@ node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.t
 
 Tests use synthetic drafts, fake providers, temporary settings and loopback services. The Windows guide describes validation with a local test provider and a supported input.
 
-The current popup follows the [split Review design](prototypes/review-card/split-review.html). The [review card prototype](prototypes/review-card/README.md) documents earlier designs.
+The current popup follows the layout of the [split Review design](prototypes/review-card/split-review.html).
 
 ## 繁體中文
 
@@ -225,4 +225,4 @@ node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.t
 
 測試使用合成草稿、模擬服務、暫存設定和回送服務。Windows 指南說明如何使用本機測試服務和支援的輸入框驗證。
 
-目前的浮動視窗採用[分區審閱設計](prototypes/review-card/split-review.html)。[審閱卡片原型](prototypes/review-card/README.md)記錄了早期設計。
+目前的浮動視窗沿用了[分區審閱設計](prototypes/review-card/split-review.html)的版面配置。
