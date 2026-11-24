@@ -18,6 +18,8 @@ Select **Keyboard shortcut** and press a modifier such as Ctrl or Alt with anoth
 
 Under **Settings → Model provider**, choose a provider, configure its connection, and enter a model ID. The account option opens the system browser for ChatGPT authorization. API providers can use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`. Open **Advanced options** to adjust settings such as reasoning and timeout.
 
+For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synomi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
+
 Drag the **Settings** header to move the window. Minimize, Maximize or Restore, and Close are on the right side of that row.
 
 ChatGPT authorization and credential storage run in the Rust host. Authorization uses `HTTPS_PROXY` and `NO_PROXY` when set and otherwise uses Windows proxy settings. Use a normal app launch to keep a ChatGPT connection. A launcher that assigns `WORD_REFINER_TAURI_DATA` to a temporary preview folder keeps settings and connections only for that preview session.

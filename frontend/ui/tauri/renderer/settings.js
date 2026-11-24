@@ -135,10 +135,16 @@ function keyHint() {
 function providerFields() {
   const provider = byId("model-provider").value;
   const chatgpt = provider === "openai_chatgpt";
+  const compatible = provider === "openai_compatible";
+  const baseUrl = byId("model-base-url");
+  const baseUrlHelp = byId("model-base-url-help");
   byId("chatgpt-connection").hidden = !chatgpt;
   byId("api-connection").hidden = chatgpt;
   byId("api-model-options").hidden = chatgpt;
-  byId("model-base-url").readOnly = ["openai_api", "openrouter"].includes(provider);
+  baseUrl.readOnly = ["openai_api", "openrouter"].includes(provider);
+  baseUrlHelp.hidden = !compatible;
+  if (compatible) baseUrl.setAttribute("aria-describedby", baseUrlHelp.id);
+  else baseUrl.removeAttribute("aria-describedby");
   byId("output-format-label").hidden = !["openrouter", "openai_compatible"].includes(provider);
   byId("reasoning-label").hidden = provider === "anthropic";
   keyHint();

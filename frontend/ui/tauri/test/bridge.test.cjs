@@ -214,6 +214,7 @@ function settingsFixture() {
     append() {}
     setAttribute(name, value) { this.attributes.set(name, value); }
     getAttribute(name) { return this.attributes.get(name); }
+    removeAttribute(name) { this.attributes.delete(name); }
     toggleAttribute(name, enabled) {
       if (enabled) this.attributes.set(name, "");
       else this.attributes.delete(name);
@@ -223,7 +224,7 @@ function settingsFixture() {
     replaceChildren() {}
   }
   const byId = (id) => {
-    if (!nodes.has(id)) nodes.set(id, new Element());
+    if (!nodes.has(id)) nodes.set(id, Object.assign(new Element(), { id }));
     return nodes.get(id);
   };
   const html = fs.readFileSync(path.join(__dirname, "../renderer/settings.html"), "utf8");
@@ -308,6 +309,25 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(focused(), generalTab);
   assert.equal(byId("model-panel").hidden, true);
   assert.equal(content.scrollTop, 0);
+});
+
+test("Base URL help appears only for the OpenAI-compatible provider", async () => {
+  const { byId, settle } = settingsFixture();
+  const provider = byId("model-provider");
+  const baseUrl = byId("model-base-url");
+  const help = byId("model-base-url-help");
+  await settle();
+  assert.equal(help.hidden, true);
+
+  provider.value = "openai_compatible";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(help.hidden, false);
+  assert.equal(baseUrl.getAttribute("aria-describedby"), help.id);
+
+  provider.value = "openai_api";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(help.hidden, true);
+  assert.equal(baseUrl.getAttribute("aria-describedby"), undefined);
 });
 
 function pressShortcut(button, key, options = {}) {
