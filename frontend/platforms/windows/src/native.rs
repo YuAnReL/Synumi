@@ -204,3 +204,124 @@ impl Edit {
             .map_err(|_| Error::WriteUnknown)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use windows::{
+        core::w,
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, ES_AUTOVSCROLL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_UNDO,
+            WS_CHILD, WS_POPUP,
+        },
+    };
+
+    #[test]
+    fn native_range_write_checks_original_text_and_preserves_undo() {
+        struct Fixture(HWND);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                unsafe { DestroyWindow(self.0) }.unwrap();
+            }
+        }
+        let parent = Fixture(
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("Static"),
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    320,
+                    120,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap(),
+        );
+        // Match the multiline auto-scroll style of the previous WinForms fixture.
+        let fixture = Fixture(
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("Edit"),
+                    w!("Intro.\r\nBad grammar.\r\nKeep."),
+                    WS_CHILD | WINDOW_STYLE((MULTILINE | ES_AUTOVSCROLL) as u32),
+                    0,
+                    0,
+                    320,
+                    120,
+                    Some(parent.0),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap(),
+        );
+        let edit = Edit::new(fixture.0).unwrap();
+        let original = "Intro.\r\nBad grammar.\r\nKeep.";
+        let range = 8..20;
+        assert_eq!(edit.text().unwrap(), original);
+        edit.send(SET_SELECTION, range.start, range.end as isize)
+            .unwrap();
+        assert_eq!(edit.selection().unwrap(), range);
+        assert_eq!(
+            edit.replace(
+                range.clone(),
+                "Stale draft.",
+                "Improved.",
+                foreground(),
+                || Ok(())
+            ),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            edit.replace(range.clone(), original, "Improved.", foreground(), || Err(
+                Error::Stale
+            )),
+            Err(Error::Stale)
+        );
+        assert_eq!(edit.text().unwrap(), original);
+        edit.replace(range, original, "Improved.", foreground(), || Ok(()))
+            .unwrap();
+        assert_eq!(edit.text().unwrap(), "Intro.\r\nImproved.\r\nKeep.");
+        assert_ne!(edit.send(WM_UNDO, 0, 0).unwrap(), 0);
+        assert_eq!(edit.text().unwrap(), original);
+    }
+
+    pub(crate) fn assert_copy_only_capture_is_rejected(session: &crate::Session) {
+        use crate::{control::Method, Capture, Identity};
+        use std::sync::atomic::AtomicBool;
+
+        let capture = Capture {
+            identity: Identity {
+                window: Window {
+                    handle: 0,
+                    pid: 0,
+                    born: 0,
+                },
+                path: Vec::new(),
+                context: [0; 32],
+                method: Method::Preview,
+            },
+            text: "Synthetic draft.".into(),
+            selection: None,
+            bounds: (0.0, 0.0, 0.0),
+        };
+        assert!(matches!(
+            session.apply(
+                &capture,
+                0..capture.text.len(),
+                "Suggested draft.",
+                None,
+                &AtomicBool::new(false)
+            ),
+            Err(Error::Unsupported)
+        ));
+    }
+}

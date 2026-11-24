@@ -10,7 +10,7 @@ The same focused-input connector serves all supported applications. A field must
 
 For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Positions are kept in memory for the current Synomi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
 
-Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. A startup-enabled standalone build uses the workers beside its executable and the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
 Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.
 
@@ -54,6 +54,6 @@ With the test provider running, type `I has a question.` in a supported text inp
 
 Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
 
-The Rust host tests cover range selection, verified checkpoints and the review gate. The PowerShell comparison fixture is available through `node --test frontend/ui/tauri/test/focused-input.test.cjs`.
+The Rust host tests cover range selection, verified checkpoints and the review gate. The native connector tests exercise copy-only rejection and verify that a native Edit control preserves surrounding text and undo during range replacement.
 
 Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check the guide across a normal launch, restart, second-instance launch, Settings launch, and Windows sign-in launch.

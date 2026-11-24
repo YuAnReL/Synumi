@@ -139,6 +139,23 @@ mod tests {
             select(draft, Some(&selected), Some(&checkpoint)),
             Some(current..current + 2)
         );
+        let before = Selection {
+            range: 0..0,
+            source: Source::Native,
+        };
+        assert_eq!(
+            select(draft, Some(&before), Some(&checkpoint)),
+            Some(0..draft.find('\r').unwrap())
+        );
+        let position = checkpoint.position;
+        let at_checkpoint = Selection {
+            range: position..position,
+            source: Source::Native,
+        };
+        assert_eq!(
+            select(draft, Some(&at_checkpoint), Some(&checkpoint)),
+            Some(position..position)
+        );
     }
 
     #[test]

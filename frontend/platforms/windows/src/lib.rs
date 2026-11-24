@@ -468,10 +468,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn starts_the_real_windows_automation_session_on_a_background_thread() {
+    fn starts_native_automation_and_refuses_copy_only_writes_on_a_background_thread() {
         thread::spawn(|| {
             let session = Session::open().unwrap();
             assert!(unsafe { session.uia.CreateTrueCondition() }.is_ok());
+            native::tests::assert_copy_only_capture_is_rejected(&session);
         })
         .join()
         .unwrap();

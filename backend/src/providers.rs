@@ -402,6 +402,73 @@ async fn read_event_stream(mut response: Response) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{BufRead, BufReader, ErrorKind, Read, Write},
+        net::{SocketAddr, TcpListener, TcpStream},
+        sync::mpsc,
+        thread::{self, JoinHandle},
+        time::Instant,
+    };
+
+    fn mock_server(
+        serve: impl FnOnce(SocketAddr, TcpStream) + Send + 'static,
+    ) -> (String, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("Mock peer did not connect: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            serve(address, stream);
+        });
+        (format!("http://{address}"), worker)
+    }
+
+    fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+        let mut reader = BufReader::new(stream);
+        let mut headers = String::new();
+        loop {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            headers.push_str(&line);
+            assert!(headers.len() <= 8192);
+        }
+        let length = headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+            .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+        assert!(length <= 65536);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        (headers, body)
+    }
+
+    fn compatible_settings(base: &str, timeout: u64) -> Settings {
+        Settings::parse(&json!({"provider":"openai_compatible", "model":"synthetic",
+            "base_url":format!("{base}/v1"), "timeout_seconds":timeout}))
+        .unwrap()
+    }
 
     fn response_item(text: &str) -> Value {
         json!({"type":"message","id":"msg","role":"assistant","status":"completed",
@@ -483,39 +550,17 @@ mod tests {
 
     #[tokio::test]
     async fn request_uses_verified_loopback_and_never_follows_a_redirect() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let worker = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0u8; 4096];
-            loop {
-                let count = conn.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                request.extend_from_slice(&buffer[..count]);
-                if request.windows(4).any(|part| part == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let request = String::from_utf8_lossy(&request);
-            assert!(request.starts_with("POST /v1/chat/completions "));
-            assert!(request
+        let (base, worker) = mock_server(|address, mut conn| {
+            let (headers, _) = read_request(&mut conn);
+            assert!(headers.starts_with("POST /v1/chat/completions "));
+            assert!(headers
                 .to_ascii_lowercase()
                 .contains("authorization: bearer synthetic"));
             let response = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             conn.write_all(response.as_bytes()).unwrap();
         });
-        let client = Client(
-            Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap(),
-        );
-        let settings = Settings::parse(&json!({"provider":"openai_compatible","model":"fake",
-            "base_url":format!("http://{address}/v1"),"timeout_seconds":3}))
-        .unwrap();
+        let client = Client(Client::builder().no_proxy().build().unwrap());
+        let settings = compatible_settings(&base, 3);
         assert_eq!(
             client
                 .refine(
@@ -528,5 +573,115 @@ mod tests {
             Err(Error::Request)
         );
         worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn loopback_refinement_sends_masked_text_and_restores_literals() {
+        let (base, worker) = mock_server(|_, mut conn| {
+            let (headers, body) = read_request(&mut conn);
+            assert!(headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer synthetic-test-bearer\r\n"));
+            let body = std::str::from_utf8(&body).unwrap();
+            assert!(!body.contains("file.txt"));
+            assert!(!body.contains("synthetic-test-bearer"));
+            let payload: Value = serde_json::from_str(body).unwrap();
+            let wrapped: Value =
+                serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+            let text = wrapped["draft"]
+                .as_str()
+                .unwrap()
+                .replace("I has", "I have");
+            let completion =
+                json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant",
+                "content":json!({"refined_text":text}).to_string()}}]})
+                .to_string();
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{completion}", completion.len()).unwrap();
+        });
+        let client = Client(Client::builder().no_proxy().build().unwrap());
+        let result = client
+            .refine(
+                &compatible_settings(&base, 3),
+                Some("synthetic-test-bearer"),
+                "I has \x60file.txt\x60.",
+                &Value::Null,
+            )
+            .await;
+        worker.join().unwrap();
+        assert_eq!(result.as_deref(), Ok("I have \x60file.txt\x60."));
+    }
+
+    #[tokio::test]
+    async fn completed_stream_returns_while_connection_is_open() {
+        let (release, keep_open) = mpsc::channel();
+        let (base, worker) = mock_server(move |_, mut conn| {
+            let _ = read_request(&mut conn);
+            let complete = json!({"type":"response.completed","response":{"status":"completed",
+                "output":[response_item("Synthetic revision.")]}});
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\ndata: {complete}\r\n\r\n"
+            )
+            .unwrap();
+            keep_open.recv_timeout(Duration::from_secs(3)).unwrap();
+        });
+        let response = Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(base)
+            .send()
+            .await
+            .unwrap();
+        let result =
+            tokio::time::timeout(Duration::from_secs(2), read_event_stream(response)).await;
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            result.unwrap(),
+            Ok(json!({"refined_text":"Synthetic revision."}))
+        );
+    }
+
+    #[tokio::test]
+    async fn configured_deadline_bounds_a_stalled_response() {
+        let (release, keep_open) = mpsc::channel();
+        let (base, worker) = mock_server(move |_, mut conn| {
+            let _ = read_request(&mut conn);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{")
+                .unwrap();
+            keep_open.recv_timeout(Duration::from_secs(3)).unwrap();
+        });
+        let client = Client(Client::builder().no_proxy().build().unwrap());
+        let result = client
+            .refine(
+                &compatible_settings(&base, 1),
+                Some("synthetic"),
+                "Synthetic draft.",
+                &Value::Null,
+            )
+            .await;
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(result, Err(Error::Timeout));
+    }
+
+    #[test]
+    fn tool_calls_refusals_and_truncation_are_not_chat_revisions() {
+        let message =
+            json!({"role":"assistant","content":"{\"refined_text\":\"Synthetic revision.\"}"});
+        for stop in ["length", "tool_calls"] {
+            let response = json!({"choices":[{"finish_reason":stop,"message":message}]});
+            assert!(parse_completion(&response, "openai_compatible").is_none());
+        }
+        for (field, value) in [
+            ("refusal", json!("synthetic refusal")),
+            ("tool_calls", json!([{}])),
+        ] {
+            let mut message = message.clone();
+            message[field] = value;
+            let response = json!({"choices":[{"finish_reason":"stop","message":message}]});
+            assert!(parse_completion(&response, "openai_compatible").is_none());
+        }
     }
 }
