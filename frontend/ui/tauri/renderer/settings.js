@@ -139,7 +139,8 @@ tabList.addEventListener("keydown", (event) => {
 function keyHint() {
   const provider = providerPicker.value;
   const savedAtSameEndpoint = model?.has_api_key && model.settings.provider === provider &&
-    (model.settings.base_url || baseUrls[provider]) === byId("model-base-url").value.replace(/\/+$/, "");
+    (model.settings.base_url || baseUrls[provider]) === byId("model-base-url").value.trim().replace(/\/+$/, "");
+  byId("model-api-key").placeholder = savedAtSameEndpoint ? "••••••••" : "";
   setMessage("api-key-status", savedAtSameEndpoint ? "storedKeyHint" : "apiKeyHint");
 }
 

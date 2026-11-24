@@ -204,7 +204,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ modelSaveError, testConnection } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -244,7 +244,7 @@ function settingsFixture({ modelSaveError, testConnection } = {}) {
 
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
     refinement: { translate: false, target_language: "en", style: "preserve" } };
-  let model = { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
+  let model = savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
   const window = new EventTarget();
   window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
     requests.push({ action, value });
@@ -335,6 +335,47 @@ test("Base URL help appears only for the OpenAI-compatible provider", async () =
   provider.dispatchEvent(new Event("change"));
   assert.equal(help.hidden, true);
   assert.equal(baseUrl.getAttribute("aria-describedby"), undefined);
+});
+
+test("Settings shows a saved-key mask only for its provider and endpoint", async () => {
+  const base = "https://example.invalid/v1";
+  const { byId, providerTab, requests, settle, submit } = settingsFixture({
+    savedModel: { revision: "initial", has_api_key: true,
+      settings: { provider: "openai_compatible", model: "synthetic", base_url: base } },
+    testConnection: async () => { throw "providerConnectionFailed"; },
+  });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const key = byId("model-api-key");
+  const baseUrl = byId("model-base-url");
+  const provider = byId("model-provider");
+  const mask = key.placeholder;
+  assert.match(mask, /^•+$/);
+  assert.equal(key.value, "");
+
+  baseUrl.value = "https://other.example.invalid/v1";
+  baseUrl.dispatchEvent(new Event("input"));
+  assert.equal(key.placeholder, "");
+  baseUrl.value = `${base}/ `;
+  baseUrl.dispatchEvent(new Event("input"));
+  assert.equal(key.placeholder, mask);
+
+  provider.value = "openai_api";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(key.placeholder, "");
+  provider.value = "openai_compatible";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(key.placeholder, mask);
+
+  submit();
+  await settle();
+  assert.equal(requests.at(-2).action, "model_save");
+  assert.equal(requests.at(-2).value.api_key, "");
+
+  key.value = "synthetic-replacement";
+  submit();
+  await settle();
+  assert.equal(requests.at(-2).value.api_key, "synthetic-replacement");
 });
 
 test("Settings shows the cause when Base URL validation fails", async () => {
