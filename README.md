@@ -48,7 +48,7 @@ Synomi 支持 Windows 上能够验证读写的纯文本输入框，包括符合�
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-从仓库根目录启动源码构建的程序。便携版将润色逻辑编入主程序，使用系统的 Windows WebView2 Runtime，也可以通过 `Settings.cmd` 直接打开设置。便携版打包和本地测试步骤见 [Windows 构建指南](frontend/ui/tauri/README.md)。
+便携版将润色和 Windows 输入框连接器编入主程序，使用系统的 Windows WebView2 Runtime，也可以通过 `Settings.cmd` 直接打开设置。便携版打包和本地测试步骤见 [Windows 构建指南](frontend/ui/tauri/README.md)。
 
 ### 项目架构
 
@@ -123,7 +123,7 @@ On Windows with the Tauri prerequisites installed, run this command from the rep
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-Launch the source build from the repository root. The portable executable includes the refinement logic and uses the system WebView2 Runtime. Open Settings directly with `Settings.cmd`. [Windows build and test guide](frontend/ui/tauri/README.md)
+The portable executable includes the refinement engine and the Windows input connector. It uses the system WebView2 Runtime. Open Settings directly with `Settings.cmd`. [Windows build and test guide](frontend/ui/tauri/README.md)
 
 ### Architecture
 
@@ -198,7 +198,7 @@ Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容�
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
 
-在存放庫根目錄啟動從原始碼建置的程式。可攜版將潤飾邏輯編入主程式，並使用系統 WebView2 Runtime。也可執行 `Settings.cmd` 直接開啟設定。 [Windows 建置與測試指南](frontend/ui/tauri/README.md)
+可攜版將潤飾邏輯和 Windows 輸入欄位連接器編入主程式，並使用系統 WebView2 Runtime。也可執行 `Settings.cmd` 直接開啟設定。 [Windows 建置與測試指南](frontend/ui/tauri/README.md)
 
 ### 專案架構
 

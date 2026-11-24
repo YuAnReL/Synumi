@@ -131,9 +131,8 @@ fn window_handle(window: &WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|handle| handle.0 as isize)
 }
 
-fn companion(app: &AppHandle) -> Option<Value> {
-    let hwnd = window_handle(&app.get_webview_window(REVIEW_WINDOW)?)?;
-    Some(json!({"window_handle":hwnd.to_string(), "process_id":std::process::id()}))
+fn companion(app: &AppHandle) -> Option<isize> {
+    window_handle(&app.get_webview_window(REVIEW_WINDOW)?)
 }
 
 fn original_or_review_has_focus(app: &AppHandle, original: isize) -> bool {
@@ -534,7 +533,7 @@ async fn while_live<T>(
 async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let workers = host.workers.as_ref().map_err(|error| *error)?;
-    let Some(snapshot) = while_live(app, id, None, workers.capture(companion(app))).await else {
+    let Some(snapshot) = while_live(app, id, None, workers.capture()).await else {
         return Ok(());
     };
     let snapshot = snapshot?;

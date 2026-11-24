@@ -1,0 +1,153 @@
+use fancy_regex::Regex;
+use sha2::{Digest, Sha256};
+use std::{ops::Range, sync::LazyLock};
+use synomi_windows_input::{text_boundary, Selection};
+
+static FENCES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:\A|(?<=[\r\n]))[ \t]{0,3}(?<marker>\x60{3,}|~{3,})(?<rest>[^\r\n]*)(?:\r\n|[\r\n]|$)",
+    )
+    .unwrap()
+});
+static LITERALS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?<ticks>\x60+)[^\r\n]*?\k<ticks>|https?://[^\s<>]+",
+        r"|(?<!\w)(?:[A-Za-z]:[\\/]|/|\./|\.\./)[\w./\\-]+",
+        r"|\b[\w-]+(?:[./][\w-]+)*\.(?:py|js|ts|tsx|jsx|json|toml|yaml|yml|md|txt|css|html|sql|sh)\b",
+        r"|!?\[[^\]\r\n]+\]\([^)\r\n]+\)"
+    )).unwrap()
+});
+
+pub struct Checkpoint {
+    position: usize,
+    digest: [u8; 32],
+}
+
+impl Checkpoint {
+    pub fn new(prefix: &str) -> Self {
+        Self {
+            position: prefix.len(),
+            digest: Sha256::digest(prefix.as_bytes()).into(),
+        }
+    }
+}
+
+pub fn select(
+    text: &str,
+    selection: Option<&Selection>,
+    checkpoint: Option<&Checkpoint>,
+) -> Option<Range<usize>> {
+    let Some(selection) = selection else {
+        return Some(0..text.len());
+    };
+    let range = &selection.range;
+    if range.start > range.end
+        || !text_boundary(text, range.start)
+        || !text_boundary(text, range.end)
+    {
+        return None;
+    }
+    if !range.is_empty() {
+        return Some(range.clone());
+    }
+    let caret = range.start;
+    if let Some(checkpoint) = checkpoint {
+        if checkpoint.position <= caret
+            && text_boundary(text, checkpoint.position)
+            && Sha256::digest(text[..checkpoint.position].as_bytes()).as_slice()
+                == checkpoint.digest
+        {
+            return Some(checkpoint.position..caret);
+        }
+    }
+    let start = text[..caret]
+        .rfind(['\r', '\n'])
+        .map_or(0, |separator| separator + 1);
+    let end = text[caret..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |separator| caret + separator);
+    Some(start..end)
+}
+
+pub fn preserves_literals(text: &str, range: &Range<usize>) -> bool {
+    if range.start == 0 && range.end == text.len() {
+        return true;
+    }
+    let splits = |first, last| {
+        (first < range.start && range.start < last) || (first < range.end && range.end < last)
+    };
+    let mut open: Option<(usize, &str)> = None;
+    for fence in FENCES.captures_iter(text) {
+        let Ok(fence) = fence else {
+            return false;
+        };
+        let matched = fence.get(0).unwrap();
+        let marker = fence.name("marker").unwrap().as_str();
+        if let Some((start, opening)) = open {
+            if marker.as_bytes()[0] == opening.as_bytes()[0]
+                && marker.len() >= opening.len()
+                && fence.name("rest").unwrap().as_str().trim().is_empty()
+            {
+                if splits(start, matched.end()) {
+                    return false;
+                }
+                open = None;
+            }
+        } else {
+            open = Some((matched.start(), marker));
+        }
+    }
+    if open.is_some_and(|(start, _)| splits(start, text.len())) {
+        return false;
+    }
+    LITERALS
+        .find_iter(text)
+        .all(|literal| literal.is_ok_and(|literal| !splits(literal.start(), literal.end())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use synomi_windows_input::Source;
+
+    #[test]
+    fn selection_and_verified_checkpoint_precede_the_paragraph() {
+        let draft = "First line.\r\nCurrent line.\r\nLater.";
+        let caret = draft.find("\r\nLater").unwrap();
+        let current = draft.find("Current").unwrap();
+        let selection = Selection {
+            range: caret..caret,
+            source: Source::Native,
+        };
+        let checkpoint = Checkpoint::new(&draft[..current + 3]);
+        assert_eq!(select(draft, None, Some(&checkpoint)), Some(0..draft.len()));
+        assert_eq!(select(draft, Some(&selection), None), Some(current..caret));
+        assert_eq!(
+            select(draft, Some(&selection), Some(&checkpoint)),
+            Some(current + 3..caret)
+        );
+        let changed = draft.replacen("First", "Other", 1);
+        assert_eq!(
+            select(&changed, Some(&selection), Some(&checkpoint)),
+            Some(current..caret)
+        );
+        let selected = Selection {
+            range: current..current + 2,
+            source: Source::Uia,
+        };
+        assert_eq!(
+            select(draft, Some(&selected), Some(&checkpoint)),
+            Some(current..current + 2)
+        );
+    }
+
+    #[test]
+    fn rejects_ranges_cutting_code_fences_links_and_paths() {
+        let draft = "Intro\r\n~~~\r\nprotected\r\n~~~\r\nSee [docs](https://example.test/manual) at ./settings.txt";
+        for literal in ["protected", "docs", "example", "settings"] {
+            let start = draft.find(literal).unwrap();
+            assert!(!preserves_literals(draft, &(start..start + 1)));
+        }
+        assert!(preserves_literals(draft, &(0..draft.len())));
+    }
+}

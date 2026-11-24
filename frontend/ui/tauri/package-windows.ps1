@@ -5,7 +5,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $zip = "$output.zip"
@@ -28,10 +27,6 @@ try {
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [void][IO.Directory]::CreateDirectory($output)
-$connector = 'frontend/platforms/windows/focused-input.ps1'
-$destination = Join-Path $output $connector
-[void][IO.Directory]::CreateDirectory((Split-Path $destination -Parent))
-Copy-Item -LiteralPath (Join-Path $repo $connector) -Destination $destination
 Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'word-refiner-tauri.exe')
 
 @'

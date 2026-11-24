@@ -28,7 +28,7 @@ Synumi shows the shortcut guide once per configuration folder on a normal launch
 
 Extract the entire **Windows x64 portable ZIP** and run `word-refiner-tauri.exe` to see the shortcut guide. Open **Settings** from the tray menu or launch **Settings.cmd** to configure the app. The executable includes the model provider and refinement engine. It uses the system [WebView2 Evergreen Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which is included in Windows 11. For a machine missing it, use the [Microsoft Evergreen Runtime download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
 
-For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Run the source executable from the repository root. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
+For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
 
 ```powershell
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
@@ -52,8 +52,8 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 
 With the test provider running, type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. Close the companion from its tray menu.
 
-Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. The repository checkout supplies the Windows focused-input script at runtime.
+Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
 
-Run `node --test frontend/ui/tauri/test/focused-input.test.cjs` on Windows to check selection and checkpoint handling, stale snapshots, and copy-only writeback rejection.
+The Rust host tests cover range selection, verified checkpoints and the review gate. The PowerShell comparison fixture is available through `node --test frontend/ui/tauri/test/focused-input.test.cjs`.
 
 Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check the guide across a normal launch, restart, second-instance launch, Settings launch, and Windows sign-in launch.

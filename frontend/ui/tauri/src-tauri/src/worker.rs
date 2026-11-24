@@ -1,21 +1,20 @@
-use crate::{account::Account, desktop, model_settings::ModelSettings, review::valid_draft};
+use crate::{
+    account::Account,
+    desktop,
+    draft_range::{self, Checkpoint},
+    model_settings::ModelSettings,
+    review::valid_draft,
+};
 use serde_json::{json, Value};
 use std::{
     env,
-    path::{Path, PathBuf},
-    process::Stdio,
-    sync::Mutex,
-    time::Duration,
+    ops::Range,
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 use synomi_refinement::Client;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-    time::timeout,
-};
+use synomi_windows_input::{Capture, Connector, Error as InputError, Identity};
 
-const MAX_JSON: u64 = 2 * 1024 * 1024;
-const CONNECTOR_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CHECKPOINTS: usize = 32;
 
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +50,8 @@ impl Failure {
 
 #[derive(Clone)]
 pub struct Snapshot {
-    raw: Value,
+    capture: Arc<Capture>,
+    range: Range<usize>,
     pub text: String,
     pub copy_only: bool,
     pub hwnd: isize,
@@ -59,28 +59,16 @@ pub struct Snapshot {
 }
 
 pub struct Workers {
-    root: PathBuf,
+    connector: Connector,
     client: Client,
-    powershell: PathBuf,
     account: Account,
     model_settings: ModelSettings,
     settings_lock: tokio::sync::Mutex<()>,
-    checkpoints: Mutex<Vec<Value>>,
+    checkpoints: Mutex<Vec<(Identity, Checkpoint)>>,
 }
 
 impl Workers {
     pub fn new(directory: PathBuf, legacy: PathBuf) -> Result<Self, Failure> {
-        let root = env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_owned))
-            .filter(|root| has_workers(root))
-            .or_else(|| env::current_dir().ok().filter(|root| has_workers(root)))
-            .ok_or(Failure::Setup)?;
-        let powershell = env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or(Failure::Setup)?
-            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
         let settings = match env::var_os("WORD_REFINER_TAURI_SETTINGS") {
             Some(file) => {
                 let file = PathBuf::from(file);
@@ -92,9 +80,8 @@ impl Workers {
             None => directory.join("provider.json"),
         };
         Ok(Self {
-            root,
+            connector: Connector::new().map_err(|_| Failure::Setup)?,
             client: Client::new().map_err(|_| Failure::Setup)?,
-            powershell,
             account: Account::new(directory.clone(), legacy.clone()),
             model_settings: ModelSettings::new(directory, legacy, settings),
             settings_lock: tokio::sync::Mutex::new(()),
@@ -120,7 +107,7 @@ impl Workers {
 
     pub async fn startup(&self, enabled: Option<bool>) -> Result<Value, &'static str> {
         let executable = env::current_exe().map_err(|_| "The app path is unavailable.")?;
-        if !executable.parent().is_some_and(has_workers)
+        if cfg!(debug_assertions)
             || env::var_os("WORD_REFINER_TAURI_SETTINGS").is_some()
             || env::var_os("WORD_REFINER_TAURI_DATA").is_some()
         {
@@ -133,115 +120,79 @@ impl Workers {
         desktop::startup(&executable, enabled)
     }
 
-    async fn composer(&self, input: Value) -> Result<Value, ProcessError> {
-        let mut command = Command::new(&self.powershell);
-        command
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(
-                self.root
-                    .join("frontend/platforms/windows/focused-input.ps1"),
-            );
-        json_process(command, input, CONNECTOR_TIMEOUT).await
-    }
-
-    pub async fn capture(&self, companion: Option<Value>) -> Result<Snapshot, Failure> {
-        let checkpoints = self.checkpoints.lock().unwrap().clone();
-        let result = self
-            .composer(
-                json!({"operation":"capture", "companion":companion, "checkpoints":checkpoints}),
-            )
+    pub async fn capture(&self) -> Result<Snapshot, Failure> {
+        let capture = self
+            .connector
+            .capture()
             .await
             .map_err(|_| Failure::Capture)?;
-        if result["status"] != "ok" {
-            return Err(Failure::Capture);
-        }
-        let raw = result["snapshot"].clone();
-        if raw["process_id"].as_u64() == Some(std::process::id().into()) {
-            return Err(Failure::Capture);
-        }
-        let text = raw["text"]
-            .as_str()
+        let range = {
+            let checkpoints = self.checkpoints.lock().unwrap();
+            let checkpoint = checkpoints
+                .iter()
+                .find(|(identity, _)| *identity == capture.identity)
+                .map(|(_, checkpoint)| checkpoint);
+            draft_range::select(&capture.text, capture.selection.as_ref(), checkpoint)
+                .filter(|range| draft_range::preserves_literals(&capture.text, range))
+                .ok_or(Failure::Capture)?
+        };
+        let text = capture
+            .text
+            .get(range.clone())
             .filter(|text| valid_draft(text))
             .ok_or(Failure::Capture)?
             .to_owned();
-        let hwnd = raw["window_handle"]
-            .as_str()
-            .and_then(|handle| handle.parse::<isize>().ok())
-            .filter(|handle| *handle != 0)
-            .ok_or(Failure::Capture)?;
-        let bounds = &raw["bounds"];
-        let (x, y, width) = (
-            bounds["x"].as_f64(),
-            bounds["y"].as_f64(),
-            bounds["width"].as_f64(),
-        );
-        let bounds = match (x, y, width) {
-            (Some(x), Some(y), Some(width))
-                if x.is_finite() && y.is_finite() && width.is_finite() && width > 0.0 =>
-            {
-                Some((x, y, width))
-            }
-            _ => None,
-        };
         Ok(Snapshot {
-            copy_only: raw["writer"] == "preview",
-            raw,
             text,
-            hwnd,
-            bounds,
+            copy_only: capture.copy_only(),
+            hwnd: capture.hwnd(),
+            bounds: Some(capture.bounds),
+            capture: Arc::new(capture),
+            range,
         })
     }
 
     pub async fn verify(
         &self,
         snapshot: &Snapshot,
-        companion: Option<Value>,
+        companion: Option<isize>,
     ) -> Result<(), Failure> {
-        let result = self
-            .composer(json!({"operation":"verify", "snapshot":snapshot.raw, "companion":companion}))
+        self.connector
+            .verify(Arc::clone(&snapshot.capture), companion)
             .await
-            .map_err(|_| Failure::Verify)?;
-        if result["status"] == "ok" && result["applied"] == false && result["submitted"] == false {
-            Ok(())
-        } else {
-            Err(Failure::Verify)
-        }
+            .map_err(|_| Failure::Verify)
     }
 
     pub async fn apply(
         &self,
         snapshot: &Snapshot,
         text: &str,
-        companion: Option<Value>,
+        companion: Option<isize>,
     ) -> Result<(), Failure> {
         if snapshot.copy_only {
             return Err(Failure::Verify);
         }
-        let result = self.composer(json!({"operation":"apply", "snapshot":snapshot.raw, "text":text, "companion":companion})).await
-            .map_err(|_| Failure::ApplyUnknown)?;
-        if result["status"] == "ok" && result["applied"] == true && result["submitted"] == false {
-            let checkpoint = &result["checkpoint"];
-            if let Some(key) = checkpoint["key"].as_str() {
-                let mut checkpoints = self.checkpoints.lock().unwrap();
-                checkpoints.retain(|entry| entry["key"].as_str() != Some(key));
-                checkpoints.insert(0, checkpoint.clone());
-                checkpoints.truncate(MAX_CHECKPOINTS);
-            }
-            Ok(())
-        } else if result["status"] == "error"
-            && result["error"] == "stale_draft"
-            && result["submitted"] == false
-        {
-            Err(Failure::Verify)
-        } else {
-            Err(Failure::ApplyUnknown)
+        let applied = self
+            .connector
+            .apply(
+                Arc::clone(&snapshot.capture),
+                snapshot.range.clone(),
+                text.to_owned(),
+                companion,
+            )
+            .await
+            .map_err(|error| match error {
+                InputError::WriteUnknown => Failure::ApplyUnknown,
+                _ => Failure::Verify,
+            })?;
+        if let Some(prefix) = applied.prefix {
+            let identity = &snapshot.capture.identity;
+            let mut checkpoints = self.checkpoints.lock().unwrap();
+            checkpoints.retain(|(previous, _)| previous != identity);
+            checkpoints.insert(0, (identity.clone(), Checkpoint::new(&prefix)));
+            checkpoints.truncate(MAX_CHECKPOINTS);
         }
+        Ok(())
     }
 
     pub async fn refine(&self, text: &str, options: Value) -> Result<String, Failure> {
@@ -280,62 +231,4 @@ impl Workers {
         }
         Ok(result)
     }
-}
-
-pub fn has_workers(root: &Path) -> bool {
-    root.join("frontend/platforms/windows/focused-input.ps1")
-        .is_file()
-}
-
-enum ProcessError {
-    Launch,
-    Reply,
-}
-
-// Child output is bounded and stays private. Dropping the call kills its child.
-async fn json_process(
-    mut command: Command,
-    input: Value,
-    budget: Duration,
-) -> Result<Value, ProcessError> {
-    let bytes = serde_json::to_vec(&input).map_err(|_| ProcessError::Reply)?;
-    if bytes.len() as u64 > MAX_JSON {
-        return Err(ProcessError::Reply);
-    }
-    let mut child = command
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| ProcessError::Launch)?;
-    let mut input = child.stdin.take().ok_or(ProcessError::Reply)?;
-    let mut output = child
-        .stdout
-        .take()
-        .ok_or(ProcessError::Reply)?
-        .take(MAX_JSON + 1);
-    let result = timeout(budget, async {
-        let write = async move { input.write_all(&bytes).await };
-        let read = async move {
-            let mut bytes = Vec::new();
-            output.read_to_end(&mut bytes).await?;
-            if bytes.len() as u64 > MAX_JSON {
-                return Err(std::io::Error::other("output limit exceeded"));
-            }
-            Ok(bytes)
-        };
-        tokio::try_join!(write, read, child.wait())
-    })
-    .await
-    .map_err(|_| ProcessError::Reply)?
-    .map_err(|_| ProcessError::Reply)?;
-    let (_, output, exit) = result;
-    let output = output.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&output);
-    let value: Value = serde_json::from_slice(output).map_err(|_| ProcessError::Reply)?;
-    if !value.is_object() || (!exit.success() && value["status"] != "error") {
-        return Err(ProcessError::Reply);
-    }
-    Ok(value)
 }

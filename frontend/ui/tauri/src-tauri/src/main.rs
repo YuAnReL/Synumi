@@ -9,6 +9,8 @@ mod credentials;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod draft_range;
+#[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod model_settings;
