@@ -318,8 +318,8 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(content.scrollTop, 0);
 });
 
-test("Base URL help appears only for the OpenAI-compatible provider", async () => {
-  const { byId, settle } = settingsFixture();
+test("Base URL help follows the selected provider", async () => {
+  const { byId, settle, window } = settingsFixture();
   const provider = byId("model-provider");
   const baseUrl = byId("model-base-url");
   const help = byId("model-base-url-help");
@@ -329,7 +329,17 @@ test("Base URL help appears only for the OpenAI-compatible provider", async () =
   provider.value = "openai_compatible";
   provider.dispatchEvent(new Event("change"));
   assert.equal(help.hidden, false);
+  assert.match(help.textContent, /\/chat\/completions/);
   assert.equal(baseUrl.getAttribute("aria-describedby"), help.id);
+
+  provider.value = "anthropic";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(help.hidden, false);
+  assert.match(help.textContent, /https:\/\/api\.anthropic\.com\/v1/);
+  assert.match(help.textContent, /\/messages/);
+  assert.equal(baseUrl.getAttribute("aria-describedby"), help.id);
+  window.synumiLocale.use("zh-CN");
+  assert.match(help.textContent, /Synomi 会自动添加 \/messages/);
 
   provider.value = "openai_api";
   provider.dispatchEvent(new Event("change"));

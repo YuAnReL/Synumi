@@ -20,6 +20,8 @@ Under **Settings → Model provider**, choose a provider, configure its connecti
 
 For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synomi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
 
+For **Claude / Anthropic compatible**, the **Base URL** defaults to `https://api.anthropic.com/v1`. Use your gateway's API base URL when connecting through a compatible gateway. Synomi adds `/messages` to the base URL, and HTTP is limited to loopback addresses.
+
 When the selected provider and Base URL have a saved API key, Settings shows dots in the **API key** field. Type a new key and save to replace the saved key.
 
 For an API provider, **Save and test connection** checks and saves the local settings before sending a fixed sample to the selected model. A valid response confirms the provider by name. A failed test keeps the saved settings and shows the reason. The sample runs as a normal API request and may count toward usage. For ChatGPT accounts, use the sign-in controls and click **Save provider** to save the model selection.

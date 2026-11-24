@@ -65,6 +65,7 @@ languagePicker.addEventListener("change", async () => {
   }
 });
 const baseUrls = { openai_api: "https://api.openai.com/v1", openrouter: "https://openrouter.ai/api/v1", anthropic: "https://api.anthropic.com/v1" };
+const baseUrlHelpKeys = { openai_compatible: "compatibleBaseUrlHelp", anthropic: "anthropicBaseUrlHelp" };
 const keyVariables = { openai_api: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai_compatible: "WORD_REFINER_API_KEY" };
 const form = byId("configuration");
 const tabList = form.querySelector('[role="tablist"]');
@@ -147,15 +148,16 @@ function keyHint() {
 function providerFields() {
   const provider = providerPicker.value;
   const chatgpt = provider === "openai_chatgpt";
-  const compatible = provider === "openai_compatible";
   const baseUrl = byId("model-base-url");
   const baseUrlHelp = byId("model-base-url-help");
+  const helpKey = baseUrlHelpKeys[provider];
   byId("chatgpt-connection").hidden = !chatgpt;
   byId("api-connection").hidden = chatgpt;
   byId("api-model-options").hidden = chatgpt;
   baseUrl.readOnly = ["openai_api", "openrouter"].includes(provider);
-  baseUrlHelp.hidden = !compatible;
-  if (compatible) baseUrl.setAttribute("aria-describedby", baseUrlHelp.id);
+  setMessage(baseUrlHelp.id, helpKey);
+  baseUrlHelp.hidden = !helpKey;
+  if (helpKey) baseUrl.setAttribute("aria-describedby", baseUrlHelp.id);
   else baseUrl.removeAttribute("aria-describedby");
   byId("output-format-label").hidden = !["openrouter", "openai_compatible"].includes(provider);
   byId("reasoning-label").hidden = provider === "anthropic";
