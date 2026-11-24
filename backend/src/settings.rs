@@ -31,44 +31,71 @@ pub fn api_provider(provider: &str) -> bool {
 }
 
 pub fn endpoint(settings: &Value) -> Option<&str> {
-    let provider = settings["provider"].as_str()?;
+    validate_base_url(settings).ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BaseUrlError {
+    Required,
+    Invalid,
+    HttpsRequired,
+    ExtraParts,
+    EndpointPath,
+    FixedProvider,
+}
+
+pub fn validate_base_url(settings: &Value) -> Result<&str, BaseUrlError> {
+    use BaseUrlError::*;
+
+    let provider = settings["provider"].as_str().ok_or(Invalid)?;
     let default = match provider {
         "openai_api" => "https://api.openai.com/v1",
         "openrouter" => "https://openrouter.ai/api/v1",
         "anthropic" => "https://api.anthropic.com/v1",
         "openai_compatible" => "",
-        _ => return None,
+        _ => return Err(Invalid),
     };
     let value = match settings.get("base_url") {
-        Some(value) => value.as_str()?,
+        Some(value) => value.as_str().ok_or(Invalid)?,
         None => default,
     };
+    if value.is_empty() {
+        return Err(Required);
+    }
     if value.len() > 4096 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return None;
+        return Err(Invalid);
     }
-    let (_, authority) = value.split_once("://")?;
-    let authority = authority.split('/').next()?;
-    if authority.is_empty() || authority.contains('@') || value.contains('\\') {
-        return None;
+    let (_, authority) = value.split_once("://").ok_or(Invalid)?;
+    let authority = authority.split('/').next().ok_or(Invalid)?;
+    if authority.is_empty() || value.contains('\\') {
+        return Err(Invalid);
     }
-    let url = Url::parse(value).ok()?;
-    let loopback = match url.host()? {
+    if authority.contains('@') {
+        return Err(ExtraParts);
+    }
+    let url = Url::parse(value).map_err(|_| Invalid)?;
+    let loopback = match url.host().ok_or(Invalid)? {
         Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
         Host::Ipv4(address) => address.is_loopback(),
         Host::Ipv6(address) => address.is_loopback(),
     };
-    let value = value.trim_end_matches('/');
-    if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || ["/responses", "/chat/completions", "/messages"]
-            .iter()
-            .any(|suffix| value.ends_with(suffix))
-        || (matches!(provider, "openai_api" | "openrouter") && value != default)
-    {
-        return None;
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
+        return Err(HttpsRequired);
     }
-    Some(value)
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(ExtraParts);
+    }
+    let value = value.trim_end_matches('/');
+    if ["/responses", "/chat/completions", "/messages"]
+        .iter()
+        .any(|suffix| value.ends_with(suffix))
+    {
+        return Err(EndpointPath);
+    }
+    if matches!(provider, "openai_api" | "openrouter") && value != default {
+        return Err(FixedProvider);
+    }
+    Ok(value)
 }
 
 pub fn valid_key(key: &str) -> bool {
@@ -308,20 +335,38 @@ mod tests {
 
     #[test]
     fn validates_fixed_destinations_and_loopback_without_normalizing_key_bindings() {
-        for (url, accepted) in [
-            ("https://custom.invalid/v1", true),
-            ("http://127.0.0.1:8000/v1", true),
-            ("http://[::1]:8000/v1", true),
-            ("http://192.168.1.1/v1", false),
-            ("https://@custom.invalid/v1", false),
-            ("https://custom.invalid/v1?query", false),
-            ("https://custom.invalid/v1/messages", false),
+        use BaseUrlError::*;
+
+        for (url, expected) in [
+            (
+                "https://custom.invalid/v1/",
+                Ok("https://custom.invalid/v1"),
+            ),
+            ("http://127.0.0.1:8000/v1", Ok("http://127.0.0.1:8000/v1")),
+            ("http://[::1]:8000/v1", Ok("http://[::1]:8000/v1")),
+            ("", Err(Required)),
+            ("custom.invalid/v1", Err(Invalid)),
+            ("http://192.168.1.1/v1", Err(HttpsRequired)),
+            ("https://@custom.invalid/v1", Err(ExtraParts)),
+            ("https://custom.invalid/v1?query", Err(ExtraParts)),
+            ("https://custom.invalid/v1#fragment", Err(ExtraParts)),
+            (
+                "https://custom.invalid/v1/chat/completions/",
+                Err(EndpointPath),
+            ),
+            ("https://custom.invalid/v1/messages", Err(EndpointPath)),
         ] {
             let settings = json!({"provider":"openai_compatible","model":"demo","base_url":url});
-            assert_eq!(Settings::parse(&settings).is_some(), accepted, "{url}");
+            assert_eq!(validate_base_url(&settings), expected, "{url}");
+            assert_eq!(
+                Settings::parse(&settings).is_some(),
+                expected.is_ok(),
+                "{url}"
+            );
         }
         let value =
             json!({"provider":"openai_api","model":"demo","base_url":"https://custom.invalid/v1"});
+        assert_eq!(validate_base_url(&value), Err(FixedProvider));
         assert!(Settings::parse(&value).is_none());
     }
 

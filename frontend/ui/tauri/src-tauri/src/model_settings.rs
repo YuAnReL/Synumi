@@ -2,11 +2,16 @@ use crate::credentials::Vault;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use synomi_refinement::{api_provider, endpoint, valid_key, Settings, SettingsFile};
+use synomi_refinement::{
+    api_provider, endpoint, valid_key, validate_base_url, BaseUrlError, Settings, SettingsFile,
+};
 use uuid::Uuid;
 
-const INVALID: &str =
-    "Could not update the provider. Check the fields, then reopen Settings if the file changed.";
+const INVALID: &str = "providerFieldsInvalid";
+const READ_FAILED: &str = "providerFileReadFailed";
+const WRITE_FAILED: &str = "providerFileWriteFailed";
+const FILE_CHANGED: &str = "providerFileChanged";
+const KEY_INVALID: &str = "providerKeyInvalid";
 const KEY_UNAVAILABLE: &str = "The selected saved API key is unavailable.";
 const MAX_KEYS: usize = 1000;
 const FIELDS: &[&str] = &[
@@ -20,6 +25,17 @@ const FIELDS: &[&str] = &[
     "api_key_env",
 ];
 type Result<T> = std::result::Result<T, &'static str>;
+
+fn base_url_message(error: BaseUrlError) -> &'static str {
+    match error {
+        BaseUrlError::Required => "baseUrlRequired",
+        BaseUrlError::Invalid => "baseUrlInvalid",
+        BaseUrlError::HttpsRequired => "baseUrlHttpsRequired",
+        BaseUrlError::ExtraParts => "baseUrlExtraParts",
+        BaseUrlError::EndpointPath => "baseUrlEndpointPath",
+        BaseUrlError::FixedProvider => "baseUrlFixedProvider",
+    }
+}
 
 #[derive(Default, Deserialize, Serialize)]
 struct KeyList {
@@ -64,7 +80,7 @@ impl ModelSettings {
     }
 
     fn file(&self) -> Result<SettingsFile> {
-        SettingsFile::load(&self.file).map_err(|_| INVALID)
+        SettingsFile::load(&self.file).map_err(|_| READ_FAILED)
     }
 
     pub fn configured(&self) -> Result<Settings> {
@@ -125,11 +141,11 @@ impl ModelSettings {
         }
         let revision = value["revision"].as_str().ok_or(INVALID)?;
         let key = match value.get("api_key") {
-            Some(value) => value.as_str().ok_or(INVALID)?,
+            Some(value) => value.as_str().ok_or(KEY_INVALID)?,
             None => "",
         };
         if !key.is_empty() && !valid_key(key) {
-            return Err(INVALID);
+            return Err(KEY_INVALID);
         }
         let provider = fields
             .get("provider")
@@ -139,8 +155,11 @@ impl ModelSettings {
             .to_owned();
         let file = self.file()?;
         let current = file.view();
-        if current["revision"] != revision || (!api_provider(&provider) && !key.is_empty()) {
-            return Err(INVALID);
+        if current["revision"] != revision {
+            return Err(FILE_CHANGED);
+        }
+        if !api_provider(&provider) && !key.is_empty() {
+            return Err(KEY_INVALID);
         }
         let mut saved_key = None;
         if api_provider(&provider) {
@@ -149,8 +168,8 @@ impl ModelSettings {
             {
                 fields.remove("base_url");
             }
-            let base = endpoint(&Value::Object(fields.clone()))
-                .ok_or(INVALID)?
+            let base = validate_base_url(&Value::Object(fields.clone()))
+                .map_err(base_url_message)?
                 .to_owned();
             fields.insert("base_url".into(), json!(base));
             let old = &current["settings"];
@@ -183,10 +202,10 @@ impl ModelSettings {
                 // SettingsFile only returns an error before replacing provider.json.
                 vault.data.entries.pop();
                 let _ = vault.save();
-                return Err(INVALID);
+                return Err(WRITE_FAILED);
             }
         } else {
-            file.save(revision, &fields).map_err(|_| INVALID)?;
+            file.save(revision, &fields).map_err(|_| WRITE_FAILED)?;
         }
         self.read()
     }
@@ -215,6 +234,56 @@ impl ModelSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+
+    #[test]
+    fn save_distinguishes_base_url_validation_from_file_errors() {
+        let directory = std::env::temp_dir().join(format!("wr-model-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("provider.json");
+        let original = br#"{"provider":"openai_chatgpt"}"#;
+        fs::write(&file, original).unwrap();
+        let settings = ModelSettings::new(directory.clone(), directory.clone(), file.clone());
+        let mut request = json!({
+            "revision": settings.read().unwrap()["revision"],
+            "settings": {"provider": "openai_compatible", "model": "synthetic"},
+            "api_key": "synthetic-api-key"
+        });
+        for (url, error) in [
+            ("http://192.168.1.1/v1", "baseUrlHttpsRequired"),
+            (
+                "https://example.invalid/v1/chat/completions",
+                "baseUrlEndpointPath",
+            ),
+            ("https://example.invalid/v1?test=1", "baseUrlExtraParts"),
+        ] {
+            request["settings"]["base_url"] = json!(url);
+            assert_eq!(settings.save(request.clone()), Err(error));
+        }
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+
+        request["settings"]["base_url"] = json!("https://example.invalid/v1");
+        request["api_key"] = json!("");
+        // Allow reading and writing, but prevent Windows from replacing the open file.
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&file)
+            .unwrap();
+        assert_eq!(settings.save(request.clone()), Err(WRITE_FAILED));
+        drop(locked);
+        assert_eq!(fs::read(&file).unwrap(), original);
+
+        fs::write(&file, br#"{"provider":"openai_chatgpt","model":"other"}"#).unwrap();
+        assert_eq!(settings.save(request), Err(FILE_CHANGED));
+        fs::write(&file, b"invalid JSON").unwrap();
+        assert_eq!(settings.read(), Err(READ_FAILED));
+        for entry in fs::read_dir(&directory).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(directory).unwrap();
+    }
 
     #[test]
     fn a_saved_key_cannot_leak_to_another_provider_or_endpoint() {

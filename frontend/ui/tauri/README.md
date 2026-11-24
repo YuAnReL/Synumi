@@ -20,6 +20,8 @@ Under **Settings → Model provider**, choose a provider, configure its connecti
 
 For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synomi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
 
+Saving checks the form and writes the local settings. The status message identifies rejected Base URL formats and configuration file errors. Synomi contacts the API provider when you trigger refinement.
+
 Drag the **Settings** header to move the window. Minimize, Maximize or Restore, and Close are on the right side of that row.
 
 ChatGPT authorization and credential storage run in the Rust host. Authorization uses `HTTPS_PROXY` and `NO_PROXY` when set and otherwise uses Windows proxy settings. Use a normal app launch to keep a ChatGPT connection. A launcher that assigns `WORD_REFINER_TAURI_DATA` to a temporary preview folder keeps settings and connections only for that preview session.

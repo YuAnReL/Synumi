@@ -204,7 +204,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture() {
+function settingsFixture({ modelSaveError } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -258,6 +258,7 @@ function settingsFixture() {
       general.ui_language = value;
       return value;
     }
+    if (action === "model_save" && modelSaveError) throw modelSaveError;
     return { general_get: general, model_get: model, model_save: model,
       startup_get: { available: true }, account_status: {} }[action];
   } } };
@@ -328,6 +329,37 @@ test("Base URL help appears only for the OpenAI-compatible provider", async () =
   provider.dispatchEvent(new Event("change"));
   assert.equal(help.hidden, true);
   assert.equal(baseUrl.getAttribute("aria-describedby"), undefined);
+});
+
+test("Settings shows the cause when Base URL validation fails", async () => {
+  const { byId, providerTab, requests, window, focused, settle, submit } =
+    settingsFixture({ modelSaveError: "baseUrlHttpsRequired" });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const provider = byId("model-provider");
+  provider.value = "openai_compatible";
+  provider.dispatchEvent(new Event("change"));
+  const baseUrl = byId("model-base-url");
+  const status = byId("model-status");
+  baseUrl.closest = () => null;
+  baseUrl.checkValidity = () => false;
+  baseUrl.validity = { valueMissing: true };
+  byId("model-panel").querySelectorAll = () => [baseUrl];
+
+  submit();
+  assert.equal(status.dataset.i18n, "baseUrlRequired");
+  assert.equal(focused(), baseUrl);
+  assert.ok(!requests.some(({ action }) => action === "model_save"));
+
+  baseUrl.value = "http://192.168.1.1/v1";
+  baseUrl.checkValidity = () => true;
+  window.synumiLocale.use("zh-CN");
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "model_save");
+  assert.equal(status.dataset.i18n, "baseUrlHttpsRequired");
+  assert.match(status.textContent, /请使用 HTTPS/);
+  assert.equal(byId("save-settings").disabled, false);
 });
 
 function pressShortcut(button, key, options = {}) {

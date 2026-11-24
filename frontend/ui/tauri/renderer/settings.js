@@ -30,12 +30,19 @@ const errorKeys = new Map([
   ["Invalid refinement preferences.", "refinementInvalid"],
   ["Sign-in cancelled.", "signInCancelled"],
   ["Could not read or change Windows startup settings.", "startupFailed"],
+  ["Could not read or save encrypted Windows credentials.", "providerKeyStorage"],
   ["Open Settings to configure the provider and credentials.", "workerSetup"],
 ]);
+const providerErrorKeys = new Set([
+  "baseUrlRequired", "baseUrlInvalid", "baseUrlHttpsRequired", "baseUrlExtraParts",
+  "baseUrlEndpointPath", "baseUrlFixedProvider", "providerFieldsInvalid", "providerKeyInvalid",
+  "providerFileReadFailed", "providerFileWriteFailed", "providerFileChanged",
+]);
 function setError(id, error) {
-  const key = errorKeys.get(String(error));
+  const message = String(error);
+  const key = providerErrorKeys.has(message) ? message : errorKeys.get(message);
   if (key) setMessage(id, key);
-  else setText(id, String(error));
+  else setText(id, message);
 }
 
 function renderLanguage(preference) {
@@ -338,6 +345,11 @@ form.addEventListener("submit", async (event) => {
   const panel = byId(onModel ? "model-panel" : "refine-panel");
   for (const field of panel.querySelectorAll("input, select")) {
     if (field.closest("[hidden]") || field.checkValidity()) continue;
+    if (field.id === "model-base-url") {
+      setMessage(status, field.validity.valueMissing ? "baseUrlRequired" : "baseUrlInvalid");
+      field.focus();
+      return;
+    }
     const details = field.closest("details");
     if (details) details.open = true;
     field.reportValidity();
