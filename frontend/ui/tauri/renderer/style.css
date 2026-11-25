@@ -30,6 +30,7 @@ button:disabled { cursor: default; opacity: .5; }
 button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset: 2px; }
 #review {
   --review-line: 24px;
+  --review-grip-height: 16px;
   --apply-width: clamp(48px, 12%, 74px);
   position: relative;
   isolation: isolate;
@@ -42,6 +43,24 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 #review:has(#refined:not([hidden])) {
   flex: none;
+}
+#review-drag {
+  position: absolute;
+  inset: 0 var(--apply-width) auto 0;
+  height: var(--review-grip-height);
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  user-select: none;
+  z-index: 1;
+}
+#review-drag:active { cursor: grabbing; }
+#review-drag::before {
+  content: "";
+  width: 28px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--muted-text);
 }
 #review:has(#apply:not([hidden]))::after {
   content: "";
@@ -59,7 +78,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
   field-sizing: content;
   min-width: 0;
   min-height: var(--review-line);
-  margin-block: 10px;
+  margin-block: var(--review-grip-height) 10px;
   padding-block: 0;
   padding-inline: 18px 15px;
   overflow-wrap: anywhere;
@@ -141,6 +160,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 .apply-icon { pointer-events: none; }
 @media (forced-colors: active) {
   #review:has(#apply:not([hidden]))::after, .glass-apply::before { display: none; }
+  #review-drag::before { background: ButtonText; forced-color-adjust: none; }
   .glass-frame, #review { background: Canvas; border-color: CanvasText; }
   .glass-apply, .glass-apply[data-lens-ready] { border-inline-start-color: ButtonText; backdrop-filter: none; }
 }

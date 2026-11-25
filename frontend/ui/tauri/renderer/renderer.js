@@ -7,6 +7,7 @@ let state = { phase: "paused" }, pending = false;
 const editor = byId("refined"), maxBytes = 128 * 1024;
 const apply = byId("apply");
 const review = byId("review");
+const reviewDrag = byId("review-drag");
 const shortcutGuide = byId("shortcut-guide");
 let acceptedText = "", editedSinceRender = false;
 let enterReviewId;
@@ -51,6 +52,7 @@ function render(value) {
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
   review.hidden = guide;
+  reviewDrag.hidden = !ready && state.phase !== "refining";
   review.style.maxHeight = ready ? `${state.max_height}px` : "";
   shortcutGuide.hidden = !guide;
   if (guide) {
@@ -108,10 +110,15 @@ async function finishReview() {
 }
 
 apply.addEventListener("click", () => void finishReview());
+reviewDrag.addEventListener("mousedown", (event) => {
+  if (reviewDrag.hidden || event.button !== 0) return;
+  event.preventDefault();
+  void api.drag(state.id).catch(() => {});
+});
 byId("guide-drag").addEventListener("mousedown", (event) => {
   if (state.phase !== "welcome" || event.button !== 0) return;
   event.preventDefault();
-  void api.dragGuide().catch(() => {});
+  void api.drag().catch(() => {});
 });
 byId("guide-close").addEventListener("click", () => void api.dismiss());
 byId("guide-done").addEventListener("click", () => void api.dismiss());
@@ -138,4 +145,7 @@ document.addEventListener("keyup", (event) => {
   void finishReview();
 });
 api.onState(render);
+api.onWorkArea(({ id, max_height }) => {
+  if (state.phase === "ready" && state.id === id) review.style.maxHeight = `${max_height}px`;
+});
 void api.state().then(render);

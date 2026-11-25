@@ -4,9 +4,9 @@ description = "Read, edit, decide, resize, or dismiss the current draft review."
 commands.allow = ["review_state", "review_edit", "review_resize", "review_decision", "review_dismiss"]
 
 [[permission]]
-identifier = "allow-guide-drag"
-description = "Move the review window while it is showing the shortcut guide."
-commands.allow = ["guide_drag"]
+identifier = "allow-popup-drag"
+description = "Move the active draft review or shortcut guide window."
+commands.allow = ["popup_drag"]
 
 [[permission]]
 identifier = "allow-tray-action"

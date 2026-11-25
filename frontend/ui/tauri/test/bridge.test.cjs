@@ -16,7 +16,7 @@ function loadLocale(window, document, languages = ["en-US"]) {
 }
 
 test("the renderer can read states and send explicit review decisions through a limited IPC bridge", async () => {
-  let notify, state = { phase: "paused" }, subscribed = false, release;
+  let notify, notifyWorkArea, state = { phase: "paused" }, subscribed = false, release;
   const requests = [];
   const window = { __TAURI__: {
     core: { invoke: async (command, value) => {
@@ -25,6 +25,10 @@ test("the renderer can read states and send explicit review decisions through a 
       return state;
     } },
     event: { listen: (name, handler) => {
+      if (name === "review-work-area-changed") {
+        notifyWorkArea = handler;
+        return Promise.resolve(() => {});
+      }
       assert.equal(name, "review-changed");
       notify = handler;
       return new Promise((resolve) => { release = () => { subscribed = true; resolve(() => {}); }; });
@@ -40,15 +44,19 @@ test("the renderer can read states and send explicit review decisions through a 
   notify({ payload: { phase: "ignored" } });
   assert.deepEqual(await delivered, state);
   await window.companion.edit(17, "An edited suggestion");
-  await window.companion.resize(17, 46);
+  await window.companion.resize(17, 52);
   await window.companion.decide(17, "apply", "Final wording");
   await window.companion.dismiss();
-  await window.companion.dragGuide();
+  await window.companion.drag(17);
+  await window.companion.drag();
+  const workArea = new Promise((resolve) => window.companion.onWorkArea(resolve));
+  notifyWorkArea({ payload: { id: 17, max_height: 600 } });
+  assert.deepEqual(await workArea, { id: 17, max_height: 600 });
   assert.deepEqual(requests, [["review_state", undefined], ["review_state", undefined],
-    ["review_edit", { id: 17, text: "An edited suggestion" }], ["review_resize", { id: 17, height: 46 }],
+    ["review_edit", { id: 17, text: "An edited suggestion" }], ["review_resize", { id: 17, height: 52 }],
     ["review_decision", { id: 17, action: "apply", text: "Final wording" }], ["review_dismiss", undefined],
-    ["guide_drag", undefined]]);
-  assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "dragGuide", "edit", "onState", "resize", "state"]);
+    ["popup_drag", { id: 17 }], ["popup_drag", {}]]);
+  assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "drag", "edit", "onState", "onWorkArea", "resize", "state"]);
 });
 
 test("the welcome guide shows the configured shortcut, supports dragging, and dismisses from all three controls", async () => {
@@ -76,7 +84,8 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; },
     state: () => new Promise((resolve) => { renderInitial = resolve; }),
-    dragGuide: async () => { requests.push("drag"); },
+    onWorkArea: () => {},
+    drag: async (id) => { assert.equal(id, undefined); requests.push("drag"); },
     dismiss: () => {
       requests.push("dismiss");
       render({ phase: "paused" });
@@ -121,7 +130,7 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
 
 function reviewFixture({ copy } = {}) {
   const document = new EventTarget();
-  const nodes = new Map(), decisions = [], edits = [], sizes = [];
+  const nodes = new Map(), decisions = [], edits = [], sizes = [], drags = [];
   class Element extends EventTarget {
     attributes = new Map();
     style = {};
@@ -135,10 +144,12 @@ function reviewFixture({ copy } = {}) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
   };
-  let render, measure;
+  let render, measure, workArea;
   const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; }, state: async () => ({ phase: "paused" }),
+    onWorkArea: (callback) => { workArea = callback; },
     decide: async (...args) => { decisions.push(args); },
+    drag: async (id) => { drags.push(id); },
     edit: async (...args) => { edits.push(args); },
     resize: async (...args) => { sizes.push(args); },
   } });
@@ -153,11 +164,38 @@ function reviewFixture({ copy } = {}) {
     document.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  return { window, nodes, render, enter, decisions, edits, measure, sizes };
+  return { window, nodes, render, enter, decisions, edits, measure, sizes, drags,
+    workArea: (value) => workArea(value) };
 }
 
+test("only the popup grip starts a left-button drag for an active review", async () => {
+  const { nodes, render, drags, decisions } = reviewFixture();
+  await Promise.resolve();
+  const grip = nodes.get("review-drag");
+  const press = (node, button = 0) => {
+    const event = Object.assign(new Event("mousedown", { cancelable: true }), { button });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(grip.hidden, true);
+  assert.equal(press(grip), false);
+  render({ phase: "refining", id: 17 });
+  assert.equal(grip.hidden, false);
+  assert.equal(press(grip, 2), false);
+  assert.equal(press(grip), true);
+  render({ phase: "ready", id: 17, refined: "A suggestion", max_height: 700 });
+  assert.equal(press(nodes.get("refined")), false);
+  assert.equal(press(nodes.get("apply")), false);
+  assert.equal(press(grip), true);
+  render({ phase: "applying", id: 17 });
+  assert.equal(grip.hidden, true);
+  assert.equal(press(grip), false);
+  assert.deepEqual(drags, [17, 17]);
+  assert.deepEqual(decisions, []);
+});
+
 test("ready reviews request their measured height as suggestions grow and shrink", async () => {
-  const { nodes, render, measure, sizes } = reviewFixture();
+  const { nodes, render, measure, sizes, workArea } = reviewFixture();
   await Promise.resolve();
   const review = nodes.get("review");
   const editor = nodes.get("refined");
@@ -173,12 +211,17 @@ test("ready reviews request their measured height as suggestions grow and shrink
   measure();
   editor.value = "Shortened.";
   editor.dispatchEvent(new Event("input"));
-  height = 46;
+  workArea({ id: 18, max_height: 600 });
+  assert.equal(review.style.maxHeight, "700px");
+  workArea({ id: 17, max_height: 500 });
+  assert.equal(review.style.maxHeight, "500px");
+  assert.equal(editor.value, "Shortened.");
+  height = 52;
   measure();
   render({ phase: "paused" });
   assert.equal(review.style.maxHeight, "");
   measure();
-  assert.deepEqual(sizes, [[17, 334], [17, 46]]);
+  assert.deepEqual(sizes, [[17, 334], [17, 52]]);
 });
 
 test("Enter applies a ready review on release and Shift+Enter remains available for editing", async () => {

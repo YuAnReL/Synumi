@@ -5,6 +5,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     future::Future,
     sync::Mutex,
     time::{Duration, Instant},
@@ -24,7 +25,7 @@ const REVIEW_HEIGHT: f64 = 88.0;
 const PROBLEM_HEIGHT: f64 = 64.0;
 const GUIDE_WIDTH: f64 = 704.0;
 const GUIDE_HEIGHT: f64 = 210.0;
-const MIN_REVIEW_HEIGHT: u32 = 46;
+const MIN_REVIEW_HEIGHT: u32 = 52;
 const LIFETIME: Duration = Duration::from_secs(300);
 const PROBLEM_LIFETIME: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(200);
@@ -66,6 +67,7 @@ impl Notice {
 struct Review {
     gate: Gate<Snapshot>,
     notice: Notice,
+    dragged_id: Option<u64>,
 }
 
 impl Review {
@@ -126,6 +128,13 @@ enum PopupLayout {
     DraftProblem,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopupPlacement {
+    NearInput,
+    AboveInput,
+    KeepPosition,
+}
+
 fn window_handle(window: &WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|handle| handle.0 as isize)
 }
@@ -158,15 +167,20 @@ fn popup_monitor(
         .map(|monitor| (monitor, None))
 }
 
-fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, above_only: bool) -> bool {
-    let target = popup_monitor(window, bounds);
+fn max_review_height(monitor: &Monitor) -> u32 {
+    (f64::from(monitor.work_area().size.height) / monitor.scale_factor()).floor() as u32
+}
+
+fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, placement: PopupPlacement) -> bool {
+    let above_only = placement == PopupPlacement::AboveInput;
+    let keep_position = placement == PopupPlacement::KeepPosition;
+    let target = popup_monitor(window, if keep_position { None } else { bounds });
     if above_only && !target.as_ref().is_some_and(|(_, anchor)| anchor.is_some()) {
         return false;
     }
     let Some((monitor, anchor)) = target else {
         let sized = window.set_size(tauri::LogicalSize::new(REVIEW_WIDTH, height.min(REVIEW_HEIGHT)));
-        let moved = window.center();
-        return moved.is_ok() && sized.is_ok();
+        return (keep_position || window.center().is_ok()) && sized.is_ok();
     };
     let work = monitor.work_area();
     let scale = monitor.scale_factor();
@@ -176,24 +190,28 @@ fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, a
     let top = work.position.y as f64;
     let free_width = work.size.width as f64 - card_width;
     let free_height = work.size.height as f64 - card_height;
+    let current_position = keep_position.then(|| window.outer_position().ok()).flatten();
     let (x, y) = if let Some((x, y, width)) = anchor {
         let above = y - card_height - 12.0 * scale;
         if above_only && above < top {
             return false;
         }
-        (
-            (x + width - card_width).clamp(left, left + free_width),
-            above.clamp(top, top + free_height),
-        )
+        (x + width - card_width, above)
+    } else if let Some(position) = current_position {
+        (f64::from(position.x), f64::from(position.y))
     } else {
         (left + free_width / 2.0, top + free_height / 2.0)
     };
-    let moved = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let position = PhysicalPosition::new(
+        x.clamp(left, left + free_width).round() as i32,
+        y.clamp(top, top + free_height).round() as i32,
+    );
+    let positioned = current_position == Some(position) || window.set_position(position).is_ok();
     let sized = window.set_size(PhysicalSize::new(
         card_width.round() as u32,
         card_height as u32,
     ));
-    moved.is_ok() && sized.is_ok()
+    positioned && sized.is_ok()
 }
 
 fn fit_panel(
@@ -231,7 +249,7 @@ fn place_guide(window: &WebviewWindow) {
 }
 
 fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, REVIEW_WINDOW, WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, REVIEW_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Synumi")
         .inner_size(REVIEW_WIDTH, REVIEW_HEIGHT)
         .visible(false)
@@ -244,7 +262,30 @@ fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .always_on_top(true)
         .on_navigation(|url| app_page(url) && matches!(url.path(), "/" | "/index.html"))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()
+        .build()?;
+    window.on_window_event({
+        let window = window.clone();
+        let last = Cell::new(None);
+        move |event| {
+            if !matches!(event, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                return;
+            }
+            let id = {
+                let host = window.state::<Host>();
+                let review = host.review.lock().unwrap();
+                review.gate.job().filter(|job| job.phase == Phase::Ready && review.dragged_id == Some(job.id))
+                    .map(|job| job.id)
+            };
+            let Some(id) = id else { return; };
+            if let Ok(Some(monitor)) = window.current_monitor() {
+                let max_height = max_review_height(&monitor);
+                if last.replace(Some((id, max_height))) != Some((id, max_height)) {
+                    let _ = window.emit_to(REVIEW_WINDOW, "review-work-area-changed", json!({"id": id, "max_height": max_height}));
+                }
+            }
+        }
+    });
+    Ok(window)
 }
 
 fn app_page(url: &tauri::Url) -> bool {
@@ -452,7 +493,8 @@ fn refresh(app: &AppHandle) {
                     let _ = window.set_zoom(1.0);
                 }
                 let height = if draft_problem { PROBLEM_HEIGHT } else { REVIEW_HEIGHT };
-                if !place(&window, bounds, height, draft_problem) && draft_problem {
+                let placement = if draft_problem { PopupPlacement::AboveInput } else { PopupPlacement::NearInput };
+                if !place(&window, bounds, height, placement) && draft_problem {
                     let _ = window.hide();
                     return;
                 }
@@ -688,15 +730,15 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
         let host = app.state::<Host>();
         let review = host.review.lock().unwrap();
         let bounds = review.gate.job()
+            .filter(|job| review.dragged_id != Some(job.id))
             .and_then(|job| job.snapshot.as_ref())
             .and_then(|snapshot| snapshot.bounds);
         (review.view(&shortcut), bounds)
     };
     if view["phase"] == "ready" {
-        let max_height = popup_monitor(&window, bounds).map_or(REVIEW_HEIGHT, |(monitor, _)| {
-            f64::from(monitor.work_area().size.height) / monitor.scale_factor()
-        });
-        view["max_height"] = json!(max_height.floor() as u32);
+        let max_height = popup_monitor(&window, bounds)
+            .map_or(REVIEW_HEIGHT as u32, |(monitor, _)| max_review_height(&monitor));
+        view["max_height"] = json!(max_height);
     }
     view["ui_language"] = json!(settings.ui_language());
     Ok(view)
@@ -715,14 +757,15 @@ async fn review_resize(
     }
     let host = app.state::<Host>();
     let _ordered = host.window_layout.lock().await;
-    let bounds = {
+    let (bounds, placement) = {
         let review = host.review.lock().unwrap();
         let Some(job) = review.gate.job().filter(|job| job.id == id && job.phase == Phase::Ready) else {
             return Ok(false);
         };
-        job.snapshot.as_ref().and_then(|snapshot| snapshot.bounds)
+        let placement = if review.dragged_id == Some(id) { PopupPlacement::KeepPosition } else { PopupPlacement::NearInput };
+        (job.snapshot.as_ref().and_then(|snapshot| snapshot.bounds), placement)
     };
-    Ok(place(&window, bounds, f64::from(height), false))
+    Ok(place(&window, bounds, f64::from(height), placement))
 }
 
 #[tauri::command]
@@ -749,17 +792,26 @@ fn review_dismiss(window: WebviewWindow, app: AppHandle) -> Result<bool, &'stati
 }
 
 #[tauri::command]
-async fn guide_drag(window: WebviewWindow, app: AppHandle) -> Result<(), &'static str> {
+async fn popup_drag(window: WebviewWindow, app: AppHandle, id: Option<u64>) -> Result<bool, &'static str> {
     authorize(&window)?;
     let host = app.state::<Host>();
-    let is_guide = {
-        let review = host.review.lock().unwrap();
-        review.gate.job().is_none() && matches!(review.notice, Notice::Welcome { .. })
+    let _ordered = host.window_layout.lock().await;
+    let previous = {
+        let mut review = host.review.lock().unwrap();
+        match id {
+            Some(id) if review.gate.job().is_some_and(|job| {
+                job.id == id && matches!(job.phase, Phase::Refining | Phase::Ready) && !job.expired(Instant::now())
+            }) => {},
+            None if review.gate.job().is_none() && matches!(review.notice, Notice::Welcome { .. }) => {},
+            _ => return Ok(false),
+        }
+        std::mem::replace(&mut review.dragged_id, id)
     };
-    if !is_guide {
-        return Err("Shortcut guide required.");
+    if window.start_dragging().is_err() {
+        host.review.lock().unwrap().dragged_id = previous;
+        return Err("Could not move the popup.");
     }
-    window.start_dragging().map_err(|_| "Could not move the shortcut guide.")
+    Ok(true)
 }
 
 #[tauri::command]
@@ -838,11 +890,11 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
             if event.state() == ShortcutState::Pressed && app.state::<Settings>().active(binding.id()) { shortcut(app); }
         }).build())
-        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, guide_drag, tray_action, settings_action, settings_window])
+        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, popup_drag, tray_action, settings_action, settings_window])
         .setup(|app| {
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
             app.manage(Host {
-                review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden }),
+                review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None }),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()), workers: Workers::new(directory, legacy),
             });
@@ -900,7 +952,7 @@ mod tests {
 
     #[test]
     fn capture_failure_keeps_the_review_hidden() {
-        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden };
+        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
         let id = review.gate.start().unwrap();
         let snapshot = review.gate.job().unwrap().snapshot.as_ref();
         let notice = Notice::for_draft(id, Failure::Capture, snapshot);
@@ -915,6 +967,7 @@ mod tests {
     fn a_draft_problem_timeout_only_dismisses_its_own_notice() {
         let mut review = Review {
             gate: Gate::new(),
+            dragged_id: None,
             notice: Notice::DraftProblem {
                 id: 2,
                 error: Failure::Model,

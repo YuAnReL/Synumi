@@ -3,5 +3,5 @@
   "identifier": "review",
   "description": "The local review window may interact with its draft review.",
   "windows": ["review"],
-  "permissions": ["allow-review-session", "allow-guide-drag", "core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": ["allow-review-session", "allow-popup-drag", "core:event:allow-listen", "core:event:allow-unlisten"]
 }
