@@ -17,6 +17,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
+use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
@@ -46,21 +47,18 @@ enum Notice {
         id: u64,
         error: Failure,
         original: isize,
-        bounds: (f64, f64, f64),
+        bounds: Option<(f64, f64, f64)>,
     },
 }
 
 impl Notice {
-    fn for_draft(id: u64, error: Failure, snapshot: Option<&Snapshot>) -> Self {
-        match snapshot {
-            Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => Self::DraftProblem {
-                id,
-                error,
-                original: *hwnd,
-                bounds: *bounds,
-            },
-            _ => Self::Hidden,
-        }
+    fn for_failure(id: u64, error: Failure, original: isize, snapshot: Option<&Snapshot>) -> Self {
+        let (original, bounds) = match snapshot {
+            Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => (*hwnd, Some(*bounds)),
+            None if matches!(error, Failure::Capture) => (original, None),
+            _ => return Self::Hidden,
+        };
+        Self::DraftProblem { id, error, original, bounds }
     }
 }
 
@@ -151,6 +149,20 @@ fn original_or_review_has_focus(app: &AppHandle, original: isize) -> bool {
             .as_ref()
             .and_then(window_handle)
             == Some(foreground)
+}
+
+fn source_window_anchor(original: isize) -> Option<(f64, f64, f64)> {
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(original as _, &mut rect) } == 0
+        || rect.right <= rect.left
+        || rect.bottom <= rect.top
+    {
+        return None;
+    }
+    let right = f64::from(rect.right);
+    let x = (f64::from(rect.left) + right) / 2.0;
+    let y = f64::from(rect.top);
+    Some((x, y, right - x))
 }
 
 fn popup_monitor(
@@ -461,8 +473,8 @@ fn refresh(app: &AppHandle) {
             let job = review.gate.job();
             let snapshot = job.and_then(|job| job.snapshot.as_ref());
             let (original, bounds, draft_problem) = match review.notice {
-                Notice::DraftProblem { original, bounds, .. } => (Some(original), Some(bounds), true),
-                _ => (snapshot.map(|snapshot| snapshot.hwnd), snapshot.and_then(|snapshot| snapshot.bounds), false),
+                Notice::DraftProblem { id, original, bounds, .. } => (Some(original), bounds, Some(id)),
+                _ => (snapshot.map(|snapshot| snapshot.hwnd), snapshot.and_then(|snapshot| snapshot.bounds), None),
             };
             (
                 review.visible(),
@@ -483,7 +495,7 @@ fn refresh(app: &AppHandle) {
         let visible = window.is_visible().unwrap_or(false);
         let next_layout = if welcome.is_some() {
             PopupLayout::Guide
-        } else if draft_problem {
+        } else if draft_problem.is_some() {
             PopupLayout::DraftProblem
         } else {
             PopupLayout::Review
@@ -495,9 +507,20 @@ fn refresh(app: &AppHandle) {
                 if *layout == PopupLayout::Guide {
                     let _ = window.set_zoom(1.0);
                 }
-                let height = if draft_problem { PROBLEM_HEIGHT } else { REVIEW_HEIGHT };
-                let placement = if draft_problem { PopupPlacement::AboveInput } else { PopupPlacement::NearInput };
-                if !place(&window, bounds, height, placement) && draft_problem {
+                let height = if draft_problem.is_some() { PROBLEM_HEIGHT } else { REVIEW_HEIGHT };
+                let placement = if draft_problem.is_some() && bounds.is_some() {
+                    PopupPlacement::AboveInput
+                } else {
+                    PopupPlacement::NearInput
+                };
+                let anchor = bounds.or_else(|| {
+                    if draft_problem.is_some() {
+                        original.and_then(source_window_anchor)
+                    } else {
+                        None
+                    }
+                });
+                if !place(&window, anchor, height, placement) && draft_problem.is_some() {
                     let _ = window.hide();
                     return;
                 }
@@ -522,6 +545,20 @@ fn refresh(app: &AppHandle) {
                 // The foreground window may have changed while this task was queued.
                 if ready && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
                     let _ = review_window.set_focus();
+                }
+            });
+        } else if let (false, Some(id), Some(original)) = (visible, draft_problem, original) {
+            let app = app.clone();
+            let review_window = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                let active = matches!(
+                    app.state::<Host>().review.lock().unwrap().notice,
+                    Notice::DraftProblem { id: current, .. } if current == id
+                );
+                if active && original_or_review_has_focus(&app, original) {
+                    if let Some(hwnd) = window_handle(&review_window) {
+                        unsafe { ShowWindowAsync(hwnd, 4); }
+                    }
                 }
             });
         } else if !visible {
@@ -607,14 +644,17 @@ async fn while_live<T>(
     None
 }
 
-async fn capture_and_refine(app: &AppHandle, id: u64) -> Result<(), Failure> {
+async fn capture_and_refine(app: &AppHandle, id: u64, original: isize) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let workers = host.workers.as_ref().map_err(|error| *error)?;
-    let Some(snapshot) = while_live(app, id, None, workers.capture()).await else {
+    let target = Some(original);
+    let Some(captured) = while_live(app, id, target, workers.capture(original)).await else {
         return Ok(());
     };
-    let snapshot = snapshot?;
-    let target = Some(snapshot.hwnd);
+    let Some(snapshot) = captured? else {
+        cancel(app, Some(id), Notice::Hidden);
+        return Ok(());
+    };
     if !live(app, id, target)
         || !host.review.lock().unwrap().gate.captured(
             id,
@@ -671,6 +711,10 @@ fn shortcut(app: &AppHandle) {
     }
     let guide_focused = app.get_webview_window(REVIEW_WINDOW)
         .is_some_and(|window| window.is_focused().unwrap_or(false));
+    let original = unsafe { GetForegroundWindow() };
+    if original == 0 {
+        return;
+    }
     let (id, had_notice) = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
@@ -689,12 +733,12 @@ fn shortcut(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = capture_and_refine(&app, id).await {
+        if let Err(error) = capture_and_refine(&app, id, original).await {
             let notice = {
                 let host = app.state::<Host>();
                 let review = host.review.lock().unwrap();
                 let snapshot = review.gate.job().filter(|job| job.id == id).and_then(|job| job.snapshot.as_ref());
-                Notice::for_draft(id, error, snapshot)
+                Notice::for_failure(id, error, original, snapshot)
             };
             cancel(&app, Some(id), notice);
         }
@@ -869,7 +913,7 @@ async fn review_decision(
     .await;
     let notice = match &result {
         Ok(()) => Notice::Hidden,
-        Err(error) => Notice::for_draft(id, *error, Some(&snapshot)),
+        Err(error) => Notice::for_failure(id, *error, snapshot.hwnd, Some(&snapshot)),
     };
     let completed = {
         let mut review = host.review.lock().unwrap();
@@ -963,15 +1007,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_failure_keeps_the_review_hidden() {
+    fn capture_failure_shows_a_dismissible_notice_without_an_applicable_review() {
         let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
         let id = review.gate.start().unwrap();
         let snapshot = review.gate.job().unwrap().snapshot.as_ref();
-        let notice = Notice::for_draft(id, Failure::Capture, snapshot);
+        let notice = Notice::for_failure(id, Failure::Capture, 1, snapshot);
         assert!(review.gate.cancel(Some(id)));
         review.notice = notice;
+        assert!(matches!(notice, Notice::DraftProblem { id: active, original: 1, bounds: None, .. } if active == id));
+        assert!(review.visible());
+        let view = review.view("Ctrl+Alt+R");
+        assert_eq!(view["phase"], "setup-error");
+        assert_eq!(view["message_key"], "captureFailed");
+        assert!(review.gate.claim(id, None, Instant::now()).is_none());
+        assert!(review.dismiss_draft_problem(id));
         assert!(!review.visible());
-        assert_eq!(review.view("Ctrl+Alt+R"), json!({"phase":"paused"}));
         assert!(review.gate.start().is_some());
     }
 
@@ -984,7 +1034,7 @@ mod tests {
                 id: 2,
                 error: Failure::Model,
                 original: 1,
-                bounds: (20.0, 200.0, 500.0),
+                bounds: Some((20.0, 200.0, 500.0)),
             },
         };
         assert!(!review.dismiss_draft_problem(1));

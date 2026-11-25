@@ -138,8 +138,12 @@ impl Session {
         })
     }
 
-    fn capture(&self, cancelled: &AtomicBool) -> Result<Capture> {
-        let window = Window::identify(foreground())?;
+    fn capture(&self, original: isize, cancelled: &AtomicBool) -> Result<Capture> {
+        let focused = foreground();
+        if focused.0 as isize != original {
+            return Err(Error::Stale);
+        }
+        let window = Window::identify(focused)?;
         let handle = window.hwnd();
         let mut accessible = std::ptr::null_mut();
         // Opening the MSAA client object also asks Chromium to publish accessibility.
@@ -429,9 +433,9 @@ impl Connector {
             .map_err(|_| Error::Unavailable)?
     }
 
-    pub async fn capture(&self) -> Result<Capture> {
+    pub async fn capture(&self, original: isize) -> Result<Capture> {
         self.run(
-            |session, cancel| session.capture(cancel),
+            move |session, cancel| session.capture(original, cancel),
             Error::Unavailable,
         )
         .await
@@ -468,10 +472,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn starts_native_automation_and_refuses_copy_only_writes_on_a_background_thread() {
+    fn background_automation_checks_capture_and_writeback_guards() {
         thread::spawn(|| {
             let session = Session::open().unwrap();
             assert!(unsafe { session.uia.CreateTrueCondition() }.is_ok());
+            let cancelled = AtomicBool::new(false);
+            assert!(matches!(
+                session.capture(isize::MAX, &cancelled),
+                Err(Error::Stale)
+            ));
             native::tests::assert_copy_only_capture_is_rejected(&session);
         })
         .join()

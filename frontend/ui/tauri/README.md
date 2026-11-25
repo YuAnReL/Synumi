@@ -4,7 +4,7 @@ The Windows companion uses WebView2, the Windows focused-input connector, and an
 
 Drag the grip at the top of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
 
-The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
+If Synumi cannot read the focused input, it shows a brief message near the original window without taking focus. The shortcut stays quiet when it verifies that there is no text to refine. After a draft has been read, failure messages appear above the original input when there is room. These messages close after about four seconds or when you switch away.
 
 The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve.
 

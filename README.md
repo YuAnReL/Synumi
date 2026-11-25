@@ -42,6 +42,8 @@ Synumi 默认跟随系统语言，系统语言不受支持时使用英语。可�
 
 Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括符合条件的浏览器表单、原生文本框和 VS Code 中的 Codex 草稿框。
 
+如果无法读取当前输入框，快捷键会显示一条短暂提示，光标留在原应用。
+
 润色时，本次处理的文字会发给你配置的模型服务。只支持读取整框的纯文本输入框仍按整框润色。在浮窗里手动做的修改留在本地。
 
 ### 从源码构建
@@ -121,6 +123,8 @@ Choose **Follow system**, **Light**, or **Dark** in **Settings → General → I
 
 Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes compatible browser forms, native text fields and Codex drafts in VS Code that meet the same requirements.
 
+If Synumi cannot read the focused input, the shortcut shows a brief message and leaves focus in the original app.
+
 The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
 
 ### Build from source
@@ -199,6 +203,8 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 ### 支援範圍與隱私
 
 Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容的瀏覽器表單、原生文字欄位，以及符合相同條件的 VS Code Codex 草稿欄位。
+
+如果無法讀取目前的輸入欄位，快速鍵會顯示一則短暫提示，焦點留在原應用程式。
 
 本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
 

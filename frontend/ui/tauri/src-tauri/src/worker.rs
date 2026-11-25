@@ -164,12 +164,12 @@ impl Workers {
         desktop::startup(&executable, enabled)
     }
 
-    pub async fn capture(&self) -> Result<Snapshot, Failure> {
-        let capture = self
-            .connector
-            .capture()
-            .await
-            .map_err(|_| Failure::Capture)?;
+    pub async fn capture(&self, original: isize) -> Result<Option<Snapshot>, Failure> {
+        let capture = match self.connector.capture(original).await {
+            Ok(capture) => capture,
+            Err(InputError::Stale) => return Ok(None),
+            Err(_) => return Err(Failure::Capture),
+        };
         let range = {
             let checkpoints = self.checkpoints.lock().unwrap();
             let checkpoint = checkpoints
@@ -178,22 +178,25 @@ impl Workers {
                 .map(|(_, checkpoint)| checkpoint);
             draft_range::select(&capture.text, capture.selection.as_ref(), checkpoint)
                 .filter(|range| draft_range::preserves_literals(&capture.text, range))
-                .ok_or(Failure::Capture)?
         };
-        let text = capture
+        let Some(range) = range else {
+            return Ok(None);
+        };
+        let Some(text) = capture
             .text
             .get(range.clone())
             .filter(|text| valid_draft(text))
-            .ok_or(Failure::Capture)?
-            .to_owned();
-        Ok(Snapshot {
-            text,
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Snapshot {
+            text: text.to_owned(),
             copy_only: capture.copy_only(),
             hwnd: capture.hwnd(),
             bounds: Some(capture.bounds),
             capture: Arc::new(capture),
             range,
-        })
+        }))
     }
 
     pub async fn verify(
