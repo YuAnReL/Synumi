@@ -20,7 +20,7 @@
           <ol class="guide-steps">
             <li data-i18n="guideFocus">Focus a text field</li>
             <li data-i18n="guidePress">Press the shortcut</li>
-            <li data-i18n="guideApply">Review and apply</li>
+            <li data-i18n="guideApply">Review, then press Enter to apply</li>
           </ol>
         </div>
         <div class="guide-demo">
@@ -37,7 +37,7 @@
       <textarea id="refined" dir="auto" rows="2" maxlength="131072" aria-label="Edit refined wording" data-i18n-aria-label="editRefinement" aria-describedby="review-help" placeholder="Enter text before applying" data-i18n-placeholder="enterText" spellcheck="true" hidden></textarea>
       <p id="review-status" role="status"></p>
       <p id="edit-status" role="status"></p>
-      <button id="apply" class="glass-apply" type="button" aria-label="Apply refinement" data-i18n-aria-label="apply" title="Apply refinement" data-i18n-title="apply" hidden>
+      <button id="apply" class="glass-apply" type="button" aria-label="Apply refinement" data-i18n-aria-label="apply" aria-keyshortcuts="Enter" title="Apply refinement (Enter)" hidden>
         <img class="apply-icon" src="synumi.png" alt="" width="28" height="28">
       </button>
       <svg class="review-optics" aria-hidden="true" focusable="false" width="0" height="0">
@@ -55,7 +55,7 @@
           </filter>
         </defs>
       </svg>
-      <p id="review-help" class="visually-hidden" data-i18n="reviewHelp">Apply updates the original input and leaves it unsent. Press Escape to dismiss the review.</p>
+      <p id="review-help" class="visually-hidden" data-i18n="reviewHelp">Press Enter to apply, Shift+Enter to add a line break, or Escape to dismiss. Apply leaves the draft unsent.</p>
     </section>
   </main>
   <script src="messages.js"></script>

@@ -1,6 +1,6 @@
 # Synumi for Windows
 
-The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. Edit the suggestion and click the purple chinchilla button on the right (**Apply refinement**) or press **Ctrl+Enter** to apply it. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
+The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. The review takes keyboard focus when the suggestion is ready. Press **Enter**, press **Ctrl+Enter**, or click **Apply refinement** to apply it. Use **Shift+Enter** to add a line break while editing. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
 The review box follows the height of the suggestion and leaves 10 pixels of space above and below the text area. It shows up to two lines at a time. Longer suggestions scroll inside the box.
 
@@ -58,7 +58,7 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 & frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe
 ```
 
-With the test provider running, type `I has a question.` in a supported text input, press **Ctrl+Alt+R**, and verify that Apply writes `I have a question.` back into that input. Repeat with Esc, an edited suggestion, and a switched window. Close the companion from its tray menu.
+With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. When the suggestion appears, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
 
 Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
 

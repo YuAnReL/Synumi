@@ -72,7 +72,7 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   };
   document.createElement = () => new Element();
   const state = { phase: "welcome", shortcut: "Ctrl+Shift+F8" };
-  const window = { companion: {
+  const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; },
     state: () => new Promise((resolve) => { renderInitial = resolve; }),
     dragGuide: async () => { requests.push("drag"); },
@@ -80,7 +80,7 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
       requests.push("dismiss");
       render({ phase: "paused" });
     },
-  } };
+  } });
   loadLocale(window, document);
   const renderer = rendererSource("renderer.js");
   vm.runInNewContext(renderer, {
@@ -118,9 +118,9 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   assert.equal(nodes.get("review-status").textContent, window.synumiMessages["zh-TW"].verifyFailed);
 });
 
-test("copy-only review copies the suggestion and sends no writeback decision", async () => {
+function reviewFixture({ copy } = {}) {
   const document = new EventTarget();
-  const nodes = new Map(), copies = [], decisions = [];
+  const nodes = new Map(), decisions = [], edits = [];
   class Element extends EventTarget {
     attributes = new Map();
     setAttribute(name, value) { this.attributes.set(name, value); }
@@ -133,30 +133,91 @@ test("copy-only review copies the suggestion and sends no writeback decision", a
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
   };
-  let render, rejectCopy = false;
-  const state = { phase: "ready", id: 1, refined: "Better wording.", copy_only: true };
-  const window = { companion: {
-    onState: (callback) => { render = callback; }, state: async () => state,
+  let render;
+  const window = Object.assign(new EventTarget(), { companion: {
+    onState: (callback) => { render = callback; }, state: async () => ({ phase: "paused" }),
     decide: async (...args) => { decisions.push(args); },
-  } };
+    edit: async (...args) => { edits.push(args); },
+  } });
   loadLocale(window, document);
   vm.runInNewContext(rendererSource("renderer.js"), {
-    window, document, CSS: { supports: () => false }, ResizeObserver: class { observe() {} },
-    navigator: { clipboard: { writeText: async (value) => {
-      if (rejectCopy) throw Error("clipboard unavailable");
-      copies.push(value);
-    } } },
+    window, document, TextEncoder, CSS: { supports: () => false }, ResizeObserver: class { observe() {} },
+    navigator: { clipboard: { writeText: copy } },
   });
-  await new Promise(setImmediate);
+  const enter = (type, options = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), { key: "Enter", ...options });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  return { window, nodes, render, enter, decisions, edits };
+}
+
+test("Enter applies a ready review on release and Shift+Enter remains available for editing", async () => {
+  const { nodes, render, enter, decisions, edits } = reviewFixture();
+  await Promise.resolve();
+  const state = { phase: "ready", id: 17, refined: "Better wording." };
+  render({ ...state, phase: "refining" });
+  assert.equal(enter("keydown"), false);
+  render(state);
+  assert.equal(enter("keydown", { repeat: true }), true);
+  assert.equal(enter("keyup"), false);
+  assert.equal(enter("keydown", { isComposing: true }), false);
+  assert.equal(enter("keydown", { keyCode: 229 }), false);
+  assert.equal(enter("keyup"), false);
+  assert.equal(enter("keydown", { shiftKey: true }), false);
+  assert.equal(enter("keyup", { shiftKey: true }), false);
+  assert.deepEqual(decisions, []);
+
+  const editor = nodes.get("refined");
+  editor.value = "Edited wording.\nA new line.";
+  editor.dispatchEvent(new Event("input"));
+  assert.deepEqual(edits, [[17, editor.value]]);
+  assert.equal(enter("keydown"), true);
+  assert.equal(enter("keydown", { repeat: true }), true);
+  assert.deepEqual(decisions, []);
+  assert.equal(enter("keyup"), true);
+  assert.equal(enter("keyup"), false);
+  assert.deepEqual(decisions, [[17, "apply", editor.value]]);
+});
+
+test("Enter requires a fresh press after focus loss or a change of review", async () => {
+  const { window, render, enter, decisions } = reviewFixture();
+  await Promise.resolve();
+  const state = { phase: "ready", id: 17, refined: "Better wording." };
+  render(state);
+  enter("keydown");
+  window.dispatchEvent(new Event("blur"));
+  assert.equal(enter("keyup"), false);
+  enter("keydown");
+  render({ ...state, id: 18 });
+  assert.equal(enter("keyup"), false);
+  assert.deepEqual(decisions, []);
+
+  assert.equal(enter("keydown", { ctrlKey: true }), true);
+  assert.equal(enter("keyup", { ctrlKey: true }), true);
+  assert.deepEqual(decisions, [[18, "apply", undefined]]);
+});
+
+test("copy-only review copies the suggestion and sends no writeback decision", async () => {
+  const copies = [];
+  let rejectCopy = false;
+  const { nodes, render, enter, decisions } = reviewFixture({ copy: async (value) => {
+    if (rejectCopy) throw Error("clipboard unavailable");
+    copies.push(value);
+  } });
+  await Promise.resolve();
+  const state = { phase: "ready", id: 1, refined: "Better wording.", copy_only: true };
+  render(state);
   const action = nodes.get("apply");
   assert.equal(action.attributes.get("aria-label"), "Copy suggestion");
-  action.dispatchEvent(new Event("click"));
+  enter("keydown");
+  enter("keyup");
   await new Promise(setImmediate);
   assert.deepEqual(copies, ["Better wording."]);
   assert.deepEqual(decisions, []);
 
   rejectCopy = true;
-  document.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", ctrlKey: true }));
+  action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
   assert.equal(nodes.get("refined").selected, true);
   assert.deepEqual(decisions, []);

@@ -9,6 +9,7 @@ const apply = byId("apply");
 const review = byId("review");
 const shortcutGuide = byId("shortcut-guide");
 let acceptedText = "", editedSinceRender = false;
+let enterReviewId;
 
 if (CSS.supports("backdrop-filter", "url(#review-rim-lens)")) {
   const rim = new Image();
@@ -45,6 +46,7 @@ editor.addEventListener("input", () => {
 function render(value) {
   useLanguage(value.ui_language ?? "system");
   const enteringGuide = value.phase === "welcome" && state.phase !== "welcome";
+  if (value.id !== state.id || value.phase !== "ready") enterReviewId = undefined;
   state = value; pending = false;
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
@@ -70,7 +72,7 @@ function render(value) {
   byId("review-help").textContent = text(state.copy_only ? "copyOnlyHelp" : "reviewHelp");
   const actionLabel = text(state.copy_only ? "copySuggestion" : "apply");
   apply.setAttribute("aria-label", actionLabel);
-  apply.setAttribute("title", actionLabel);
+  apply.setAttribute("title", `${actionLabel} (Enter)`);
   apply.hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
   const phaseMessages = { refining: "refining", failed: "refinementFailed", applying: "applying" };
   const status = byId("review-status");
@@ -112,12 +114,27 @@ byId("guide-drag").addEventListener("mousedown", (event) => {
 });
 byId("guide-close").addEventListener("click", () => void api.dismiss());
 byId("guide-done").addEventListener("click", () => void api.dismiss());
+window.addEventListener("blur", () => { enterReviewId = undefined; });
 document.addEventListener("keydown", (event) => {
-  if (event.isComposing) return;
-  if (event.key === "Escape") { event.preventDefault(); void api.dismiss(); }
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && state.phase === "ready") {
-    event.preventDefault(); void finishReview();
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    enterReviewId = undefined;
+    event.preventDefault();
+    void api.dismiss();
   }
+  if (event.key === "Enter" && !event.shiftKey && !event.altKey && state.phase === "ready") {
+    event.preventDefault();
+    if (!event.repeat && !apply.disabled) enterReviewId = state.id;
+  }
+});
+document.addEventListener("keyup", (event) => {
+  if (event.key !== "Enter") return;
+  const id = enterReviewId;
+  enterReviewId = undefined;
+  if (id === undefined || id !== state.id || event.isComposing || event.keyCode === 229) return;
+  // Wait for release so a held Enter cannot repeat into the original input after Apply.
+  event.preventDefault();
+  void finishReview();
 });
 api.onState(render);
 void api.state().then(render);

@@ -394,9 +394,10 @@ fn refresh(app: &AppHandle) {
                 return;
             }
         };
-        let (show, original, bounds, welcome, draft_problem) = {
+        let (show, original, bounds, welcome, draft_problem, ready_id) = {
             let review = host.review.lock().unwrap();
-            let snapshot = review.gate.job().and_then(|job| job.snapshot.as_ref());
+            let job = review.gate.job();
+            let snapshot = job.and_then(|job| job.snapshot.as_ref());
             let (original, bounds, draft_problem) = match review.notice {
                 Notice::DraftProblem { original, bounds, .. } => (Some(original), Some(bounds), true),
                 _ => (snapshot.map(|snapshot| snapshot.hwnd), snapshot.and_then(|snapshot| snapshot.bounds), false),
@@ -410,6 +411,7 @@ fn refresh(app: &AppHandle) {
                     _ => None,
                 },
                 draft_problem,
+                job.filter(|job| job.phase == Phase::Ready).map(|job| job.id),
             )
         };
         if !show || original.is_some_and(|target| !original_or_review_has_focus(&app, target)) {
@@ -447,6 +449,18 @@ fn refresh(app: &AppHandle) {
                 }
                 let _ = window.set_focus();
             }
+        } else if let (Some(id), Some(original)) = (ready_id, original) {
+            let app = app.clone();
+            let review_window = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                let ready = app.state::<Host>().review.lock().unwrap().gate.job().is_some_and(|job| {
+                    job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
+                });
+                // The foreground window may have changed while this task was queued.
+                if ready && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
+                    let _ = review_window.set_focus();
+                }
+            });
         } else if !visible {
             if let Some(hwnd) = window_handle(&window) {
                 // SW_SHOWNOACTIVATE presents the card without changing the source window.
