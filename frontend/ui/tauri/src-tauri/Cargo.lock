@@ -3674,7 +3674,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "synomi-refinement"
+name = "synstructure"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "synumi-refinement"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
@@ -3688,23 +3699,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "synomi-windows-input"
+name = "synumi-windows-input"
 version = "0.1.0"
 dependencies = [
  "sha2 0.11.1",
  "tokio",
  "windows",
-]
-
-[[package]]
-name = "synstructure"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -5135,8 +5135,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "synomi-refinement",
- "synomi-windows-input",
+ "synumi-refinement",
+ "synumi-windows-input",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

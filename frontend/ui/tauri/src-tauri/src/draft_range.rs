@@ -1,7 +1,7 @@
 use fancy_regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{ops::Range, sync::LazyLock};
-use synomi_windows_input::{text_boundary, Selection};
+use synumi_windows_input::{text_boundary, Selection};
 
 static FENCES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -113,7 +113,7 @@ pub fn preserves_literals(text: &str, range: &Range<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synomi_windows_input::Source;
+    use synumi_windows_input::Source;
 
     #[test]
     fn selection_and_verified_checkpoint_precede_the_paragraph() {

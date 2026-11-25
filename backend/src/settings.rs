@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn saves_existing_file_atomically_and_rejects_external_changes() {
-        let directory = std::env::temp_dir().join(format!("synomi-provider-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("synumi-provider-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
         let path = directory.join("provider.json");
         let initial = br#"{"model":"legacy","codex_path":"old","unrelated":true}"#;

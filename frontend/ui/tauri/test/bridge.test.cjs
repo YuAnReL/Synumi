@@ -400,7 +400,7 @@ test("Base URL help follows the selected provider", async () => {
   assert.match(help.textContent, /\/messages/);
   assert.equal(baseUrl.getAttribute("aria-describedby"), help.id);
   window.synumiLocale.use("zh-CN");
-  assert.match(help.textContent, /Synomi 会自动添加 \/messages/);
+  assert.match(help.textContent, /Synumi 会自动添加 \/messages/);
 
   provider.value = "openai_api";
   provider.dispatchEvent(new Event("change"));

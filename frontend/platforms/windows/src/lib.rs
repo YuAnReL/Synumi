@@ -394,7 +394,7 @@ impl Connector {
     pub fn new() -> Result<Self> {
         let (jobs, requests) = mpsc::sync_channel::<Job>(2);
         thread::Builder::new()
-            .name("synomi-windows-input".into())
+            .name("synumi-windows-input".into())
             .spawn(move || {
                 if let Ok(session) = Session::open() {
                     while let Ok(request) = requests.recv() {

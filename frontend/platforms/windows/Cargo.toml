@@ -1,5 +1,5 @@
 [package]
-name = "synomi-windows-input"
+name = "synumi-windows-input"
 version = "0.1.0"
 edition = "2021"
 publish = false

@@ -8,7 +8,7 @@ The shortcut stays quiet when the focused input is empty or Synumi cannot read a
 
 The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve.
 
-For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synomi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
+For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synumi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
 
 Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
@@ -18,9 +18,9 @@ Select **Keyboard shortcut** and press a modifier such as Ctrl or Alt with anoth
 
 Under **Settings → Model provider**, choose a provider, configure its connection, and enter a model ID. The account option opens the system browser for ChatGPT authorization. API providers can use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`. Open **Advanced options** to adjust settings such as reasoning and timeout.
 
-For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synomi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
+For **OpenAI compatible**, the **Base URL** field shows an example such as `https://api.example.com/v1`. Synumi adds `/chat/completions` to the base URL. HTTP is allowed only on loopback addresses such as `localhost` or `127.0.0.1`.
 
-For **Claude / Anthropic compatible**, the **Base URL** defaults to `https://api.anthropic.com/v1`. Use your gateway's API base URL when connecting through a compatible gateway. Synomi adds `/messages` to the base URL, and HTTP is limited to loopback addresses.
+For **Claude / Anthropic compatible**, the **Base URL** defaults to `https://api.anthropic.com/v1`. Use your gateway's API base URL when connecting through a compatible gateway. Synumi adds `/messages` to the base URL, and HTTP is limited to loopback addresses.
 
 When the selected provider and Base URL have a saved API key, Settings shows dots in the **API key** field. Type a new key and save to replace the saved key.
 

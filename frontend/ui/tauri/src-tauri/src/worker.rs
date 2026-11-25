@@ -12,8 +12,8 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use synomi_refinement::{api_provider, Client, Error as ProviderError};
-use synomi_windows_input::{Capture, Connector, Error as InputError, Identity};
+use synumi_refinement::{api_provider, Client, Error as ProviderError};
+use synumi_windows_input::{Capture, Connector, Error as InputError, Identity};
 
 const MAX_CHECKPOINTS: usize = 32;
 const CONNECTION_TEST_DRAFT: &str = "This is a connection test.";

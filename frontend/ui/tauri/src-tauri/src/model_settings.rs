@@ -2,7 +2,7 @@ use crate::credentials::Vault;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use synomi_refinement::{
+use synumi_refinement::{
     api_provider, endpoint, valid_key, validate_base_url, BaseUrlError, Settings, SettingsFile,
 };
 use uuid::Uuid;
