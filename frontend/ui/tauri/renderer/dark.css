@@ -9,8 +9,6 @@
   --review-status-text: var(--muted-text);
   --error-text: #ffabbc;
   --glass-surface: linear-gradient(125deg, #222634, #1b1e29 70%, #232032);
-  --glass-spectrum: conic-gradient(#4f8cc7, #7771d1 60deg, #9b6bb9 91deg, #bb6c9a 113deg,
-    #b3996d 159deg, #92a56e 218deg, #58a69c 265deg, #587fc5 310deg, #4f8cc7);
   --apply-border: #5b5877;
   --apply-surface: rgb(187 165 255 / 10%);
   --apply-hover: rgb(187 165 255 / 17%);
@@ -19,7 +17,6 @@
   --apply-shadow: inset -1px -1px 0 #c4b6ff25, inset -2px -3px 7px #b8a3f318;
   --apply-glow: .45;
   --guide-surface: linear-gradient(145deg, #24283a, #211e32);
-  --guide-rim: linear-gradient(125deg, #596897, #6c5f92 60%, #7c5c90);
   --guide-step-text: #e0d2ff;
   --guide-step-surface: #3b3156;
   --guide-demo-surface: #2a2540;
@@ -38,7 +35,6 @@
 
 .settings-card {
   --glass-surface: linear-gradient(#202430, #202430);
-  --glass-spectrum: linear-gradient(145deg, #536489, #635176);
   --control-border: #646e85;
   --group-border: #3a4256;
   --row-border: #323a4c;

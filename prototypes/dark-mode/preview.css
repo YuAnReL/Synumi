@@ -37,8 +37,6 @@
   --separator: #373e50;
   --accent-outline: #bdaeff;
   --glass-surface: linear-gradient(125deg, #222634, #1b1e29 70%, #232032);
-  --glass-spectrum: conic-gradient(#4f8cc7, #7771d1 60deg, #9b6bb9 91deg, #bb6c9a 113deg,
-    #b3996d 159deg, #92a56e 218deg, #58a69c 265deg, #587fc5 310deg, #4f8cc7);
   --control-surface: #141720;
   --readonly-surface: #202431;
   --control-hover: #2b3142;
@@ -53,7 +51,6 @@
   --shortcut-surface: #2b2540;
   --shortcut-border: #5e527c;
   --guide-surface: linear-gradient(145deg, #24283a, #211e32);
-  --guide-rim: linear-gradient(125deg, #596897, #6c5f92 60%, #7c5c90);
   --guide-demo-surface: #2a2540;
   --guide-field-surface: #191722;
   --guide-field-border: #9b89d7;
@@ -97,7 +94,7 @@ body {
   --row-border: #323a4c;
   --settings-accent: #cbbdff;
   --settings-surface: #181b25;
-  background: linear-gradient(#202430, #202430) padding-box, linear-gradient(145deg, #536489, #635176) border-box;
+  --glass-surface: linear-gradient(#202430, #202430);
 }
 :root[data-preview-theme="dark"] #settings-content { scrollbar-color: #6e7890 transparent; }
 .settings-tabs button[aria-selected="true"] { border-bottom-color: currentColor; }
