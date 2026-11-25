@@ -51,6 +51,7 @@ function render(value) {
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
   review.hidden = guide;
+  review.style.maxHeight = ready ? `${state.max_height}px` : "";
   shortcutGuide.hidden = !guide;
   if (guide) {
     const keys = (state.shortcut || "Ctrl+Alt+R").split("+");

@@ -56,6 +56,7 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   const nodes = new Map();
   let render, renderInitial, focused;
   class Element extends EventTarget {
+    style = {};
     setAttribute() {}
     focus() { focused = this; }
     replaceChildren(...children) {
@@ -120,9 +121,10 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
 
 function reviewFixture({ copy } = {}) {
   const document = new EventTarget();
-  const nodes = new Map(), decisions = [], edits = [];
+  const nodes = new Map(), decisions = [], edits = [], sizes = [];
   class Element extends EventTarget {
     attributes = new Map();
+    style = {};
     setAttribute(name, value) { this.attributes.set(name, value); }
     focus() {}
     select() { this.selected = true; }
@@ -133,15 +135,17 @@ function reviewFixture({ copy } = {}) {
     if (!nodes.has(id)) nodes.set(id, new Element());
     return nodes.get(id);
   };
-  let render;
+  let render, measure;
   const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; }, state: async () => ({ phase: "paused" }),
     decide: async (...args) => { decisions.push(args); },
     edit: async (...args) => { edits.push(args); },
+    resize: async (...args) => { sizes.push(args); },
   } });
   loadLocale(window, document);
   vm.runInNewContext(rendererSource("renderer.js"), {
-    window, document, TextEncoder, CSS: { supports: () => false }, ResizeObserver: class { observe() {} },
+    window, document, TextEncoder, CSS: { supports: () => false },
+    ResizeObserver: class { constructor(callback) { measure = callback; } observe() {} },
     navigator: { clipboard: { writeText: copy } },
   });
   const enter = (type, options = {}) => {
@@ -149,8 +153,33 @@ function reviewFixture({ copy } = {}) {
     document.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  return { window, nodes, render, enter, decisions, edits };
+  return { window, nodes, render, enter, decisions, edits, measure, sizes };
 }
+
+test("ready reviews request their measured height as suggestions grow and shrink", async () => {
+  const { nodes, render, measure, sizes } = reviewFixture();
+  await Promise.resolve();
+  const review = nodes.get("review");
+  const editor = nodes.get("refined");
+  let height = 88;
+  review.getBoundingClientRect = () => ({ height });
+  render({ phase: "refining", id: 17 });
+  measure();
+  assert.deepEqual(sizes, []);
+
+  render({ phase: "ready", id: 17, refined: "A long suggestion.\n".repeat(12), max_height: 700 });
+  assert.equal(review.style.maxHeight, "700px");
+  height = 333.5;
+  measure();
+  editor.value = "Shortened.";
+  editor.dispatchEvent(new Event("input"));
+  height = 46;
+  measure();
+  render({ phase: "paused" });
+  assert.equal(review.style.maxHeight, "");
+  measure();
+  assert.deepEqual(sizes, [[17, 334], [17, 46]]);
+});
 
 test("Enter applies a ready review on release and Shift+Enter remains available for editing", async () => {
   const { nodes, render, enter, decisions, edits } = reviewFixture();

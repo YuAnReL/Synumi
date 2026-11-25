@@ -42,7 +42,6 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 #review:has(#refined:not([hidden])) {
   flex: none;
-  grid-template-rows: auto auto;
 }
 #review:has(#apply:not([hidden]))::after {
   content: "";
@@ -57,11 +56,9 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 .review-optics { position: absolute; }
 #refined {
   grid-area: 1 / 1;
-  align-self: center;
   field-sizing: content;
   min-width: 0;
   min-height: var(--review-line);
-  max-height: calc(2 * var(--review-line));
   margin-block: 10px;
   padding-block: 0;
   padding-inline: 18px 15px;

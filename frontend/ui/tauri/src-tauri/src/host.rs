@@ -12,7 +12,7 @@ use std::{
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -25,7 +25,6 @@ const PROBLEM_HEIGHT: f64 = 64.0;
 const GUIDE_WIDTH: f64 = 704.0;
 const GUIDE_HEIGHT: f64 = 210.0;
 const MIN_REVIEW_HEIGHT: u32 = 46;
-const MAX_REVIEW_HEIGHT: u32 = 96;
 const LIFETIME: Duration = Duration::from_secs(300);
 const PROBLEM_LIFETIME: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(200);
@@ -145,35 +144,54 @@ fn original_or_review_has_focus(app: &AppHandle, original: isize) -> bool {
             == Some(foreground)
 }
 
-fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, above_only: bool) -> bool {
-    let position = bounds.and_then(|(x, y, width)| {
-        let monitor = window.monitor_from_point(x, y).ok().flatten()?;
-        Some((x, y, width, monitor))
-    });
-    let Some((x, y, width, monitor)) = position else {
-        if above_only {
-            return false;
+fn popup_monitor(
+    window: &WebviewWindow,
+    bounds: Option<(f64, f64, f64)>,
+) -> Option<(Monitor, Option<(f64, f64, f64)>)> {
+    if let Some((x, y, width)) = bounds {
+        if let Ok(Some(monitor)) = window.monitor_from_point(x, y) {
+            return Some((monitor, Some((x, y, width))));
         }
-        let _ = window.set_size(tauri::LogicalSize::new(REVIEW_WIDTH, height));
-        let _ = window.center();
-        return true;
+    }
+    window.current_monitor().ok().flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .map(|monitor| (monitor, None))
+}
+
+fn place(window: &WebviewWindow, bounds: Option<(f64, f64, f64)>, height: f64, above_only: bool) -> bool {
+    let target = popup_monitor(window, bounds);
+    if above_only && !target.as_ref().is_some_and(|(_, anchor)| anchor.is_some()) {
+        return false;
+    }
+    let Some((monitor, anchor)) = target else {
+        let sized = window.set_size(tauri::LogicalSize::new(REVIEW_WIDTH, height.min(REVIEW_HEIGHT)));
+        let moved = window.center();
+        return moved.is_ok() && sized.is_ok();
     };
     let work = monitor.work_area();
     let scale = monitor.scale_factor();
     let card_width = (REVIEW_WIDTH * scale).min(work.size.width as f64);
-    let card_height = (height * scale).min(work.size.height as f64);
+    let card_height = (height * scale).ceil().min(work.size.height as f64);
     let left = work.position.x as f64;
     let top = work.position.y as f64;
-    let x = (x + width - card_width).clamp(left, left + work.size.width as f64 - card_width);
-    let above = y - card_height - 12.0 * scale;
-    if above_only && above < top {
-        return false;
-    }
-    let y = above.clamp(top, top + work.size.height as f64 - card_height);
+    let free_width = work.size.width as f64 - card_width;
+    let free_height = work.size.height as f64 - card_height;
+    let (x, y) = if let Some((x, y, width)) = anchor {
+        let above = y - card_height - 12.0 * scale;
+        if above_only && above < top {
+            return false;
+        }
+        (
+            (x + width - card_width).clamp(left, left + free_width),
+            above.clamp(top, top + free_height),
+        )
+    } else {
+        (left + free_width / 2.0, top + free_height / 2.0)
+    };
     let moved = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     let sized = window.set_size(PhysicalSize::new(
         card_width.round() as u32,
-        card_height.round() as u32,
+        card_height as u32,
     ));
     moved.is_ok() && sized.is_ok()
 }
@@ -666,7 +684,20 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
     authorize(&window)?;
     let settings = app.state::<Settings>();
     let (_, shortcut) = settings.labels();
-    let mut view = app.state::<Host>().review.lock().unwrap().view(&shortcut);
+    let (mut view, bounds) = {
+        let host = app.state::<Host>();
+        let review = host.review.lock().unwrap();
+        let bounds = review.gate.job()
+            .and_then(|job| job.snapshot.as_ref())
+            .and_then(|snapshot| snapshot.bounds);
+        (review.view(&shortcut), bounds)
+    };
+    if view["phase"] == "ready" {
+        let max_height = popup_monitor(&window, bounds).map_or(REVIEW_HEIGHT, |(monitor, _)| {
+            f64::from(monitor.work_area().size.height) / monitor.scale_factor()
+        });
+        view["max_height"] = json!(max_height.floor() as u32);
+    }
     view["ui_language"] = json!(settings.ui_language());
     Ok(view)
 }
@@ -679,7 +710,7 @@ async fn review_resize(
     height: u32,
 ) -> Result<bool, &'static str> {
     authorize(&window)?;
-    if !(MIN_REVIEW_HEIGHT..=MAX_REVIEW_HEIGHT).contains(&height) {
+    if height < MIN_REVIEW_HEIGHT {
         return Ok(false);
     }
     let host = app.state::<Host>();
@@ -691,8 +722,7 @@ async fn review_resize(
         };
         job.snapshot.as_ref().and_then(|snapshot| snapshot.bounds)
     };
-    place(&window, bounds, f64::from(height), false);
-    Ok(true)
+    Ok(place(&window, bounds, f64::from(height), false))
 }
 
 #[tauri::command]

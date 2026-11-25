@@ -2,7 +2,7 @@
 
 The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to open **Settings**, **How to refine**, or **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. The review takes keyboard focus when the suggestion is ready. Press **Enter**, press **Ctrl+Enter**, or click **Apply refinement** to apply it. Use **Shift+Enter** to add a line break while editing. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
-The review box follows the height of the suggestion and leaves 10 pixels of space above and below the text area. It shows up to two lines at a time. Longer suggestions scroll inside the box.
+The review box grows or shrinks to fit the suggested text, including while you edit it. It uses the source display's available height, with scrolling when the text exceeds that space.
 
 The shortcut stays quiet when the focused input is empty or Synumi cannot read a draft. After a draft has been read, failure messages appear above the original input when there is room. They close after four seconds or when you switch away.
 
