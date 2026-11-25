@@ -1,0 +1,76 @@
+:root {
+  color-scheme: dark;
+  --text: #f0f1f7;
+  --muted-text: #afb7ca;
+  --separator: #373e50;
+  --accent-outline: #bdaeff;
+  --surface-hover: #2b3142;
+  --surface-active: #363e52;
+  --review-status-text: var(--muted-text);
+  --error-text: #ffabbc;
+  --glass-surface: linear-gradient(125deg, #222634, #1b1e29 70%, #232032);
+  --glass-spectrum: conic-gradient(#4f8cc7, #7771d1 60deg, #9b6bb9 91deg, #bb6c9a 113deg,
+    #b3996d 159deg, #92a56e 218deg, #58a69c 265deg, #587fc5 310deg, #4f8cc7);
+  --apply-border: #5b5877;
+  --apply-surface: rgb(187 165 255 / 10%);
+  --apply-hover: rgb(187 165 255 / 17%);
+  --apply-active: rgb(187 165 255 / 23%);
+  --apply-filter: blur(2px) saturate(1.45);
+  --apply-shadow: inset -1px -1px 0 #c4b6ff25, inset -2px -3px 7px #b8a3f318;
+  --apply-glow: .45;
+  --guide-surface: linear-gradient(145deg, #24283a, #211e32);
+  --guide-rim: linear-gradient(125deg, #596897, #6c5f92 60%, #7c5c90);
+  --guide-step-text: #e0d2ff;
+  --guide-step-surface: #3b3156;
+  --guide-demo-surface: #2a2540;
+  --guide-field-border: #9b89d7;
+  --guide-field-surface: #191722;
+  --guide-caret: #9b89d7;
+  --key-text: #ded9f2;
+  --key-border: #726490;
+  --key-surface: #221e33;
+  --key-shadow: 0 2px 3px #0d0b1650;
+  --guide-button-text: #231d35;
+  --guide-button: #bcacf8;
+  --guide-button-hover: #cdbfff;
+  --tray-icon: #a6afc7;
+}
+
+.settings-card {
+  --glass-surface: linear-gradient(#202430, #202430);
+  --glass-spectrum: linear-gradient(145deg, #536489, #635176);
+  --control-border: #646e85;
+  --group-border: #3a4256;
+  --row-border: #323a4c;
+  --settings-accent: #cbbdff;
+  --settings-surface: #181b25;
+  --settings-tab-line: var(--settings-accent);
+  --settings-scrollbar: #6e7890;
+  --control-surface: #141720;
+  --readonly-surface: #202431;
+  --group-surface: #202430;
+  --quiet-hover: var(--surface-hover);
+  --secondary-surface: #2b2540;
+  --secondary-border: #5e527c;
+  --secondary-hover: #3a3057;
+  --primary-surface: #bcacf8;
+  --primary-hover: #cdbfff;
+  --primary-text: #231d35;
+  --theme-selection: #3e355b;
+  --theme-selection-text: #e3d9ff;
+  --toggle-surface: #303648;
+  --toggle-border: #7a849c;
+  --toggle-thumb: #c0c8d9;
+  --toggle-shadow: 0 1px 3px #13152070;
+  --toggle-checked: var(--primary-surface);
+  --toggle-checked-thumb: var(--primary-text);
+  --shortcut-surface: var(--secondary-surface);
+  --shortcut-border: var(--secondary-border);
+}
+
+#refined::placeholder { color: var(--muted-text); }
+#review:is([data-phase="failed"], [data-phase="setup-error"]) #review-status { color: var(--error-text); }
+
+@media (forced-colors: none) {
+  .tray-actions button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset: -2px; }
+}

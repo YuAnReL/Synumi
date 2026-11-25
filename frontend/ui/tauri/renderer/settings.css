@@ -6,6 +6,28 @@
   --row-border: #eaecf3;
   --settings-accent: #534691;
   --settings-surface: #f6f7fb;
+  --settings-tab-line: #6d5bb5;
+  --settings-scrollbar: #c4cbda;
+  --control-surface: #fff;
+  --readonly-surface: #f7f8fc;
+  --group-surface: #fff;
+  --quiet-hover: #f2f3f8;
+  --secondary-surface: #f5f2ff;
+  --secondary-border: #e1dbf3;
+  --secondary-hover: #eee9fc;
+  --primary-surface: #574b9f;
+  --primary-hover: #493d8a;
+  --primary-text: #fff;
+  --theme-selection: #e5dff9;
+  --theme-selection-text: #45367e;
+  --toggle-surface: #e6e9f1;
+  --toggle-border: #aeb8cc;
+  --toggle-thumb: #fff;
+  --toggle-shadow: 0 1px 3px #303a6240;
+  --toggle-checked: #6251a9;
+  --toggle-checked-thumb: #fff;
+  --shortcut-surface: #f6f4ff;
+  --shortcut-border: #e1dbf3;
 }
 #settings-header {
   display: flex;
@@ -27,7 +49,7 @@
   color: var(--muted-text);
   background: transparent;
 }
-.window-controls button:hover { color: var(--text); background: #edf1fa; }
+.window-controls button:hover { color: var(--text); background: var(--surface-hover); }
 .window-controls button[data-window-action="close"]:hover { color: #fff; background: #e81123; }
 .window-controls button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
 .window-controls svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.15; stroke-linecap: round; }
@@ -38,31 +60,31 @@
 input, select { font: inherit; }
 input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-outline); outline-offset: 2px; }
 .quiet { color: var(--muted-text); background: transparent; }
-.quiet:enabled:hover { background: #f2f3f8; }
-.secondary { color: var(--settings-accent); background: #f5f2ff; border-color: #e1dbf3; font-weight: 600; }
-.secondary:enabled:hover { background: #eee9fc; }
+.quiet:enabled:hover { background: var(--quiet-hover); }
+.secondary { color: var(--settings-accent); background: var(--secondary-surface); border-color: var(--secondary-border); font-weight: 600; }
+.secondary:enabled:hover { background: var(--secondary-hover); }
 .primary {
   flex: none;
   min-height: 36px;
   margin-inline-start: auto;
   padding: 8px 15px;
-  color: #fff;
+  color: var(--primary-text);
   border-radius: 9px;
-  background: #574b9f;
+  background: var(--primary-surface);
   font-weight: 650;
 }
-.primary:enabled:hover { background: #493d8a; }
-input:not([type="checkbox"]), select, #refinement-shortcut {
+.primary:enabled:hover { background: var(--primary-hover); }
+input:not([type="checkbox"], [type="radio"]), select, #refinement-shortcut {
   min-width: 0;
   width: 100%;
   min-height: 34px;
-  background: #fff;
+  background: var(--control-surface);
   color: var(--text);
   border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 6px 9px;
 }
-input[readonly], select:disabled { color: var(--muted-text); background: #f7f8fc; }
+input[readonly], select:disabled { color: var(--muted-text); background: var(--readonly-surface); }
 input::placeholder { color: var(--muted-text); }
 #configuration { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .settings-tabs, #settings-content, .settings-footer { padding-inline: var(--settings-inset); }
@@ -84,7 +106,7 @@ input::placeholder { color: var(--muted-text); }
 .settings-tabs button:hover { color: var(--settings-accent); }
 .settings-tabs button[aria-selected="true"] {
   color: var(--settings-accent);
-  border-bottom-color: #6d5bb5;
+  border-bottom-color: var(--settings-tab-line);
 }
 #settings-content {
   flex: 1;
@@ -93,11 +115,11 @@ input::placeholder { color: var(--muted-text); }
   padding-block: 17px 20px;
   background: var(--settings-surface);
   scrollbar-width: thin;
-  scrollbar-color: #c4cbda transparent;
+  scrollbar-color: var(--settings-scrollbar) transparent;
 }
 .settings-section + :is(.settings-section, .settings-disclosure) { margin-block-start: 16px; }
 .settings-section h2 { margin: 0 0 7px; font-size: 14px; font-weight: 650; }
-.settings-group { border: 1px solid var(--group-border); border-radius: 11px; background: #fff; }
+.settings-group { border: 1px solid var(--group-border); border-radius: 11px; background: var(--group-surface); }
 .settings-row, .settings-field { padding: 9px 13px; }
 .settings-row {
   display: grid;
@@ -110,6 +132,27 @@ input::placeholder { color: var(--muted-text); }
 .settings-row label, label.settings-row, .settings-field label { font-weight: 600; overflow-wrap: anywhere; }
 .settings-field > label { display: block; margin-bottom: 6px; }
 .settings-field .muted { margin-top: 6px; }
+.theme-row { grid-template-columns: minmax(0, 1fr) auto; }
+.theme-label { font-weight: 600; }
+.theme-options {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 2px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  background: var(--control-surface);
+}
+.theme-options label { position: relative; color: var(--muted-text); font-size: 12px; }
+.theme-options label:has(input:enabled) { cursor: pointer; }
+.theme-options input { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); }
+.theme-options span { display: block; padding: 4px 9px; border-radius: 5px; text-align: center; }
+.theme-options label:has(input:enabled):hover span { background: var(--surface-hover); }
+.theme-options input:checked + span { color: var(--theme-selection-text); background: var(--theme-selection); }
+.theme-options input:focus-visible + span { outline: 2px solid var(--accent-outline); outline-offset: 1px; }
+#interface-theme-status { color: var(--error-text); }
 .toggle-row { grid-template-columns: minmax(0, 1fr) auto; }
 .toggle-row label { cursor: pointer; }
 input[type="checkbox"] {
@@ -120,9 +163,9 @@ input[type="checkbox"] {
   height: 20px;
   margin: 0;
   padding: 2px;
-  border: 1px solid #aeb8cc;
+  border: 1px solid var(--toggle-border);
   border-radius: 20px;
-  background: #e6e9f1;
+  background: var(--toggle-surface);
   cursor: pointer;
 }
 input[type="checkbox"]::before {
@@ -130,25 +173,26 @@ input[type="checkbox"]::before {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px #303a6240;
+  background: var(--toggle-thumb);
+  box-shadow: var(--toggle-shadow);
 }
-input[type="checkbox"]:checked { background: #6251a9; border-color: #6251a9; }
-input[type="checkbox"]:checked::before { justify-self: end; }
+input[type="checkbox"]:checked { background: var(--toggle-checked); border-color: var(--toggle-checked); }
+input[type="checkbox"]:checked::before { justify-self: end; background: var(--toggle-checked-thumb); }
 .toggle-row:has(input:disabled) :is(label, input) { cursor: default; }
 input[type="checkbox"]:disabled { opacity: .55; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .account-actions button { padding: 7px 10px; }
 #refinement-shortcut {
   color: var(--settings-accent);
-  background: #f6f4ff;
-  border-color: #e1dbf3;
+  background: var(--shortcut-surface);
+  border-color: var(--shortcut-border);
   font-family: ui-monospace, Consolas, monospace;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 #refinement-shortcut:enabled:hover, #refinement-shortcut[data-recording] { border-color: var(--accent-outline); }
-#account-message:empty, #config-status:empty, #model-status:empty, #startup-status:empty, #interface-language-status:empty { display: none; }
+#account-message:empty, #config-status:empty, #model-status:empty, #startup-status:empty,
+#interface-language-status:empty, #interface-theme-status:empty { display: none; }
 .settings-disclosure > summary {
   display: flex;
   align-items: center;
@@ -178,10 +222,16 @@ input[type="checkbox"]:disabled { opacity: .55; }
   border-top: 1px solid var(--group-border);
 }
 .settings-footer .muted { min-width: 0; max-height: 58px; overflow-y: auto; margin: 0; }
+@media (max-width: 380px) {
+  .theme-row { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .theme-options { justify-self: start; }
+}
 @media (forced-colors: active) {
   .settings-tabs button[aria-selected="true"] { color: Highlight; border-bottom-color: Highlight; }
   .primary { border-color: ButtonText; }
   .settings-group, .settings-row, .settings-field { border-color: CanvasText; }
+  .theme-options input:checked + span { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .theme-options input:focus-visible + span { outline-color: Highlight; }
   .window-controls button:hover, .window-controls button[data-window-action="close"]:hover {
     forced-color-adjust: none;
     color: HighlightText;

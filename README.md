@@ -32,9 +32,11 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 输入框能提供光标位置时，快捷键优先润色选中文字。没有选区时，从同一输入框上次成功应用的位置润色到光标。光标还在该位置时，再按快捷键会重新润色上次应用的范围。首次使用或旧位置失效时，润色当前段落。位置保存在本次 Synumi 会话中。只能读取选区的编辑器可以复制建议后手动粘贴。
 
-### 界面语言
+### 界面语言和主题
 
 Synumi 默认跟随系统语言，系统语言不受支持时使用英语。可在 **设置 → 常规 → 界面语言** 中切换，选择会立即保存。界面语言与草稿的目标语言分别设置。
+
+在 **设置 → 常规 → 界面主题** 中选择跟随系统、亮色或暗色。切换会立即保存，并应用到设置、润色浮窗、快捷键指南和托盘菜单。默认跟随 Windows 的应用外观。
 
 ### 支持范围
 
@@ -109,9 +111,11 @@ Drag the grip at the top to move the popup. The popup grows or shrinks to fit th
 
 When the input exposes the caret and selection, the shortcut refines selected text first. With no selection, it refines from the last successful Apply in that input to the caret. Press the shortcut again at that same position to refine the previously applied range. It uses the current paragraph on first use or when it can no longer verify that position. Positions last for the current Synumi session. In editors that only expose a readable selection, copy the suggestion and paste it manually.
 
-### Interface language
+### Interface language and theme
 
 Synumi follows the system language by default, with English as the fallback. Choose a language in **Settings → General → Interface language** to save and apply it immediately. The draft language is a separate setting.
+
+Choose **Follow system**, **Light**, or **Dark** in **Settings → General → Interface theme**. The choice saves immediately and applies to Settings, Review, the shortcut guide, and the tray menu. Synumi follows the Windows app appearance by default.
 
 ### Supported inputs and privacy
 
@@ -186,9 +190,11 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 輸入框能提供游標位置時，快速鍵優先潤飾選取的文字。沒有選取範圍時，從同一輸入框上次成功套用的位置潤飾到游標。游標仍在該位置時，再按快速鍵會重新潤飾上次套用的範圍。首次使用或舊位置失效時，潤飾目前段落。位置保存在這次 Synumi 工作階段中。只能讀取選取範圍的編輯器可以複製建議後手動貼上。
 
-### 介面語言
+### 介面語言和主題
 
 Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可在 **設定 → 一般 → 介面語言** 中切換，選擇會立即儲存。介面語言與草稿的目標語言分開設定。
+
+在 **設定 → 一般 → 介面主題** 中選擇跟隨系統、亮色或暗色。切換會立即儲存並套用到設定、潤飾浮動視窗、快速鍵指南和系統匣選單。預設跟隨 Windows 的應用程式外觀。
 
 ### 支援範圍與隱私
 

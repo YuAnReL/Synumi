@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::NewWindowResponse,
+    webview::{NewWindowResponse, PageLoadEvent},
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -250,6 +250,7 @@ fn place_guide(window: &WebviewWindow) {
 
 fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, REVIEW_WINDOW, WebviewUrl::App("index.html".into()))
+        .theme(app.state::<Settings>().window_theme())
         .title("Synumi")
         .inner_size(REVIEW_WIDTH, REVIEW_HEIGHT)
         .visible(false)
@@ -305,6 +306,7 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
         return window.destroy();
     }
     let window = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
+        .theme(app.state::<Settings>().window_theme())
         .title("Synumi tray")
         .inner_size(WIDTH, HEIGHT)
         .visible(false)
@@ -388,6 +390,7 @@ async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
     WebviewWindowBuilder::new(app, settings::WINDOW, WebviewUrl::App("settings.html".into()))
+        .theme(app.state::<Settings>().window_theme())
         .title("Synumi Settings")
         .inner_size(590.0, 655.0)
         .min_inner_size(400.0, 430.0)
@@ -891,6 +894,15 @@ pub fn run() {
             if event.state() == ShortcutState::Pressed && app.state::<Settings>().active(binding.id()) { shortcut(app); }
         }).build())
         .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, popup_drag, tray_action, settings_action, settings_window])
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished && app_page(payload.url()) {
+                // A theme can change while a new window is loading.
+                let window = webview.window();
+                let _ = webview.run_on_main_thread(move || {
+                    let _ = window.set_theme(window.state::<Settings>().window_theme());
+                });
+            }
+        })
         .setup(|app| {
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
             app.manage(Host {

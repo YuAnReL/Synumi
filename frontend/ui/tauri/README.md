@@ -10,7 +10,9 @@ The same focused-input connector serves all supported applications. A field must
 
 For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synumi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
 
-Settings opens on **General**. **App** contains the interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+Settings opens on **General**. **App** contains the interface theme, interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+
+Choose **Follow system**, **Light**, or **Dark** under **Interface theme**. Synumi saves the setting immediately and applies it to Settings, the tray menu, the shortcut guide and Review. **Follow system** updates the interface when the Windows app appearance changes. Existing profiles without a saved theme follow the system.
 
 Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.
 

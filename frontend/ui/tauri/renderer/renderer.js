@@ -52,6 +52,7 @@ function render(value) {
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
   review.hidden = guide;
+  review.setAttribute("data-phase", state.phase);
   reviewDrag.hidden = !ready && state.phase !== "refining";
   review.style.maxHeight = ready ? `${state.max_height}px` : "";
   shortcutGuide.hidden = !guide;

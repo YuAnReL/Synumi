@@ -10,6 +10,7 @@
       "../renderer/messages.js",
       "../renderer/i18n.js",
       "../renderer/style.css",
+      "../renderer/dark.css",
       "../renderer/review-rim.png",
       "../renderer/synumi.png",
       "../renderer/tray.html",

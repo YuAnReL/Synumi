@@ -4,12 +4,14 @@ const byId = (id) => document.getElementById(id);
 const invoke = (action, value = null) => window.__TAURI__.core.invoke("settings_action", { action, value });
 const { use: useLanguage, text, languages } = window.synumiLocale;
 const languagePicker = byId("interface-language");
+const themePicker = byId("interface-theme");
 for (const [code, name] of Object.entries(languages)) {
   const option = new Option(name, code);
   option.lang = code;
   languagePicker.append(option);
 }
 let uiLanguage = "system";
+let uiTheme = "system";
 
 function setText(id, value) {
   const element = byId(id);
@@ -24,6 +26,7 @@ function setMessage(id, key) {
 }
 const errorKeys = new Map([
   ["Invalid interface language.", "invalidLanguage"],
+  ["Invalid interface theme.", "invalidTheme"],
   ["Could not save your preferences.", "saveFailed"],
   ["This shortcut is unavailable. Choose another combination.", "shortcutUnavailable"],
   ["Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.", "shortcutInvalid"],
@@ -62,6 +65,31 @@ languagePicker.addEventListener("change", async () => {
     setError("interface-language-status", error);
   } finally {
     languagePicker.disabled = false;
+  }
+});
+
+function renderTheme(preference) {
+  uiTheme = preference;
+  for (const option of themePicker.querySelectorAll("input")) option.checked = option.value === preference;
+}
+
+themePicker.addEventListener("change", async (event) => {
+  const option = event.target;
+  const hadFocus = document.activeElement === option;
+  if (themePicker.disabled) return;
+  themePicker.disabled = true;
+  const status = "interface-theme-status";
+  setMessage(status, "");
+  try {
+    renderTheme(await invoke("theme_set", option.value));
+  } catch (error) {
+    renderTheme(uiTheme);
+    setError(status, error);
+  } finally {
+    themePicker.disabled = false;
+    if (hadFocus && document.activeElement === document.body) {
+      themePicker.querySelector("input:checked")?.focus({ preventScroll: true });
+    }
   }
 });
 const baseUrls = { openai_api: "https://api.openai.com/v1", openrouter: "https://openrouter.ai/api/v1", anthropic: "https://api.anthropic.com/v1" };
@@ -424,6 +452,8 @@ async function initialize() {
   void invoke("general_get").then((value) => {
     renderLanguage(value.ui_language ?? "system");
     languagePicker.disabled = false;
+    renderTheme(value.ui_theme ?? "system");
+    themePicker.disabled = false;
     renderGeneral(value);
   }, (error) => setError("config-status", error)).finally(() => showTab(tab));
   void invoke("startup_get").then(renderStartup, (error) => setError("startup-status", error));

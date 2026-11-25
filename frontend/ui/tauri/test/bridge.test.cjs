@@ -337,7 +337,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -374,8 +374,14 @@ function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
   form.querySelector = () => tabList;
   const controls = new Element();
   controls.querySelector = () => new Element();
+  const theme = byId("interface-theme");
+  const themeOptions = ["system", "light", "dark"].map((value) => Object.assign(new Element(), { value }));
+  theme.querySelectorAll = () => themeOptions;
+  theme.querySelector = () => themeOptions.find((option) => option.checked);
+  theme.disabled = true;
 
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
+    ui_theme: savedTheme,
     refinement: { translate: false, target_language: "en", style: "preserve" } };
   let model = savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
   const window = new EventTarget();
@@ -391,6 +397,11 @@ function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
       general.ui_language = value;
       return value;
     }
+    if (action === "theme_set") {
+      if (value === "light") throw "Could not save your preferences.";
+      general.ui_theme = value;
+      return value;
+    }
     if (action === "model_save") {
       if (modelSaveError) throw modelSaveError;
       model = { revision: "saved", settings: value.settings };
@@ -401,7 +412,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
       startup_get: { available: true }, account_status: {} }[action];
   } } };
   const document = {
-    getElementById: byId, querySelector: () => controls, documentElement: { lang: "en" },
+    getElementById: byId, querySelector: () => controls, documentElement: { lang: "en" }, body: new Element(),
     get activeElement() { return focused; },
     querySelectorAll: (selector) => selector === "[data-i18n]" ?
       [...nodes.values()].filter((node) => node.dataset.i18n) : [],
@@ -413,7 +424,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection } = {}) {
   });
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
-  return { byId, requests, window, document, generalTab, providerTab, tabList, focused: () => focused, settle, submit };
+  return { byId, requests, window, document, generalTab, providerTab, tabList, themeOptions, focused: () => focused, settle, submit };
 }
 
 test("Settings opens on General and saves the active settings tab", async () => {
@@ -646,6 +657,35 @@ test("setting the interface language saves immediately without applying pending 
   await settle();
   assert.equal(requests.at(-1).value.shortcut, "Ctrl+F8");
   assert.equal(requests.at(-1).value.refinement.style, "technical");
+});
+
+test("theme changes save separately, preserve pending edits and restore the saved choice on failure", async () => {
+  const { byId, document, requests, settle, themeOptions } = settingsFixture({ savedTheme: "dark" });
+  const theme = byId("interface-theme");
+  assert.equal(theme.disabled, true);
+  await settle();
+  assert.equal(theme.querySelector("input:checked").value, "dark");
+  byId("refine-style").value = "technical";
+
+  const choose = (value) => {
+    for (const option of themeOptions) option.checked = option.value === value;
+    const target = theme.querySelector("input:checked");
+    theme.dispatchEvent(Object.defineProperty(new Event("change"), "target", { value: target }));
+  };
+  choose("system");
+  assert.equal(theme.disabled, true);
+  await settle();
+  assert.equal(theme.disabled, false);
+  assert.deepEqual(requests.filter(({ action }) => action.endsWith("_save") || action.endsWith("_set")),
+    [{ action: "theme_set", value: "system" }]);
+  assert.equal(theme.querySelector("input:checked").value, "system");
+  assert.equal(byId("refine-style").value, "technical");
+  assert.equal(document.documentElement.lang, "en");
+
+  choose("light");
+  await settle();
+  assert.equal(theme.querySelector("input:checked").value, "system");
+  assert.equal(byId("interface-theme-status").textContent, "Could not save your preferences.");
 });
 
 test("General records a shortcut with keys and commits it only on Save", async () => {

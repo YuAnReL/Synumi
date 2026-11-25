@@ -6,6 +6,7 @@
   <title data-i18n="settingsTitle">Synumi Settings</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="dark.css" media="(prefers-color-scheme: dark)">
 </head>
 <body>
   <main class="card glass-frame settings-card">
@@ -34,6 +35,17 @@
           <section class="settings-section" aria-labelledby="app-title">
             <h2 id="app-title" data-i18n="appSettings">App</h2>
             <div class="settings-group">
+              <div class="settings-row theme-row">
+                <div>
+                  <span id="interface-theme-label" class="theme-label" data-i18n="interfaceTheme">Interface theme</span>
+                  <p id="interface-theme-status" class="muted" role="status"></p>
+                </div>
+                <fieldset id="interface-theme" class="theme-options" aria-labelledby="interface-theme-label" aria-describedby="interface-theme-status" disabled>
+                  <label><input type="radio" name="ui-theme" value="system" checked><span data-i18n="followSystemTheme">Follow system</span></label>
+                  <label><input type="radio" name="ui-theme" value="light"><span data-i18n="lightTheme">Light</span></label>
+                  <label><input type="radio" name="ui-theme" value="dark"><span data-i18n="darkTheme">Dark</span></label>
+                </fieldset>
+              </div>
               <div class="settings-row">
                 <div>
                   <label for="interface-language" data-i18n="interfaceLanguage">Interface language</label>
