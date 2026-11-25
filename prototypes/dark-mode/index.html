@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN" data-preview-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi 界面主题原型</title>
+  <link rel="stylesheet" href="../../frontend/ui/tauri/renderer/style.css">
+  <link rel="stylesheet" href="../../frontend/ui/tauri/renderer/settings.css">
+  <link rel="stylesheet" href="preview.css">
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview-intro">
+      <h1>Synumi 界面主题</h1>
+      <p>在设置中切换主题，查看各个窗口的效果。</p>
+    </header>
+
+    <div class="preview-grid">
+      <article class="card glass-frame settings-card" aria-labelledby="settings-title">
+        <header id="settings-header">
+          <div id="settings-drag">
+            <h2 id="settings-title" class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="24" height="24">Synumi 设置</h2>
+          </div>
+          <div class="preview-window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></div>
+        </header>
+        <div id="configuration">
+          <div class="settings-tabs" role="tablist" aria-label="设置">
+            <button id="general-tab" type="button" role="tab" aria-selected="true" aria-controls="general-panel">常规</button>
+            <button id="provider-tab" type="button" role="tab" aria-selected="false" aria-controls="provider-panel" tabindex="-1">模型服务</button>
+          </div>
+          <div id="settings-content">
+            <div id="general-panel" role="tabpanel" aria-labelledby="general-tab">
+              <section class="settings-section" aria-labelledby="app-settings">
+                <h3 id="app-settings">应用</h3>
+                <div class="settings-group">
+                  <fieldset class="settings-row theme-row" aria-labelledby="theme-title">
+                    <span id="theme-title" class="row-label">界面主题</span>
+                    <div class="theme-options">
+                      <label><input type="radio" name="theme" value="system"><span>跟随系统</span></label>
+                      <label><input type="radio" name="theme" value="light"><span>亮色</span></label>
+                      <label><input type="radio" name="theme" value="dark" checked><span>暗色</span></label>
+                    </div>
+                  </fieldset>
+                  <div class="settings-row">
+                    <span class="row-label">界面语言</span>
+                    <div class="preview-control preview-select">系统语言</div>
+                  </div>
+                  <div class="settings-row toggle-row">
+                    <div>
+                      <span class="row-label">登录时启动 Synumi</span>
+                      <p class="muted">登录 Windows 后在托盘中启动。</p>
+                    </div>
+                    <span class="preview-toggle" aria-label="关闭" role="img"></span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="settings-section" aria-labelledby="refinement-settings">
+                <h3 id="refinement-settings">润色</h3>
+                <div class="settings-group">
+                  <div class="settings-row">
+                    <span class="row-label">润色风格</span>
+                    <div class="preview-control preview-select">保留原语气</div>
+                  </div>
+                  <div class="settings-row toggle-row">
+                    <div>
+                      <span class="row-label">转换为目标语言</span>
+                      <p class="muted">关闭转换时，Synumi 润色英文并保留其他语言。</p>
+                    </div>
+                    <span class="preview-toggle" aria-label="关闭" role="img"></span>
+                  </div>
+                  <div class="settings-row">
+                    <span class="row-label">目标语言</span>
+                    <div class="preview-control preview-select preview-readonly">English</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="settings-section" aria-labelledby="shortcut-settings">
+                <h3 id="shortcut-settings">快捷键</h3>
+                <div class="settings-group settings-row">
+                  <div>
+                    <span class="row-label">键盘快捷键</span>
+                    <p class="muted">选中后按下组合键。</p>
+                  </div>
+                  <kbd id="refinement-shortcut">Ctrl+Alt+R</kbd>
+                </div>
+              </section>
+            </div>
+
+            <div id="provider-panel" role="tabpanel" aria-labelledby="provider-tab" hidden>
+              <section class="settings-section" aria-labelledby="provider-settings">
+                <h3 id="provider-settings">服务商</h3>
+                <div class="settings-group settings-field"><div class="preview-control preview-select">OpenAI 兼容</div></div>
+              </section>
+              <section class="settings-section" aria-labelledby="provider-connection">
+                <h3 id="provider-connection">连接</h3>
+                <div class="settings-group">
+                  <div class="settings-field"><p class="preview-field-label">基础 URL</p><div class="preview-control">https://api.example.com/v1</div></div>
+                  <div class="settings-field"><p class="preview-field-label">API 密钥</p><div class="preview-control">••••••••</div></div>
+                </div>
+              </section>
+              <section class="settings-section" aria-labelledby="provider-model">
+                <h3 id="provider-model">模型</h3>
+                <div class="settings-group settings-field"><div class="preview-control">example-model</div></div>
+              </section>
+              <details class="settings-group settings-disclosure">
+                <summary>高级选项</summary>
+                <div class="settings-row"><span class="row-label">超时（秒）</span><div class="preview-control">60</div></div>
+              </details>
+            </div>
+          </div>
+          <footer class="settings-footer"><span id="settings-save" class="primary">保存常规设置</span></footer>
+        </div>
+      </article>
+
+      <div class="preview-surfaces">
+        <section aria-labelledby="review-preview-title">
+          <div class="surface-heading">
+            <h2 id="review-preview-title">润色浮窗</h2>
+            <select id="preview-review-state" aria-label="润色浮窗状态">
+              <option value="ready">建议就绪</option>
+              <option value="working">正在润色</option>
+              <option value="error">无法获取建议</option>
+            </select>
+          </div>
+          <div id="review" aria-label="润色建议预览">
+            <div id="review-drag" aria-hidden="true"></div>
+            <textarea id="refined" lang="en" aria-label="润色建议示例" rows="2" spellcheck="false">Could you check why loadConfig() fails when .env is missing? For now, please explain only the cause.</textarea>
+            <p id="review-status" role="status" hidden></p>
+            <span id="apply" class="glass-apply" role="img" aria-label="应用润色" title="应用润色（Enter）">
+              <img class="apply-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="28" height="28">
+            </span>
+          </div>
+        </section>
+
+        <section aria-labelledby="guide-preview-title">
+          <div class="surface-heading"><h2 id="guide-preview-title">快捷键指南</h2></div>
+          <div id="shortcut-guide" class="glass-frame">
+            <header class="guide-header">
+              <div id="guide-drag" class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="32" height="32">Synumi</div>
+              <span id="guide-close" aria-hidden="true">×</span>
+            </header>
+            <div class="guide-content">
+              <div class="guide-copy">
+                <h3>从草稿到润色</h3>
+                <ol class="guide-steps"><li>将光标放在输入框中</li><li>按下快捷键</li><li>检查建议后按 Enter 应用</li></ol>
+              </div>
+              <div class="guide-demo">
+                <div class="guide-field" aria-hidden="true"></div>
+                <div class="guide-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>R</kbd></div>
+              </div>
+            </div>
+            <footer class="guide-footer"><span>按 <kbd>Esc</kbd> 关闭</span><span id="guide-done">知道了</span></footer>
+          </div>
+        </section>
+
+        <section aria-labelledby="tray-preview-title">
+          <div class="surface-heading"><h2 id="tray-preview-title">托盘菜单</h2></div>
+          <div class="glass-frame tray-panel">
+            <h3 class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="24" height="24">Synumi</h3>
+            <ul class="tray-actions">
+              <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3m4 1v3m-4 1v3"/></svg>设置…</li>
+              <li><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M4.5 6.5h.1m3.4 0h.1m3.4 0h.1M5 9.5h6"/></svg>如何润色</li>
+              <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H3v10h4m0-5h7m-2.5-2.5L14 8l-2.5 2.5"/></svg>退出</li>
+            </ul>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
