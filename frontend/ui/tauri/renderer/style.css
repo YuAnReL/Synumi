@@ -85,7 +85,8 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 #review-drag {
   position: absolute;
-  inset: 0 var(--apply-width) auto 0;
+  inset: 0 0 auto;
+  clip-path: inset(0 var(--apply-width) 0 0);
   height: var(--review-grip-height);
   display: grid;
   place-items: center;

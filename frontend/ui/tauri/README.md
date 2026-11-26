@@ -2,7 +2,7 @@
 
 The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to access **Refine clipboard**, **Settings**, **How to refine**, and **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. The review takes keyboard focus when the suggestion is ready. Press **Enter**, press **Ctrl+Enter**, or click **Apply refinement** to apply it. Use **Shift+Enter** to add a line break while editing. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
 
-Drag the grip at the top of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
+Drag the grip at the top center of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
 
 The shortcut reads the focused input first. If Synumi cannot read the input, it looks for clipboard text copied in the 15 seconds before the keypress. If no such text is available, it prompts you to copy text and press the shortcut again. The shortcut stays quiet when it verifies that the focused input has no text to refine. Notices close after about four seconds or when you switch away.
 
