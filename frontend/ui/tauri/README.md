@@ -62,7 +62,7 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 & frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe
 ```
 
-With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. When the suggestion appears, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
+With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. Watch the read-only preview grow while the original input keeps focus. The test provider pauses between parts. Set `SYNUMI_MOCK_STREAM_PAUSE_MS` before starting it to make the steps easier to observe. Once the complete suggestion is ready, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
 
 Open [the web input fixture](test/web-inputs.html) in Edge to check browser fields. Apply the sample revision in Plain search, Editable ARIA combo and Datalist autocomplete. Run the ARIA combo with its suggestions open and after pressing **Esc** to close them. The page title should stay unchanged after Apply. For Draft changes on blur, trigger review with the sample draft and verify that `Draft changed in the page.` stays intact as the stale review closes. Read-only, fixed-choice, password, and embedded-button fields should show no applicable review.
 

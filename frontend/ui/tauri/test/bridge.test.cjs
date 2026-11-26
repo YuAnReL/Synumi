@@ -224,6 +224,51 @@ test("ready reviews request their measured height as suggestions grow and shrink
   assert.deepEqual(sizes, [[17, 334], [17, 52]]);
 });
 
+test("streamed suggestions grow before Apply can be used and clear on failure", async () => {
+  const { nodes, render, enter, decisions, edits, measure, sizes } = reviewFixture();
+  await Promise.resolve();
+  const editor = nodes.get("refined");
+  const action = nodes.get("apply");
+  nodes.get("review").getBoundingClientRect = () => ({ height: 100 });
+  const streaming = { id: 17, phase: "refining", max_height: 600, preview: "<draft> I have" };
+  render(streaming);
+  assert.equal(editor.hidden, false);
+  assert.equal(editor.value, streaming.preview);
+  assert.equal(editor.attributes.get("aria-label"), "Refinement preview");
+  assert.equal(editor.readOnly, true);
+  assert.equal(action.disabled, true);
+  action.dispatchEvent(new Event("click"));
+  editor.dispatchEvent(new Event("input"));
+  assert.equal(enter("keydown"), false);
+  assert.deepEqual(decisions, []);
+  assert.deepEqual(edits, []);
+  render({ ...streaming, preview: "<draft> I have a question." });
+  assert.equal(editor.value, "<draft> I have a question.");
+  measure();
+  assert.deepEqual(sizes, [[17, 100]]);
+
+  render({ ...streaming, phase: "ready", refined: "<draft> I have a question." });
+  assert.equal(editor.readOnly, false);
+  assert.equal(action.disabled, false);
+  assert.equal(enter("keyup"), false);
+  assert.deepEqual(decisions, []);
+  enter("keydown");
+  enter("keyup");
+  assert.deepEqual(decisions, [[17, "apply", undefined]]);
+
+  editor.value = "Local edit after validation.";
+  await Promise.resolve();
+  editor.dispatchEvent(new Event("input"));
+  render({ ...streaming, phase: "ready", refined: "An older host snapshot." });
+  assert.equal(editor.value, "Local edit after validation.");
+
+  render({ ...streaming, id: 18 });
+  render({ phase: "setup-error", message_key: "refinementFailed" });
+  assert.equal(editor.hidden, true);
+  assert.equal(editor.value, "");
+  assert.equal(action.disabled, true);
+});
+
 test("Enter applies a ready review on release and Shift+Enter remains available for editing", async () => {
   const { nodes, render, enter, decisions, edits } = reviewFixture();
   await Promise.resolve();

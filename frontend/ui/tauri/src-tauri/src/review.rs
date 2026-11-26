@@ -19,6 +19,7 @@ pub struct Job<S> {
     pub id: u64,
     pub phase: Phase,
     pub snapshot: Option<S>,
+    pub preview: Option<String>,
     pub proposal: Option<String>,
     deadline: Option<Instant>,
 }
@@ -26,6 +27,10 @@ pub struct Job<S> {
 impl<S> Job<S> {
     pub fn expired(&self, now: Instant) -> bool {
         self.deadline.is_some_and(|deadline| now >= deadline)
+    }
+
+    pub fn shows_text(&self) -> bool {
+        matches!(self.phase, Phase::Confirming | Phase::Ready) || self.preview.is_some()
     }
 }
 
@@ -55,6 +60,7 @@ impl<S: Clone> Gate<S> {
             id: self.sequence,
             phase: Phase::Capturing,
             snapshot: None,
+            preview: None,
             proposal: None,
             deadline: None,
         });
@@ -107,7 +113,23 @@ impl<S: Clone> Gate<S> {
             return false;
         }
         job.phase = Phase::Ready;
+        job.preview = None;
         job.proposal = Some(proposal);
+        true
+    }
+
+    pub fn preview(&mut self, id: u64, text: String, now: Instant) -> bool {
+        let Some(job) = self
+            .job
+            .as_mut()
+            .filter(|job| job.id == id && job.phase == Phase::Refining && !job.expired(now))
+        else {
+            return false;
+        };
+        if !valid_draft(&text) {
+            return false;
+        }
+        job.preview = Some(text);
         true
     }
 
@@ -201,6 +223,38 @@ mod tests {
         assert!(!gate.cancel(Some(id)));
         assert!(gate.complete(id));
         assert!(gate.job().is_none());
+    }
+
+    #[test]
+    fn a_preview_cannot_be_applied_edited_or_reused_by_a_later_job() {
+        let mut gate = Gate::new();
+        let now = Instant::now();
+        let first = capture(&mut gate, now);
+        assert!(gate.preview(first, "First partial".into(), now));
+        let job = gate.job().unwrap();
+        assert_eq!(job.preview.as_deref(), Some("First partial"));
+        assert!(job.proposal.is_none());
+        assert!(job.shows_text());
+        assert!(!gate.edit(first, "Attempted edit".into(), now));
+        assert_eq!(gate.claim(first, Some("Attempted Apply".into()), now), None);
+        assert!(gate.cancel(Some(first)));
+
+        let next = capture(&mut gate, now);
+        assert!(!gate.preview(first, "Late partial".into(), now));
+        assert!(!gate.preview(
+            next,
+            "Expired partial".into(),
+            now + Duration::from_secs(301)
+        ));
+        assert!(gate.job().unwrap().preview.is_none());
+        assert!(gate.preview(next, "Current partial".into(), now));
+        assert!(gate.suggest(next, "Validated suggestion".into(), now));
+        assert!(!gate.preview(next, "Late submission".into(), now));
+        assert!(gate.job().unwrap().preview.is_none());
+        assert_eq!(
+            gate.claim(next, None, now),
+            Some(("original input identity", "Validated suggestion".into()))
+        );
     }
 
     #[test]

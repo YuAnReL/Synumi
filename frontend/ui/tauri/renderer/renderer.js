@@ -19,18 +19,22 @@ if (CSS.supports("backdrop-filter", "url(#review-rim-lens)")) {
   void rim.decode().then(() => apply.setAttribute("data-lens-ready", ""), () => {});
 }
 
-function hasTextPanel(phase) {
+function canDecide(phase) {
   return phase === "ready" || phase === "confirming";
+}
+
+function showsText(value) {
+  return canDecide(value.phase) || (value.phase === "refining" && Boolean(value.preview));
 }
 
 function updateEditor() {
   const ready = state.phase === "ready";
-  apply.disabled = !hasTextPanel(state.phase) || pending || !editor.value.trim();
+  apply.disabled = !canDecide(state.phase) || pending || !editor.value.trim();
   editor.readOnly = !ready || pending;
 }
 
 new ResizeObserver(() => {
-  if (hasTextPanel(state.phase)) {
+  if (showsText(state)) {
     void api.resize(state.id, Math.ceil(review.getBoundingClientRect().height)).catch(() => {});
   }
 }).observe(review);
@@ -51,13 +55,30 @@ editor.addEventListener("input", () => {
 
 function render(value) {
   useLanguage(value.ui_language ?? "system");
+  if (state.phase === "refining" && value.phase === "refining" &&
+      state.id === value.id && state.preview && value.preview &&
+      state.ui_language === value.ui_language && state.max_height === value.max_height) {
+    if (editor.value !== value.preview) {
+      editor.value = value.preview;
+      editor.scrollTop = editor.scrollHeight;
+    }
+    state = value;
+    return;
+  }
+  if (state.phase === "ready" && value.phase === "ready" &&
+      state.id === value.id && state.ui_language === value.ui_language) {
+    state = editedSinceRender ? { ...value, refined: acceptedText, unchanged: acceptedText === value.original } : value;
+    review.style.maxHeight = `${state.max_height}px`;
+    return;
+  }
   const enteringGuide = value.phase === "welcome" && state.phase !== "welcome";
   if (value.id !== state.id || value.phase !== state.phase) enterReviewId = undefined;
   state = value; pending = false;
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
   const confirming = state.phase === "confirming";
-  const showText = hasTextPanel(state.phase);
+  const streaming = state.phase === "refining" && Boolean(state.preview);
+  const showText = showsText(state);
   review.hidden = guide;
   review.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : "review"));
   review.setAttribute("data-phase", state.phase);
@@ -79,12 +100,12 @@ function render(value) {
     if (enteringGuide) shortcutGuide.focus({ preventScroll: true });
   }
   editor.hidden = !showText;
-  editor.value = confirming ? state.original : ready ? state.refined || "" : "";
-  editor.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : "editRefinement"));
-  editor.setAttribute("placeholder", confirming || state.copy_only ? "" : text("enterText"));
+  editor.value = confirming ? state.original : ready ? state.refined || "" : streaming ? state.preview : "";
+  editor.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : streaming ? "streamingPreview" : "editRefinement"));
+  editor.setAttribute("placeholder", confirming || streaming || state.copy_only ? "" : text("enterText"));
   acceptedText = editor.value; editedSinceRender = false;
-  const help = text(confirming ? "clipboardConfirmHelp" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
-  byId("edit-status").textContent = confirming || (ready && state.copy_only) ? help : "";
+  const help = text(streaming ? "refining" : confirming ? "clipboardConfirmHelp" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
+  byId("edit-status").textContent = streaming || confirming || (ready && state.copy_only) ? help : "";
   byId("review-help").textContent = help;
   const actionLabel = text(confirming ? "refineClipboard" : state.copy_only ? "copySuggestion" : "apply");
   clipboardAction.hidden = !state.clipboard;
@@ -97,11 +118,11 @@ function render(value) {
   status.hidden = showText;
   status.textContent = showText ? "" : text(state.message_key ?? phaseMessages[state.phase]) || state.message || "";
   updateEditor();
-  if (showText) editor.focus({ preventScroll: true });
+  if (canDecide(state.phase)) editor.focus({ preventScroll: true });
 }
 
 async function finishReview() {
-  if (pending || !hasTextPanel(state.phase) || !state.id || !editor.value.trim()) return;
+  if (pending || !canDecide(state.phase) || !state.id || !editor.value.trim()) return;
   const id = state.id;
   pending = true; updateEditor();
   try {
@@ -147,7 +168,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     void api.dismiss();
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.altKey && hasTextPanel(state.phase)) {
+  if (event.key === "Enter" && !event.shiftKey && !event.altKey && canDecide(state.phase)) {
     event.preventDefault();
     if (!event.repeat && !apply.disabled) enterReviewId = state.id;
   }
@@ -163,6 +184,6 @@ document.addEventListener("keyup", (event) => {
 });
 api.onState(render);
 api.onWorkArea(({ id, max_height }) => {
-  if (hasTextPanel(state.phase) && state.id === id) review.style.maxHeight = `${max_height}px`;
+  if (showsText(state) && state.id === id) review.style.maxHeight = `${max_height}px`;
 });
 void api.state().then(render);

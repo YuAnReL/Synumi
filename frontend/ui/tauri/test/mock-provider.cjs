@@ -2,6 +2,8 @@
 
 // Synthetic API for the preview. Uses a loopback socket and never logs requests.
 const http = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
+const pause = Number(process.env.SYNUMI_MOCK_STREAM_PAUSE_MS ?? 200);
 
 const server = http.createServer(async (request, response) => {
   if (request.method !== "POST" || request.url !== "/v1/chat/completions" ||
@@ -19,12 +21,21 @@ const server = http.createServer(async (request, response) => {
     }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const { draft } = JSON.parse(body.messages[1].content);
-    if (typeof draft !== "string") throw new Error();
-    const result = { choices: [{ finish_reason: "stop", message: { role: "assistant",
-      content: JSON.stringify({ refined_text: draft.replace("I has", "I have") }) } }] };
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(result));
+    if (typeof draft !== "string" || body.stream !== true) throw new Error();
+    const raw = Array.from(JSON.stringify({ refined_text: draft.replace("I has", "I have") }));
+    const split = Math.min(raw.length - 2, 23);
+    const event = (content, finish_reason = null) => `data: ${JSON.stringify({
+      choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason }],
+    })}\n\n`;
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.write(event(raw.slice(0, split).join("")));
+    await delay(pause);
+    response.write(event(raw.slice(split).join("")));
+    await delay(pause);
+    response.end(event("", "stop") + "data: [DONE]\n\n");
   } catch {
-    response.writeHead(400).end();
+    if (response.headersSent) response.destroy();
+    else response.writeHead(400).end();
   }
 });
 

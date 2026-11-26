@@ -257,7 +257,12 @@ impl Workers {
         Ok(())
     }
 
-    pub async fn refine(&self, text: &str, options: Value) -> Result<String, Failure> {
+    pub async fn refine(
+        &self,
+        text: &str,
+        options: Value,
+        on_preview: impl FnMut(String) + Send,
+    ) -> Result<String, Failure> {
         let (settings, secret) = {
             let _guard = self.settings_lock.try_lock().map_err(|_| Failure::Setup)?;
             let settings = self
@@ -285,7 +290,7 @@ impl Workers {
         };
         let result = self
             .client
-            .refine(&settings, secret.as_deref(), text, &options)
+            .refine_streaming(&settings, secret.as_deref(), text, &options, on_preview)
             .await
             .map_err(|_| Failure::Model)?;
         if !valid_draft(&result) {

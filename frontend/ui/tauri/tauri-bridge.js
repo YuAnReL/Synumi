@@ -5,12 +5,22 @@
   const { core: { invoke }, event: { listen } } = window.__TAURI__;
   let listener, workAreaListener;
   let updates = Promise.resolve();
+  let queued = false;
   const subscription = listen("review-changed", () => {
-    updates = updates.then(() => invoke("review_state")).then((state) => listener?.(state)).catch(() => {});
+    if (queued) return;
+    queued = true;
+    updates = updates.then(async () => {
+      queued = false;
+      listener?.(await invoke("review_state"));
+    }).catch(() => {});
   });
   const workAreaSubscription = listen("review-work-area-changed", ({ payload }) => workAreaListener?.(payload));
   window.companion = Object.freeze({
-    state: () => Promise.all([subscription, workAreaSubscription]).then(() => invoke("review_state")),
+    state: () => Promise.all([subscription, workAreaSubscription]).then(() => {
+      const initial = updates.then(() => invoke("review_state"));
+      updates = initial.catch(() => {});
+      return initial;
+    }),
     decide: (id, action, text) => invoke("review_decision", { id, action, text }),
     edit: (id, text) => invoke("review_edit", { id, text }),
     resize: (id, height) => invoke("review_resize", { id, height }),

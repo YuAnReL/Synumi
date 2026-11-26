@@ -1,9 +1,14 @@
 use crate::{refinement, valid_key, Refinement, Settings};
 use reqwest::{header::CONTENT_TYPE, Response};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, env, time::Duration};
+use std::{
+    collections::BTreeMap,
+    env,
+    time::{Duration, Instant},
+};
 
 const LIMIT: usize = 2 * 1024 * 1024;
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -42,6 +47,18 @@ impl Client {
         draft: &str,
         options: &Value,
     ) -> Result<String, Error> {
+        self.refine_streaming(settings, secret, draft, options, |_| {})
+            .await
+    }
+
+    pub async fn refine_streaming(
+        &self,
+        settings: &Settings,
+        secret: Option<&str>,
+        draft: &str,
+        options: &Value,
+        mut on_preview: impl FnMut(String) + Send,
+    ) -> Result<String, Error> {
         let draft = Refinement::prepare(draft, options).ok_or(Error::InvalidDraft)?;
         let account = settings.provider == "openai_chatgpt";
         let environment_key = if !account && settings.credential_id.is_empty() && secret.is_none() {
@@ -54,7 +71,28 @@ impl Client {
             .filter(|key| valid_key(key))
             .ok_or(Error::Authorization)?;
         let budget = Duration::from_secs(settings.timeout);
-        tokio::time::timeout(budget, self.send(settings, key, &draft))
+        let mut partial = String::new();
+        let mut shown = String::new();
+        let mut last_update: Option<Instant> = None;
+        let mut on_text = |delta: &str| {
+            if delta.is_empty() {
+                return;
+            }
+            partial.push_str(delta);
+            let now = Instant::now();
+            if last_update.is_some_and(|last| now - last < PREVIEW_INTERVAL) {
+                return;
+            }
+            let preview = draft.preview(&partial);
+            if preview.is_some() || partial.len() > 256 {
+                last_update = Some(now);
+            }
+            if let Some(preview) = preview.filter(|preview| *preview != shown) {
+                shown.clone_from(&preview);
+                on_preview(preview);
+            }
+        };
+        tokio::time::timeout(budget, self.send(settings, key, &draft, &mut on_text))
             .await
             .map_err(|_| Error::Timeout)?
             .and_then(|value| draft.finish(value).ok_or(Error::Output))
@@ -65,19 +103,19 @@ impl Client {
         settings: &Settings,
         key: &str,
         draft: &Refinement<'_>,
+        on_text: &mut impl FnMut(&str),
     ) -> Result<Value, Error> {
         let (endpoint, payload) = request(settings, draft);
-        let account = settings.provider == "openai_chatgpt";
         let mut request = self
             .0
             .post(endpoint)
             .header(CONTENT_TYPE, "application/json")
             .header(
                 "Accept",
-                if account {
+                if settings.provider == "openai_chatgpt" {
                     "text/event-stream"
                 } else {
-                    "application/json"
+                    "text/event-stream, application/json"
                 },
             )
             .body(payload.to_string());
@@ -99,29 +137,27 @@ impl Client {
             500..=599 => return Err(Error::ServiceUnavailable),
             _ => return Err(Error::Request),
         }
-        read_provider_response(response, &settings.provider).await
+        read_provider_response(response, &settings.provider, on_text).await
     }
 }
 
-async fn read_provider_response(response: Response, provider: &str) -> Result<Value, Error> {
+async fn read_provider_response(
+    response: Response,
+    provider: &str,
+    on_text: &mut impl FnMut(&str),
+) -> Result<Value, Error> {
     let content_type_header = response.headers().get(CONTENT_TYPE);
     let content_type = content_type_header
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(|value| value.trim().to_ascii_lowercase());
-    if provider == "openai_chatgpt" {
-        if content_type_header.is_some()
-            && !matches!(
-                content_type.as_deref(),
-                Some("text/event-stream" | "text/plain")
-            )
-        {
-            return Err(Error::Output);
-        }
-        // When the header is absent, the SSE parser still requires a completed response.
-        return read_event_stream(response).await;
+    if content_type.as_deref() == Some("text/event-stream")
+        || (provider == "openai_chatgpt"
+            && (content_type_header.is_none() || content_type.as_deref() == Some("text/plain")))
+    {
+        return read_event_stream(response, provider, on_text).await;
     }
-    if content_type.as_deref() != Some("application/json") {
+    if provider == "openai_chatgpt" || content_type.as_deref() != Some("application/json") {
         return Err(Error::Output);
     }
     let result = read_json(response).await?;
@@ -140,7 +176,7 @@ fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
             let mut format = schema;
             format["type"] = json!("json_schema");
             let mut payload = json!({"model":model,"instructions":instructions,"input":[user],
-                "store":false,"stream":account,"text":{"format":format}});
+                "store":false,"stream":true,"text":{"format":format}});
             if account {
                 payload["reasoning"] =
                     json!({"effort":settings.effort.as_deref().unwrap_or("none")});
@@ -180,7 +216,7 @@ fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
             ("/chat/completions", payload)
         }
     };
-    payload["stream"] = json!(false);
+    payload["stream"] = json!(true);
     (format!("{}{path}", settings.base_url), payload)
 }
 
@@ -293,26 +329,14 @@ struct EventStream {
     response_id: Option<String>,
     added: BTreeMap<u64, (String, String, Value)>,
     done: BTreeMap<u64, Value>,
-    data: Vec<String>,
 }
 
 impl EventStream {
-    fn line(&mut self, line: &[u8]) -> Result<Option<Value>, Error> {
-        let line = std::str::from_utf8(line)
-            .map_err(|_| Error::Output)?
-            .trim_end_matches(['\r', '\n']);
-        if let Some(data) = line.strip_prefix("data:") {
-            self.data.push(data.trim_start_matches(' ').to_owned());
-        } else if line.is_empty() && !self.data.is_empty() {
-            let event: Value =
-                serde_json::from_str(&self.data.join("\n")).map_err(|_| Error::Output)?;
-            self.data.clear();
-            return self.event(event);
-        }
-        Ok(None)
-    }
-
-    fn event(&mut self, event: Value) -> Result<Option<Value>, Error> {
+    fn event(
+        &mut self,
+        event: Value,
+        on_text: &mut impl FnMut(&str),
+    ) -> Result<Option<Value>, Error> {
         if !event.is_object() {
             return Err(Error::Output);
         }
@@ -356,9 +380,25 @@ impl EventStream {
             Some("response.completed") => {
                 return self.complete(event["response"].clone()).map(Some)
             }
-            Some("error" | "response.failed" | "response.incomplete") => {
-                return Err(Error::Request)
+            Some("response.output_text.delta") => {
+                // Some gateways relay only the authoritative completed message.
+                // A delta needs a known assistant item before it can affect the preview.
+                if let Some(index) = event["output_index"].as_u64() {
+                    if self.added.get(&index).is_some_and(|(id, kind, _)| {
+                        kind == "message" && event["item_id"] == id.as_str()
+                    }) && !self.done.contains_key(&index)
+                    {
+                        on_text(event["delta"].as_str().ok_or(Error::Output)?);
+                    }
+                }
             }
+            Some(
+                "error"
+                | "response.failed"
+                | "response.incomplete"
+                | "response.refusal.delta"
+                | "response.refusal.done",
+            ) => return Err(Error::Request),
             _ => {}
         }
         Ok(None)
@@ -391,18 +431,206 @@ impl EventStream {
     }
 }
 
-async fn read_event_stream(mut response: Response) -> Result<Value, Error> {
-    let mut stream = EventStream::default();
+#[derive(Default)]
+struct ChatStream {
+    text: String,
+    stopped: bool,
+}
+
+impl ChatStream {
+    fn event(&mut self, event: Value, on_text: &mut impl FnMut(&str)) -> Result<(), Error> {
+        if truthy(&event["error"]) {
+            return Err(Error::Request);
+        }
+        let choices = event["choices"].as_array().ok_or(Error::Output)?;
+        if choices.is_empty() {
+            return Ok(());
+        }
+        let [choice] = choices.as_slice() else {
+            return Err(Error::Output);
+        };
+        let delta = &choice["delta"];
+        if choice["index"].as_u64() != Some(0)
+            || truthy(&choice["error"])
+            || !delta.is_object()
+            || (!delta["role"].is_null() && delta["role"] != "assistant")
+            || ["refusal", "tool_calls", "function_call", "audio"]
+                .iter()
+                .any(|field| truthy(&delta[*field]))
+        {
+            return Err(Error::Output);
+        }
+        let text = match &delta["content"] {
+            Value::Null => "",
+            Value::String(text) => text,
+            _ => return Err(Error::Output),
+        };
+        let reason = &choice["finish_reason"];
+        if self.stopped {
+            // OpenRouter repeats the finish reason on its final usage frame.
+            return (reason == "stop" && text.is_empty() && event["usage"].is_object())
+                .then_some(())
+                .ok_or(Error::Output);
+        }
+        if !reason.is_null() && reason != "stop" {
+            return Err(Error::Output);
+        }
+        self.stopped = reason == "stop";
+        self.text.push_str(text);
+        on_text(text);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct MessagesStream {
+    started: bool,
+    block: Option<u64>,
+    next_index: u64,
+    stopped: bool,
+    text: String,
+}
+
+impl MessagesStream {
+    fn event(
+        &mut self,
+        event: Value,
+        on_text: &mut impl FnMut(&str),
+    ) -> Result<Option<Value>, Error> {
+        let kind = event["type"].as_str().ok_or(Error::Output)?;
+        let index = event["index"].as_u64();
+        match kind {
+            "error" => return Err(Error::Request),
+            "message_start" if !self.started => {
+                let message = &event["message"];
+                if message["type"] != "message"
+                    || message["role"] != "assistant"
+                    || !message["stop_reason"].is_null()
+                    || !message["content"].as_array().is_some_and(Vec::is_empty)
+                {
+                    return Err(Error::Output);
+                }
+                self.started = true;
+            }
+            "content_block_start"
+                if self.started
+                    && !self.stopped
+                    && self.block.is_none()
+                    && index == Some(self.next_index)
+                    && event["content_block"]["type"] == "text" =>
+            {
+                self.block = index;
+                let text = event["content_block"]["text"]
+                    .as_str()
+                    .ok_or(Error::Output)?;
+                self.text.push_str(text);
+                on_text(text);
+            }
+            "content_block_delta"
+                if self.block.is_some()
+                    && self.block == index
+                    && event["delta"]["type"] == "text_delta" =>
+            {
+                let text = event["delta"]["text"].as_str().ok_or(Error::Output)?;
+                self.text.push_str(text);
+                on_text(text);
+            }
+            "content_block_stop" if self.block.is_some() && self.block == index => {
+                self.block = None;
+                self.next_index += 1;
+            }
+            "message_delta" if self.started && self.block.is_none() && !self.stopped => {
+                let delta = &event["delta"];
+                if !delta.is_object() || truthy(&delta["stop_details"]) {
+                    return Err(Error::Output);
+                }
+                if !delta["stop_reason"].is_null() {
+                    if delta["stop_reason"] != "end_turn" {
+                        return Err(Error::Output);
+                    }
+                    self.stopped = true;
+                }
+            }
+            "message_stop" if self.stopped => {
+                return serde_json::from_str(&self.text)
+                    .map(Some)
+                    .map_err(|_| Error::Output);
+            }
+            "message_start"
+            | "content_block_start"
+            | "content_block_delta"
+            | "content_block_stop"
+            | "message_delta"
+            | "message_stop" => return Err(Error::Output),
+            _ => {} // The Messages protocol allows new event types and ping frames.
+        }
+        Ok(None)
+    }
+}
+
+enum ProviderStream {
+    Responses(EventStream),
+    Messages(MessagesStream),
+    Chat(ChatStream),
+}
+
+impl ProviderStream {
+    fn event(
+        &mut self,
+        data: &str,
+        on_text: &mut impl FnMut(&str),
+    ) -> Result<Option<Value>, Error> {
+        if let Self::Chat(stream) = self {
+            if data == "[DONE]" {
+                if !stream.stopped {
+                    return Err(Error::Output);
+                }
+                return serde_json::from_str(&stream.text)
+                    .map(Some)
+                    .map_err(|_| Error::Output);
+            }
+        }
+        let event = serde_json::from_str(data).map_err(|_| Error::Output)?;
+        match self {
+            Self::Responses(stream) => stream.event(event, on_text),
+            Self::Messages(stream) => stream.event(event, on_text),
+            Self::Chat(stream) => stream.event(event, on_text).map(|()| None),
+        }
+    }
+}
+
+async fn read_event_stream(
+    mut response: Response,
+    provider: &str,
+    on_text: &mut impl FnMut(&str),
+) -> Result<Value, Error> {
+    let mut stream = match provider {
+        "openai_chatgpt" | "openai_api" => ProviderStream::Responses(EventStream::default()),
+        "anthropic" => ProviderStream::Messages(MessagesStream::default()),
+        _ => ProviderStream::Chat(ChatStream::default()),
+    };
     let mut total = 0;
     let mut partial = Vec::new();
+    let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(request_error)? {
         for segment in chunk.split_inclusive(|byte| *byte == b'\n') {
             check_size(total, segment.len())?;
             total += segment.len();
             partial.extend_from_slice(segment);
             if segment.ends_with(b"\n") {
-                if let Some(result) = stream.line(&partial)? {
-                    return Ok(result);
+                let line = std::str::from_utf8(&partial)
+                    .map_err(|_| Error::Output)?
+                    .trim_end_matches(['\r', '\n']);
+                if let Some(value) = line.strip_prefix("data:") {
+                    data.push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+                } else if line.is_empty() && !data.is_empty() {
+                    let frame = data.join("\n");
+                    if !frame.trim().is_empty() {
+                        if let Some(result) = stream.event(&frame, on_text)? {
+                            return Ok(result);
+                        }
+                    }
+                    data.clear();
                 }
                 partial.clear();
             }
@@ -487,6 +715,120 @@ mod tests {
                "content":[{"type":"output_text","text":json!({"refined_text":text}).to_string()}]})
     }
 
+    fn sse(events: &[Value]) -> String {
+        events
+            .iter()
+            .map(|event| format!("data: {event}\r\n\r\n"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn every_provider_delivers_text_before_its_terminal_event() {
+        const FIRST: &str = r#"{"refined_text":"I have"#;
+        const LAST: &str = r#" a question."}"#;
+        let item = response_item("I have a question.");
+        let responses = (
+            sse(&[
+                json!({"type":"response.created","response":{"id":"resp","output":[]}}),
+                json!({"type":"response.output_item.added","output_index":0,"item":item}),
+                json!({"type":"response.output_text.delta","output_index":0,"item_id":"msg","delta":FIRST}),
+            ]),
+            sse(&[
+                json!({"type":"response.output_text.delta","output_index":0,"item_id":"msg","delta":LAST}),
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                json!({"type":"response.completed","response":{"id":"resp","status":"completed","output":[]}}),
+            ]),
+        );
+        let chat = (
+            sse(&[
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}),
+                json!({"choices":[{"index":0,"delta":{"reasoning":"private reasoning"}}]}),
+                json!({"choices":[{"index":0,"delta":{"content":FIRST}}]}),
+            ]),
+            sse(&[
+                json!({"choices":[{"index":0,"delta":{"content":LAST},"finish_reason":"stop"}]}),
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{}}),
+            ]) + "data: [DONE]\r\n\r\n",
+        );
+        let messages = (
+            sse(&[
+                json!({"type":"message_start","message":{"type":"message","role":"assistant","content":[]}}),
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":FIRST}}),
+            ]),
+            sse(&[
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":LAST}}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+                json!({"type":"message_stop"}),
+            ]),
+        );
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (provider, (first, last)) in [
+            ("openai_chatgpt", responses.clone()),
+            ("openai_api", responses),
+            ("openrouter", chat.clone()),
+            ("openai_compatible", chat),
+            ("anthropic", messages),
+        ] {
+            let (ack, preview_arrived) = mpsc::channel();
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n: queued\r\n\r\n{first}").unwrap();
+                preview_arrived
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap();
+                conn.write_all(last.as_bytes()).unwrap();
+            });
+            let response = client.get(base).send().await.unwrap();
+            let mut raw = String::new();
+            let result = read_provider_response(response, provider, &mut |text| {
+                if text == FIRST {
+                    ack.send(()).unwrap();
+                }
+                raw.push_str(text);
+            })
+            .await;
+            worker.join().unwrap();
+            assert_eq!(
+                result,
+                Ok(json!({"refined_text":"I have a question."})),
+                "{provider}"
+            );
+            assert_eq!(raw, format!("{FIRST}{LAST}"), "{provider}");
+        }
+    }
+
+    #[test]
+    fn chat_and_messages_reject_non_successful_stream_endings() {
+        let mut chat = ProviderStream::Chat(ChatStream::default());
+        let mut no_preview = |_: &str| {};
+        assert_eq!(chat.event("[DONE]", &mut no_preview), Err(Error::Output));
+        assert_eq!(
+            chat.event(
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#,
+                &mut no_preview
+            ),
+            Err(Error::Output)
+        );
+        assert_eq!(
+            chat.event(r#"{"error":{"code":502},"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}"#, &mut no_preview),
+            Err(Error::Request)
+        );
+        let mut messages = ProviderStream::Messages(MessagesStream::default());
+        assert_eq!(
+            messages.event(r#"{"type":"message_stop"}"#, &mut no_preview),
+            Err(Error::Output)
+        );
+        assert_eq!(
+            messages.event(
+                r#"{"type":"error","error":{"type":"overloaded_error"}}"#,
+                &mut no_preview
+            ),
+            Err(Error::Request)
+        );
+    }
+
     #[test]
     fn preserves_provider_protocols_without_including_credentials_in_payloads() {
         let draft = Refinement::prepare("I has \x60file.txt\x60.", &Value::Null).unwrap();
@@ -506,7 +848,7 @@ mod tests {
             let settings = Settings::parse(&input).unwrap();
             let (endpoint, payload) = request(&settings, &draft);
             assert!(endpoint.ends_with(path));
-            assert_eq!(payload["stream"], provider == "openai_chatgpt");
+            assert_eq!(payload["stream"], true);
             let message = payload.pointer(user).unwrap();
             let wrapped: Value =
                 serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
@@ -546,16 +888,17 @@ mod tests {
         let added = json!({"type":"response.output_item.added","output_index":0,"item":item});
         let done = json!({"type":"response.output_item.done","output_index":0,"item":item});
         let complete = json!({"type":"response.completed","response":{"id":"resp","status":"completed","output":[]}});
-        assert_eq!(stream.event(created), Ok(None));
-        assert_eq!(stream.event(added), Ok(None));
-        assert_eq!(stream.event(complete.clone()), Err(Error::Output));
-        assert_eq!(stream.event(done.clone()), Ok(None));
-        assert_eq!(stream.event(done), Err(Error::Output));
+        let mut event = |value| stream.event(value, &mut |_| {});
+        assert_eq!(event(created), Ok(None));
+        assert_eq!(event(added), Ok(None));
+        assert_eq!(event(complete.clone()), Err(Error::Output));
+        assert_eq!(event(done.clone()), Ok(None));
+        assert_eq!(event(done), Err(Error::Output));
         let mut wrong = complete.clone();
         wrong["response"]["id"] = json!("different");
-        assert_eq!(stream.event(wrong), Err(Error::Output));
+        assert_eq!(event(wrong), Err(Error::Output));
         assert_eq!(
-            stream.event(complete),
+            event(complete),
             Ok(Some(json!({"refined_text":"Synthetic draft."})))
         );
     }
@@ -656,6 +999,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_preview_does_not_become_a_result_without_the_done_frame() {
+        let client = Client(Client::builder().no_proxy().build().unwrap());
+        for completed in [true, false] {
+            let (ack, preview_arrived) = mpsc::channel();
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let (headers, body) = read_request(&mut conn);
+                assert!(headers
+                    .to_ascii_lowercase()
+                    .contains("accept: text/event-stream"));
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["stream"], true);
+                let wrapped: Value =
+                    serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let draft = wrapped["draft"].as_str().unwrap();
+                let tail = draft.strip_prefix("I has").unwrap();
+                let raw = json!({"refined_text":format!("I have{tail}")}).to_string();
+                let (first, last) = raw.split_at(raw.find("I have").unwrap() + "I have".len());
+                let first = sse(&[json!({"choices":[{"index":0,"delta":{"content":first}}]})]);
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{first}").unwrap();
+                preview_arrived
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap();
+                let end = sse(&[
+                    json!({"choices":[{"index":0,"delta":{"content":last},"finish_reason":"stop"}]}),
+                ]);
+                conn.write_all(end.as_bytes()).unwrap();
+                if completed {
+                    conn.write_all(b"data: [DONE]\r\n\r\n").unwrap();
+                }
+            });
+            let mut first = true;
+            let result = client
+                .refine_streaming(
+                    &compatible_settings(&base, 3),
+                    Some("synthetic"),
+                    "I has \x60file.txt\x60.",
+                    &Value::Null,
+                    |preview| {
+                        if first {
+                            assert_eq!(preview, "I have");
+                            ack.send(()).unwrap();
+                            first = false;
+                        }
+                    },
+                )
+                .await;
+            worker.join().unwrap();
+            if completed {
+                assert_eq!(result, Ok("I have \x60file.txt\x60.".into()));
+            } else {
+                assert_eq!(result, Err(Error::Output));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn chatgpt_without_content_type_requires_a_complete_sse_response() {
         let draft = Refinement::prepare("I has `file.txt`.", &Value::Null).unwrap();
         let revision = draft.masked.replace("I has", "I have");
@@ -717,7 +1116,7 @@ mod tests {
                 write!(conn, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             });
             let response = client.get(base).send().await.unwrap();
-            let result = read_provider_response(response, "openai_chatgpt")
+            let result = read_provider_response(response, "openai_chatgpt", &mut |_| {})
                 .await
                 .and_then(|value| draft.finish(value).ok_or(Error::Output));
             worker.join().unwrap();
@@ -749,7 +1148,7 @@ mod tests {
             .unwrap();
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            read_provider_response(response, "openai_chatgpt"),
+            read_provider_response(response, "openai_chatgpt", &mut |_| {}),
         )
         .await;
         release.send(()).unwrap();

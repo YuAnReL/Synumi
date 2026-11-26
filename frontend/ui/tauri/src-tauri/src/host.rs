@@ -129,7 +129,7 @@ impl Review {
                     Draft::Input(snapshot) => (&snapshot.text, false, snapshot.copy_only),
                     Draft::Clipboard(text) => (text, true, true),
                 };
-                return json!({"id":job.id, "phase":phase, "original":original, "refined":job.proposal,
+                return json!({"id":job.id, "phase":phase, "original":original, "refined":job.proposal, "preview":job.preview,
                     "clipboard":clipboard, "copy_only":copy_only,
                     "unchanged":job.proposal.as_deref() == Some(original.as_str())});
             }
@@ -324,7 +324,7 @@ fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 let host = window.state::<Host>();
                 let review = host.review.lock().unwrap();
                 review.gate.job().filter(|job| {
-                    matches!(job.phase, Phase::Confirming | Phase::Ready) && review.dragged_id == Some(job.id)
+                    job.shows_text() && review.dragged_id == Some(job.id)
                 })
                     .map(|job| job.id)
             };
@@ -533,7 +533,7 @@ fn refresh(app: &AppHandle) {
                 draft_problem,
                 job.filter(|job| job.phase == Phase::Ready).map(|job| job.id),
                 clipboard,
-                clipboard && !job.is_some_and(|job| matches!(job.phase, Phase::Confirming | Phase::Ready)),
+                clipboard && !job.is_some_and(|job| job.shows_text()),
             )
         };
         if !show || original.is_some_and(|target| !original_or_review_has_focus(&app, target)) {
@@ -701,6 +701,14 @@ async fn while_live<T>(
     None
 }
 
+fn publish_preview(app: &AppHandle, id: u64, target: Option<isize>, text: String) {
+    if live(app, id, target)
+        && app.state::<Host>().review.lock().unwrap().gate.preview(id, text, Instant::now())
+    {
+        let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
+    }
+}
+
 async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
     let host = app.state::<Host>();
     let Ok(ordered) = host.tray.try_lock() else { return; };
@@ -760,7 +768,9 @@ fn confirm_clipboard(app: &AppHandle, id: u64) -> bool {
         let host = app.state::<Host>();
         let result = while_live(&app, id, Some(target), async {
             let workers = host.workers.as_ref().map_err(|error| *error)?;
-            workers.refine(&text, app.state::<Settings>().options()).await
+            workers.refine(&text, app.state::<Settings>().options(), |preview| {
+                publish_preview(&app, id, Some(target), preview);
+            }).await
         }).await;
         match result {
             Some(Ok(proposal)) => {
@@ -799,7 +809,10 @@ async fn capture_and_refine(app: &AppHandle, id: u64, original: isize) -> Result
     }
     refresh(app);
     let options = app.state::<Settings>().options();
-    let Some(proposal) = while_live(app, id, target, workers.refine(&snapshot.text, options)).await else {
+    let refinement = workers.refine(&snapshot.text, options, |preview| {
+        publish_preview(app, id, target, preview);
+    });
+    let Some(proposal) = while_live(app, id, target, refinement).await else {
         return Ok(());
     };
     let proposal = proposal?;
@@ -917,7 +930,7 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
             .and_then(|snapshot| snapshot.bounds);
         (review.view(&shortcut), bounds)
     };
-    if matches!(view["phase"].as_str(), Some("ready" | "confirming")) {
+    if matches!(view["phase"].as_str(), Some("ready" | "confirming")) || view["preview"].is_string() {
         let max_height = popup_monitor(&window, bounds)
             .map_or(REVIEW_HEIGHT as u32, |(monitor, _)| max_review_height(&monitor));
         view["max_height"] = json!(max_height);
@@ -942,7 +955,7 @@ async fn review_resize(
     let (bounds, placement) = {
         let review = host.review.lock().unwrap();
         let Some(job) = review.gate.job().filter(|job| {
-            job.id == id && matches!(job.phase, Phase::Ready | Phase::Confirming)
+            job.id == id && job.shows_text()
                 && !job.expired(Instant::now())
         }) else {
             return Ok(false);

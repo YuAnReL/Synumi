@@ -34,6 +34,45 @@ fn whitespace(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+fn partial_refined_text(mut json: &str) -> Option<String> {
+    let json_space = [' ', '\r', '\n', '\t'];
+    for prefix in ["{", r#""refined_text""#, ":"] {
+        json = json.trim_start_matches(json_space).strip_prefix(prefix)?;
+    }
+    json = json.trim_start_matches(json_space);
+    if !json.starts_with('"') {
+        return None;
+    }
+    let mut end = 1;
+    while let Some(&byte) = json.as_bytes().get(end) {
+        match byte {
+            b'"' => return serde_json::from_str(&json[..=end]).ok(),
+            b'\\' => {
+                let escape = &json.as_bytes()[end..];
+                let width = if escape.get(1) == Some(&b'u') {
+                    if escape.len() < 6 {
+                        break;
+                    }
+                    let unit = u16::from_str_radix(json.get(end + 2..end + 6)?, 16).ok()?;
+                    if (0xd800..=0xdbff).contains(&unit) {
+                        12
+                    } else {
+                        6
+                    }
+                } else {
+                    2
+                };
+                if escape.len() < width {
+                    break;
+                }
+                end += width;
+            }
+            _ => end += 1,
+        }
+    }
+    serde_json::from_str(&format!("{}\"", json.get(..end)?)).ok()
+}
+
 fn instructions(options: &Value) -> Option<String> {
     let mut translate = false;
     let mut language = "en";
@@ -167,6 +206,40 @@ impl<'a> Refinement<'a> {
         self.literals.push(value);
     }
 
+    pub(crate) fn preview(&self, json: &str) -> Option<String> {
+        const MARKER: &str = "__WR_";
+        let revised = partial_refined_text(json)?;
+        if revised.contains(['\0', '\u{fffc}']) {
+            return None;
+        }
+        let mut remaining = revised.trim_start_matches(whitespace);
+        let mut output = self.leading.to_owned();
+        let mut literals = self.literals.iter().enumerate();
+        while let Some(start) = remaining.find(MARKER) {
+            output.push_str(&remaining[..start]);
+            let Some((index, literal)) = literals.next() else {
+                return None;
+            };
+            let token = format!("{}{index}__", self.prefix);
+            let rest = &remaining[start..];
+            let Some(tail) = rest.strip_prefix(&token) else {
+                // Hold a protected token until its full spelling and position are known.
+                return (token.starts_with(rest)
+                    && !output.trim().is_empty()
+                    && output.len() <= LIMIT)
+                    .then_some(output);
+            };
+            output.push_str(literal);
+            remaining = tail;
+        }
+        let pending = (1..MARKER.len())
+            .rev()
+            .find(|&size| remaining.ends_with(&MARKER[..size]))
+            .unwrap_or(0);
+        output.push_str(&remaining[..remaining.len() - pending]);
+        (!output.trim().is_empty() && output.len() <= LIMIT).then_some(output)
+    }
+
     pub(crate) fn finish(&self, response: Value) -> Option<String> {
         if response.as_object()?.len() != 1 {
             return None;
@@ -201,6 +274,34 @@ impl<'a> Refinement<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_decodes_complete_escapes_and_holds_partial_protected_tokens() {
+        let draft = Refinement::prepare("  I has \x60file.txt\x60.\n", &Value::Null).unwrap();
+        assert_eq!(
+            draft
+                .preview(r#"{"refined_text":"I have \uD83D"#)
+                .as_deref(),
+            Some("  I have ")
+        );
+        assert_eq!(
+            draft
+                .preview(r#"{"refined_text":"I have \uD83D\uDE00\"你好"#)
+                .as_deref(),
+            Some("  I have 😀\"你好")
+        );
+        let token = format!("{}0__", draft.prefix);
+        for end in 1..token.len() {
+            let raw = format!(r#"{{"refined_text":"I have {}"#, &token[..end]);
+            assert_eq!(draft.preview(&raw).as_deref(), Some("  I have "));
+        }
+        let raw = format!(r#"{{ "refined_text" : "I have {token}."}}"#);
+        assert_eq!(
+            draft.preview(&raw).as_deref(),
+            Some("  I have \x60file.txt\x60.")
+        );
+        assert_eq!(draft.preview(r#"{"reasoning":"private text"#), None);
+    }
 
     #[test]
     fn preserves_fences_literals_and_whitespace_and_rejects_token_changes() {
