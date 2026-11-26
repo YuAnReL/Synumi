@@ -46,18 +46,15 @@ impl Recent {
         }
     }
 
-    fn eligible(&self, sequence: u32, now: u64) -> bool {
+    fn eligible(&self, sequence: u32, pressed_at: u64) -> bool {
         self.update.is_some_and(|(observed, posted_at)| {
-            sequence == observed
-                && self.can_preview(sequence)
-                && now
+            sequence != 0
+                && sequence == observed
+                && self.ignored != Some(sequence)
+                && pressed_at
                     .checked_sub(posted_at)
                     .is_some_and(|age| age <= FRESH_MILLIS)
         })
-    }
-
-    fn can_preview(&self, sequence: u32) -> bool {
-        sequence != 0 && self.ignored != Some(sequence)
     }
 }
 
@@ -133,16 +130,6 @@ unsafe extern "system" fn clipboard_message(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-pub fn recent_sequence() -> Option<u32> {
-    let sequence = unsafe { GetClipboardSequenceNumber() };
-    let now = unsafe { GetTickCount64() };
-    RECENT
-        .lock()
-        .ok()?
-        .eligible(sequence, now)
-        .then_some(sequence)
-}
-
 pub fn ignore_copied_suggestion() {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     if let Ok(mut recent) = RECENT.lock() {
@@ -159,16 +146,14 @@ pub enum ReadError {
 
 pub enum ReadSource {
     Tray,
-    Recent(u32),
-    CaptureFallback,
+    Shortcut { pressed_at: u64, sequence: u32 },
 }
 
 impl ReadSource {
-    fn accepts(&self, recent: &Recent, sequence: u32) -> bool {
-        match self {
-            Self::Tray => true,
-            Self::Recent(expected) => sequence == *expected && recent.can_preview(sequence),
-            Self::CaptureFallback => recent.can_preview(sequence),
+    pub fn at_shortcut() -> Self {
+        Self::Shortcut {
+            pressed_at: unsafe { GetTickCount64() },
+            sequence: unsafe { GetClipboardSequenceNumber() },
         }
     }
 }
@@ -205,13 +190,22 @@ impl Drop for Locked {
 }
 
 pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
-    let _open = Open::acquire()?;
-    if !matches!(source, ReadSource::Tray) {
-        let sequence = unsafe { GetClipboardSequenceNumber() };
-        let recent = RECENT.lock().map_err(|_| ReadError::Unavailable)?;
-        if !source.accepts(&recent, sequence) {
-            return Err(ReadError::Unavailable);
+    let expected = match source {
+        ReadSource::Tray => None,
+        ReadSource::Shortcut {
+            pressed_at,
+            sequence,
+        } => {
+            let recent = RECENT.lock().map_err(|_| ReadError::Unavailable)?;
+            if !recent.eligible(sequence, pressed_at) {
+                return Err(ReadError::NoText);
+            }
+            Some(sequence)
         }
+    };
+    let _open = Open::acquire()?;
+    if expected.is_some_and(|sequence| unsafe { GetClipboardSequenceNumber() } != sequence) {
+        return Err(ReadError::Unavailable);
     }
     let format = u32::from(CF_UNICODETEXT);
     if unsafe { IsClipboardFormatAvailable(format) } == 0 {
@@ -299,21 +293,4 @@ fn copying_a_suggestion_does_not_reopen_it_as_a_draft() {
     assert!(!recent.eligible(5, 20_001));
     recent.observe(6, 20_001);
     assert!(recent.eligible(6, 20_002));
-}
-
-#[test]
-fn fallback_accepts_unknown_and_old_text_versions_but_skips_the_last_suggestion() {
-    let mut recent = Recent {
-        update: None,
-        ignored: Some(8),
-    };
-    assert!(!recent.eligible(7, 20_000));
-    assert!(ReadSource::CaptureFallback.accepts(&recent, 7));
-    assert!(!ReadSource::Recent(6).accepts(&recent, 7));
-    assert!(!ReadSource::CaptureFallback.accepts(&recent, 8));
-    assert!(ReadSource::Tray.accepts(&recent, 8));
-    assert!(!ReadSource::CaptureFallback.accepts(&recent, 0));
-    recent.observe(9, 20_000);
-    assert!(!recent.eligible(9, 35_001));
-    assert!(ReadSource::CaptureFallback.accepts(&recent, 9));
 }

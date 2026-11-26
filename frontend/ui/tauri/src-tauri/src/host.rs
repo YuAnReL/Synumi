@@ -57,7 +57,7 @@ impl Notice {
     fn for_failure(id: u64, error: Failure, original: isize, snapshot: Option<&Snapshot>) -> Self {
         let (original, bounds) = match snapshot {
             Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => (*hwnd, Some(*bounds)),
-            None if matches!(error, Failure::Capture | Failure::CaptureProtected) => (original, None),
+            None if matches!(error, Failure::Capture) => (original, None),
             _ => return Self::Hidden,
         };
         Self::DraftProblem { id, error, original, bounds }
@@ -822,14 +822,19 @@ async fn draft_after_capture(
     }
 }
 
-async fn capture_and_refine(app: &AppHandle, id: u64, original: isize) -> Result<(), Failure> {
+async fn capture_and_refine(
+    app: &AppHandle,
+    id: u64,
+    original: isize,
+    clipboard_source: ReadSource,
+) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let workers = host.workers.as_ref().map_err(|error| *error)?;
     let target = Some(original);
     let Some(captured) = while_live(app, id, target, workers.capture(original)).await else {
         return Ok(());
     };
-    let clipboard = while_live(app, id, target, read_clipboard(ReadSource::CaptureFallback));
+    let clipboard = while_live(app, id, target, read_clipboard(clipboard_source));
     let snapshot = match draft_after_capture(captured, original, clipboard).await? {
         Some(Draft::Input(snapshot)) => snapshot,
         Some(Draft::Clipboard { text, origin }) => {
@@ -905,7 +910,7 @@ fn shortcut(app: &AppHandle) {
     if original == 0 {
         return;
     }
-    let recent_clipboard = clipboard::recent_sequence();
+    let clipboard_source = ReadSource::at_shortcut();
     let (id, had_notice) = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
@@ -924,18 +929,7 @@ fn shortcut(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(sequence) = recent_clipboard {
-            let read = while_live(&app, id, Some(original), read_clipboard(ReadSource::Recent(sequence))).await;
-            match read {
-                Some(Ok(text)) => {
-                    show_clipboard_review(&app, id, text, Some(original)).await;
-                    return;
-                }
-                None => return,
-                Some(Err(_)) => {}
-            }
-        }
-        if let Err(error) = capture_and_refine(&app, id, original).await {
+        if let Err(error) = capture_and_refine(&app, id, original, clipboard_source).await {
             let notice = {
                 let host = app.state::<Host>();
                 let review = host.review.lock().unwrap();
@@ -1267,12 +1261,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn protected_and_empty_inputs_do_not_read_the_fallback_clipboard() {
+    async fn empty_inputs_and_later_failures_do_not_read_the_fallback_clipboard() {
         async fn unexpected_read() -> Option<Result<String, ReadError>> {
             panic!("Unexpected clipboard fallback");
         }
-        let protected = draft_after_capture(Err(Failure::CaptureProtected), 1, unexpected_read()).await;
-        assert!(matches!(protected, Err(Failure::CaptureProtected)));
+        let verify = draft_after_capture(Err(Failure::Verify), 1, unexpected_read()).await;
+        assert!(matches!(verify, Err(Failure::Verify)));
         assert!(draft_after_capture(Ok(None), 1, unexpected_read()).await.unwrap().is_none());
     }
 
