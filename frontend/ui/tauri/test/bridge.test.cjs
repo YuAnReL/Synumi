@@ -315,7 +315,7 @@ test("Enter requires a fresh press after focus loss or a change of review", asyn
   assert.deepEqual(decisions, [[18, "apply", undefined]]);
 });
 
-test("copy-only review copies the suggestion and sends no writeback decision", async () => {
+test("copy-only review closes after Enter copies, and stays open if copying fails", async () => {
   const copies = [];
   let rejectCopy = false;
   const { nodes, render, enter, decisions } = reviewFixture({ copy: async (value) => {
@@ -328,21 +328,45 @@ test("copy-only review copies the suggestion and sends no writeback decision", a
   const action = nodes.get("apply");
   assert.equal(action.attributes.get("aria-label"), "Copy suggestion");
   enter("keydown");
+  assert.deepEqual(copies, []);
   enter("keyup");
   await new Promise(setImmediate);
   assert.deepEqual(copies, ["Better wording."]);
-  assert.deepEqual(decisions, []);
+  assert.deepEqual(decisions, [[1, "keep"]]);
 
+  render({ ...state, id: 2 });
   rejectCopy = true;
   action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
+  assert.equal(nodes.get("refined").hidden, false);
   assert.equal(nodes.get("refined").selected, true);
-  assert.deepEqual(decisions, []);
+  assert.equal(nodes.get("edit-status").textContent, "Press Ctrl+C to copy the selected suggestion.");
+  assert.deepEqual(decisions, [[1, "keep"]]);
 
-  render({ ...state, id: 2, copy_only: false });
+  render({ ...state, id: 3, copy_only: false });
   action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
-  assert.deepEqual(decisions, [[2, "apply", undefined]]);
+  assert.deepEqual(decisions, [[1, "keep"], [3, "apply", undefined]]);
+});
+
+test("a delayed clipboard write cannot close a newer review", async () => {
+  let copied;
+  const { nodes, render, enter, decisions } = reviewFixture({
+    copy: () => new Promise((resolve) => { copied = resolve; }),
+  });
+  await Promise.resolve();
+  const review = { phase: "ready", id: 5, refined: "First suggestion.", copy_only: true };
+  render(review);
+  enter("keydown");
+  enter("keyup");
+  assert.equal(nodes.get("apply").disabled, true);
+  assert.deepEqual(decisions, []);
+
+  render({ ...review, id: 6, refined: "New suggestion." });
+  copied();
+  await new Promise(setImmediate);
+  assert.deepEqual(decisions, []);
+  assert.equal(nodes.get("refined").value, "New suggestion.");
 });
 
 test("clipboard review confirms a read-only original before offering to copy an edited suggestion", async () => {
@@ -379,7 +403,7 @@ test("clipboard review confirms a read-only original before offering to copy an 
   editor.dispatchEvent(new Event("input"));
   action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
-  assert.deepEqual(decisions, [[17, "refine"]]);
+  assert.deepEqual(decisions, [[17, "refine"], [17, "keep"]]);
   assert.deepEqual(copies, [editor.value]);
 });
 

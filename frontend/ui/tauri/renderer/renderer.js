@@ -131,14 +131,15 @@ async function finishReview() {
     } else if (state.copy_only) {
       try {
         await navigator.clipboard.writeText(editor.value);
-        if (state.id === id) byId("edit-status").textContent = text("suggestionCopied");
       } catch {
         if (state.id === id) {
           editor.focus({ preventScroll: true });
           editor.select();
           byId("edit-status").textContent = text("copySelection");
         }
+        return;
       }
+      if (state.id === id) await api.decide(id, "keep");
     } else {
       await api.decide(id, "apply", editedSinceRender ? editor.value : undefined);
     }
@@ -178,7 +179,7 @@ document.addEventListener("keyup", (event) => {
   const id = enterReviewId;
   enterReviewId = undefined;
   if (id === undefined || id !== state.id || event.isComposing || event.keyCode === 229) return;
-  // Wait for release so a held Enter cannot repeat into the original input after Apply.
+  // Wait for release so a held Enter cannot repeat into the original input when the review closes.
   event.preventDefault();
   void finishReview();
 });
