@@ -99,27 +99,33 @@ impl Client {
             500..=599 => return Err(Error::ServiceUnavailable),
             _ => return Err(Error::Request),
         }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .map(|value| value.trim().to_ascii_lowercase());
-        if account {
-            if !matches!(
+        read_provider_response(response, &settings.provider).await
+    }
+}
+
+async fn read_provider_response(response: Response, provider: &str) -> Result<Value, Error> {
+    let content_type_header = response.headers().get(CONTENT_TYPE);
+    let content_type = content_type_header
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase());
+    if provider == "openai_chatgpt" {
+        if content_type_header.is_some()
+            && !matches!(
                 content_type.as_deref(),
                 Some("text/event-stream" | "text/plain")
-            ) {
-                return Err(Error::Output);
-            }
-            return read_event_stream(response).await;
-        }
-        if content_type.as_deref() != Some("application/json") {
+            )
+        {
             return Err(Error::Output);
         }
-        let result = read_json(response).await?;
-        parse_completion(&result, &settings.provider).ok_or(Error::Output)
+        // When the header is absent, the SSE parser still requires a completed response.
+        return read_event_stream(response).await;
     }
+    if content_type.as_deref() != Some("application/json") {
+        return Err(Error::Output);
+    }
+    let result = read_json(response).await?;
+    parse_completion(&result, provider).ok_or(Error::Output)
 }
 
 fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
@@ -650,6 +656,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chatgpt_without_content_type_requires_a_complete_sse_response() {
+        let draft = Refinement::prepare("I has `file.txt`.", &Value::Null).unwrap();
+        let revision = draft.masked.replace("I has", "I have");
+        let created = json!({"type":"response.created","response":{"id":"resp",
+            "status":"in_progress","output":[]}});
+        let started = format!("\r\n: keepalive\r\n\r\ndata: {created}\r\n\r\n");
+        let complete = json!({"type":"response.completed","response":{"id":"resp",
+            "status":"completed","output":[response_item(&revision)]}});
+        let complete_stream = format!("{started}data: {complete}\r\n\r\n");
+        let damaged = json!({"type":"response.completed","response":{"id":"resp",
+            "status":"completed","output":[response_item("I have a file.")]}});
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (case, header, body, expected) in [
+            (
+                "complete",
+                "",
+                complete_stream.clone(),
+                Ok("I have `file.txt`."),
+            ),
+            (
+                "missing completion",
+                "",
+                started.clone(),
+                Err(Error::Output),
+            ),
+            (
+                "unfinished SSE frame",
+                "",
+                format!("{started}data: {complete}\r\n"),
+                Err(Error::Output),
+            ),
+            (
+                "unframed JSON",
+                "",
+                complete.to_string(),
+                Err(Error::Output),
+            ),
+            (
+                "protected text removed",
+                "",
+                format!("{started}data: {damaged}\r\n\r\n"),
+                Err(Error::Output),
+            ),
+            (
+                "explicit incompatible type",
+                "Content-Type: application/json\r\n",
+                complete_stream.clone(),
+                Err(Error::Output),
+            ),
+            (
+                "explicit empty type",
+                "Content-Type:\r\n",
+                complete_stream,
+                Err(Error::Output),
+            ),
+        ] {
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                write!(conn, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let response = client.get(base).send().await.unwrap();
+            let result = read_provider_response(response, "openai_chatgpt")
+                .await
+                .and_then(|value| draft.finish(value).ok_or(Error::Output));
+            worker.join().unwrap();
+            assert_eq!(result.as_deref(), expected.as_deref(), "{case}");
+        }
+    }
+
+    #[tokio::test]
     async fn completed_stream_returns_while_connection_is_open() {
         let (release, keep_open) = mpsc::channel();
         let (base, worker) = mock_server(move |_, mut conn| {
@@ -671,8 +747,11 @@ mod tests {
             .send()
             .await
             .unwrap();
-        let result =
-            tokio::time::timeout(Duration::from_secs(2), read_event_stream(response)).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            read_provider_response(response, "openai_chatgpt"),
+        )
+        .await;
         release.send(()).unwrap();
         worker.join().unwrap();
         assert_eq!(
