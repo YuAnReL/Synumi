@@ -6,6 +6,7 @@ const byId = (id) => document.getElementById(id);
 let state = { phase: "paused" }, pending = false;
 const editor = byId("refined"), maxBytes = 128 * 1024;
 const apply = byId("apply");
+const clipboardAction = byId("clipboard-action");
 const review = byId("review");
 const reviewDrag = byId("review-drag");
 const shortcutGuide = byId("shortcut-guide");
@@ -18,14 +19,18 @@ if (CSS.supports("backdrop-filter", "url(#review-rim-lens)")) {
   void rim.decode().then(() => apply.setAttribute("data-lens-ready", ""), () => {});
 }
 
+function hasTextPanel(phase) {
+  return phase === "ready" || phase === "confirming";
+}
+
 function updateEditor() {
   const ready = state.phase === "ready";
-  apply.disabled = !ready || pending || !editor.value.trim();
+  apply.disabled = !hasTextPanel(state.phase) || pending || !editor.value.trim();
   editor.readOnly = !ready || pending;
 }
 
 new ResizeObserver(() => {
-  if (state.phase === "ready") {
+  if (hasTextPanel(state.phase)) {
     void api.resize(state.id, Math.ceil(review.getBoundingClientRect().height)).catch(() => {});
   }
 }).observe(review);
@@ -47,14 +52,18 @@ editor.addEventListener("input", () => {
 function render(value) {
   useLanguage(value.ui_language ?? "system");
   const enteringGuide = value.phase === "welcome" && state.phase !== "welcome";
-  if (value.id !== state.id || value.phase !== "ready") enterReviewId = undefined;
+  if (value.id !== state.id || value.phase !== state.phase) enterReviewId = undefined;
   state = value; pending = false;
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
+  const confirming = state.phase === "confirming";
+  const showText = hasTextPanel(state.phase);
   review.hidden = guide;
+  review.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : "review"));
   review.setAttribute("data-phase", state.phase);
-  reviewDrag.hidden = !ready && state.phase !== "refining";
-  review.style.maxHeight = ready ? `${state.max_height}px` : "";
+  review.setAttribute("data-clipboard", String(Boolean(state.clipboard)));
+  reviewDrag.hidden = !showText && state.phase !== "refining";
+  review.style.maxHeight = showText ? `${state.max_height}px` : "";
   shortcutGuide.hidden = !guide;
   if (guide) {
     const keys = (state.shortcut || "Ctrl+Alt+R").split("+");
@@ -69,29 +78,36 @@ function render(value) {
     }));
     if (enteringGuide) shortcutGuide.focus({ preventScroll: true });
   }
-  editor.hidden = !ready;
-  editor.value = ready ? state.refined || "" : "";
+  editor.hidden = !showText;
+  editor.value = confirming ? state.original : ready ? state.refined || "" : "";
+  editor.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : "editRefinement"));
+  editor.setAttribute("placeholder", confirming || state.copy_only ? "" : text("enterText"));
   acceptedText = editor.value; editedSinceRender = false;
-  byId("edit-status").textContent = ready && state.copy_only ? text("copyOnlyHelp") : "";
-  byId("review-help").textContent = text(state.copy_only ? "copyOnlyHelp" : "reviewHelp");
-  const actionLabel = text(state.copy_only ? "copySuggestion" : "apply");
+  const help = text(confirming ? "clipboardConfirmHelp" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
+  byId("edit-status").textContent = confirming || (ready && state.copy_only) ? help : "";
+  byId("review-help").textContent = help;
+  const actionLabel = text(confirming ? "refineClipboard" : state.copy_only ? "copySuggestion" : "apply");
+  clipboardAction.hidden = !state.clipboard;
+  clipboardAction.textContent = state.clipboard ? actionLabel : "";
   apply.setAttribute("aria-label", actionLabel);
   apply.setAttribute("title", `${actionLabel} (Enter)`);
-  apply.hidden = !["refining", "ready", "failed", "applying"].includes(state.phase);
+  apply.hidden = !showText && (state.clipboard || !["refining", "failed", "applying"].includes(state.phase));
   const phaseMessages = { refining: "refining", failed: "refinementFailed", applying: "applying" };
   const status = byId("review-status");
-  status.hidden = ready;
-  status.textContent = ready ? "" : text(state.message_key ?? phaseMessages[state.phase]) || state.message || "";
+  status.hidden = showText;
+  status.textContent = showText ? "" : text(state.message_key ?? phaseMessages[state.phase]) || state.message || "";
   updateEditor();
-  if (ready) editor.focus({ preventScroll: true });
+  if (showText) editor.focus({ preventScroll: true });
 }
 
 async function finishReview() {
-  if (pending || state.phase !== "ready" || !state.id || !editor.value.trim()) return;
+  if (pending || !hasTextPanel(state.phase) || !state.id || !editor.value.trim()) return;
   const id = state.id;
   pending = true; updateEditor();
   try {
-    if (state.copy_only) {
+    if (state.phase === "confirming") {
+      await api.decide(id, "refine");
+    } else if (state.copy_only) {
       try {
         await navigator.clipboard.writeText(editor.value);
         if (state.id === id) byId("edit-status").textContent = text("suggestionCopied");
@@ -131,7 +147,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     void api.dismiss();
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.altKey && state.phase === "ready") {
+  if (event.key === "Enter" && !event.shiftKey && !event.altKey && hasTextPanel(state.phase)) {
     event.preventDefault();
     if (!event.repeat && !apply.disabled) enterReviewId = state.id;
   }
@@ -147,6 +163,6 @@ document.addEventListener("keyup", (event) => {
 });
 api.onState(render);
 api.onWorkArea(({ id, max_height }) => {
-  if (state.phase === "ready" && state.id === id) review.style.maxHeight = `${max_height}px`;
+  if (hasTextPanel(state.phase) && state.id === id) review.style.maxHeight = `${max_height}px`;
 });
 void api.state().then(render);

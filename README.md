@@ -44,6 +44,8 @@ Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括 Google
 
 如果无法读取当前输入框，快捷键会显示一条短暂提示，光标留在原应用。
 
+此时可以先复制要润色的文字，再右键点击托盘图标，选择 **从剪贴板润色**。核对原文后点击 **润色**。建议可以继续编辑，选 **复制建议** 后回到原应用粘贴。
+
 润色时，本次处理的文字会发给你配置的模型服务。只支持读取整框的纯文本输入框仍按整框润色。在浮窗里手动做的修改留在本地。
 
 ### 从源码构建
@@ -125,6 +127,8 @@ Synumi works with Windows inputs that expose verifiable plain-text reads and wri
 
 If Synumi cannot read the focused input, the shortcut shows a brief message and leaves focus in the original app.
 
+You can copy the text yourself and choose **Refine clipboard** from the tray menu. Check the copied text before choosing **Refine**. You can edit the suggestion, select **Copy suggestion**, and paste it in the original app.
+
 The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
 
 ### Build from source
@@ -205,6 +209,8 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google 搜尋框等可編輯的網頁自動完成欄位、原生文字欄位，以及相容的 VS Code Codex 草稿欄位。
 
 如果無法讀取目前的輸入欄位，快速鍵會顯示一則短暫提示，焦點留在原應用程式。
+
+此時可以先複製要潤飾的文字，再以滑鼠右鍵點擊系統匣圖示並選擇 **從剪貼簿潤飾**。核對原文後點選 **潤飾**。建議可以繼續編輯，選擇 **複製建議** 後回到原應用程式貼上。
 
 本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
 

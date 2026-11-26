@@ -5,6 +5,8 @@ mod account;
 #[cfg(windows)]
 mod account_http;
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod credentials;
 #[cfg(windows)]
 mod desktop;

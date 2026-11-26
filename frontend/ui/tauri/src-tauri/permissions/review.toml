@@ -10,5 +10,5 @@ commands.allow = ["popup_drag"]
 
 [[permission]]
 identifier = "allow-tray-action"
-description = "Dismiss the tray menu, open Settings or shortcut help, or quit."
+description = "Dismiss the tray menu, open Settings, shortcut help, or clipboard review, or quit."
 commands.allow = ["tray_action"]

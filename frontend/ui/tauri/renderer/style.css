@@ -72,6 +72,17 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 #review:has(#refined:not([hidden])) {
   flex: none;
 }
+#review[data-clipboard="true"] {
+  --apply-width: clamp(72px, 20%, 124px);
+}
+#review[data-clipboard="true"] .apply-icon { display: none; }
+#clipboard-action {
+  padding-inline: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
 #review-drag {
   position: absolute;
   inset: 0 var(--apply-width) auto 0;

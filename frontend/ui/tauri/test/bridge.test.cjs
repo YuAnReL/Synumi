@@ -300,6 +300,44 @@ test("copy-only review copies the suggestion and sends no writeback decision", a
   assert.deepEqual(decisions, [[2, "apply", undefined]]);
 });
 
+test("clipboard review confirms a read-only original before offering to copy an edited suggestion", async () => {
+  const copies = [];
+  const { nodes, render, enter, decisions, edits } = reviewFixture({ copy: async (text) => {
+    copies.push(text);
+  } });
+  await Promise.resolve();
+  const clipboard = { id: 17, clipboard: true, copy_only: true, original: "<draft> I has a question." };
+  render({ ...clipboard, phase: "confirming" });
+  const editor = nodes.get("refined");
+  const action = nodes.get("apply");
+  assert.equal(editor.value, clipboard.original);
+  assert.equal(editor.readOnly, true);
+  assert.equal(editor.attributes.get("aria-label"), "Clipboard original");
+  assert.equal(editor.attributes.get("placeholder"), "");
+  assert.equal(action.attributes.get("aria-label"), "Refine");
+  assert.deepEqual(decisions, []);
+
+  enter("keydown");
+  assert.deepEqual(decisions, []);
+  assert.equal(enter("keyup"), true);
+  await new Promise(setImmediate);
+  assert.deepEqual(decisions, [[17, "refine"]]);
+  assert.deepEqual(copies, []);
+  assert.deepEqual(edits, []);
+
+  render({ ...clipboard, phase: "refining" });
+  assert.equal(action.hidden, true);
+  render({ ...clipboard, phase: "ready", refined: "<draft> I have a question." });
+  assert.equal(action.attributes.get("aria-label"), "Copy suggestion");
+  assert.equal(editor.readOnly, false);
+  editor.value = "<draft> I have another question.";
+  editor.dispatchEvent(new Event("input"));
+  action.dispatchEvent(new Event("click"));
+  await new Promise(setImmediate);
+  assert.deepEqual(decisions, [[17, "refine"]]);
+  assert.deepEqual(copies, [editor.value]);
+});
+
 test("every interface language covers all English message keys and the embedded HTML labels", () => {
   const window = {};
   loadLocale(window, {});

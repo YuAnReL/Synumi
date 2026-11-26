@@ -7,11 +7,12 @@ const vm = require("node:vm");
 const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../renderer/tray.js"), "utf8");
+const markup = fs.readFileSync(path.join(__dirname, "../renderer/tray.html"), "utf8");
 
 test("the tray uses the saved language without changing keyboard navigation", async () => {
   const document = new EventTarget();
   const window = new EventTarget();
-  const buttons = ["settings", "help", "quit"].map((action) => {
+  const buttons = [...markup.matchAll(/<button[^>]+data-action="([^"]+)"/g)].map(([, action]) => {
     const button = new EventTarget();
     button.dataset = { action };
     button.focus = () => { document.activeElement = button; };
@@ -40,16 +41,18 @@ test("the tray uses the saved language without changing keyboard navigation", as
   }
 
   press("ArrowUp");
-  assert.equal(document.activeElement, buttons[2]);
+  assert.equal(document.activeElement, buttons[3]);
   press("ArrowDown");
   assert.equal(document.activeElement, buttons[0]);
   document.activeElement = undefined;
   press("ArrowDown");
   assert.equal(document.activeElement, buttons[0]);
   press("End");
-  assert.equal(document.activeElement, buttons[2]);
+  assert.equal(document.activeElement, buttons[3]);
   press("Home");
   document.activeElement.dispatchEvent(new Event("click"));
+  press("ArrowDown");
+  document.activeElement.dispatchEvent(new Event("click"));
   press("Escape");
-  assert.deepEqual(actions, ["settings", "dismiss"]);
+  assert.deepEqual(actions, ["clipboard", "settings", "dismiss"]);
 });
