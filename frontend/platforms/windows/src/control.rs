@@ -51,6 +51,7 @@ pub(crate) enum Method {
     Native,
     Legacy,
     Preview,
+    TerminalSelection,
 }
 
 pub(crate) enum Writer {
@@ -317,7 +318,7 @@ fn assert_text_children(
     Ok(())
 }
 
-fn single_selection(pattern: &IUIAutomationTextPattern) -> Result<IUIAutomationTextRange> {
+pub(crate) fn single_selection(pattern: &IUIAutomationTextPattern) -> Result<IUIAutomationTextRange> {
     let ranges = unsafe { pattern.GetSelection() }?;
     if unsafe { ranges.Length() }? != 1 {
         return Err(Error::Unsupported);

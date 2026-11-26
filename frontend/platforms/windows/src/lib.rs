@@ -4,9 +4,11 @@
 mod context;
 mod control;
 mod native;
+mod terminal;
 
 use control::{Method, State};
 use native::{foreground, Window};
+use sha2::{Digest, Sha256};
 use std::{
     ops::Range,
     sync::{
@@ -82,7 +84,7 @@ impl Capture {
     }
 
     pub fn copy_only(&self) -> bool {
-        self.identity.method == Method::Preview
+        matches!(self.identity.method, Method::Preview | Method::TerminalSelection)
     }
 }
 
@@ -145,6 +147,7 @@ impl Session {
         }
         let window = Window::identify(focused)?;
         let handle = window.hwnd();
+        let windows_terminal = window.is_windows_terminal();
         let mut accessible = std::ptr::null_mut();
         // Opening the MSAA client object also asks Chromium to publish accessibility.
         let warm = unsafe {
@@ -157,7 +160,7 @@ impl Session {
         };
         let root = unsafe { self.uia.ElementFromHandle(handle) }?;
         let deadline = Instant::now() + Duration::from_millis(750);
-        let element = loop {
+        let (element, terminal_selection) = loop {
             available(cancelled)?;
             if foreground() != handle {
                 return Err(Error::Stale);
@@ -165,10 +168,11 @@ impl Session {
             if let Ok(element) = unsafe { self.uia.GetFocusedElement() } {
                 let kind = unsafe { element.CurrentControlType() }?;
                 let native = native::Edit::new(unsafe { element.CurrentNativeWindowHandle() }?);
+                let terminal_selection = windows_terminal && kind == UIA_TextControlTypeId;
                 if unsafe { element.CurrentHasKeyboardFocus() }?.as_bool()
-                    && (control::text_input_kind(kind) || native.is_some())
+                    && (terminal_selection || control::text_input_kind(kind) || native.is_some())
                 {
-                    break element;
+                    break (element, terminal_selection);
                 }
             }
             if Instant::now() >= deadline {
@@ -178,14 +182,28 @@ impl Session {
         };
         let path = context::path(&self.uia, &self.walker, &root, &element)?;
         let ids = path.iter().map(context::id).collect::<Result<Vec<_>>>()?;
-        let state = control::read(&self.uia, &self.walker, &element, true)?;
-        let selection = state.selection()?;
+        let (text, selection, method, hash) = if terminal_selection {
+            let raw = terminal::read_selection(&element, window.pid)?;
+            let hash = Sha256::digest(raw.as_bytes()).into();
+            let text = terminal::remove_padding(raw);
+            let selection = Selection {
+                range: 0..text.len(),
+                source: Source::Uia,
+            };
+            (text, Some(selection), Method::TerminalSelection, hash)
+        } else {
+            let state = control::read(&self.uia, &self.walker, &element, true)?;
+            let selection = state.selection()?;
+            let hash = context::hash(&self.uia, &path, &ids)?;
+            (state.text, selection, state.writer.method(), hash)
+        };
         let rect = unsafe { element.CurrentBoundingRectangle() }?;
         if rect.right <= rect.left || rect.bottom <= rect.top {
             return Err(Error::Unsupported);
         }
-        let hash = context::hash(&self.uia, &path, &ids)?;
-        if foreground() != handle || !unsafe { element.CurrentHasKeyboardFocus() }?.as_bool() {
+        if terminal_selection {
+            self.check_focus(handle, &element)?;
+        } else if foreground() != handle || !unsafe { element.CurrentHasKeyboardFocus() }?.as_bool() {
             return Err(Error::Stale);
         }
         available(cancelled)?;
@@ -194,16 +212,51 @@ impl Session {
                 window,
                 path: ids,
                 context: hash,
-                method: state.writer.method(),
+                method,
             },
             selection,
-            text: state.text,
+            text,
             bounds: (
                 f64::from(rect.left),
                 f64::from(rect.top),
                 f64::from(rect.right) - f64::from(rect.left),
             ),
         })
+    }
+
+    fn resolve_capture(
+        &self,
+        snapshot: &Capture,
+        companion: Option<isize>,
+    ) -> Result<(HWND, Vec<IUIAutomationElement>)> {
+        let identity = &snapshot.identity;
+        let window = &identity.window;
+        if Window::identify(window.hwnd())? != *window {
+            return Err(Error::Stale);
+        }
+        let before = window.foreground(companion)?;
+        let root = unsafe { self.uia.ElementFromHandle(window.hwnd()) }?;
+        let path = context::resolve(&self.walker, root, &identity.path)?;
+        Ok((before, path))
+    }
+
+    fn verify(&self, snapshot: &Capture, companion: Option<isize>) -> Result<()> {
+        if snapshot.identity.method != Method::TerminalSelection {
+            self.checked_state(snapshot, companion)?;
+            return Ok(());
+        }
+        let (_, path) = self.resolve_capture(snapshot, companion)?;
+        let element = path.last().ok_or(Error::Stale)?;
+        let window = &snapshot.identity.window;
+        let raw = terminal::read_selection(element, window.pid)?;
+        let hash: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+        if hash != snapshot.identity.context {
+            return Err(Error::Stale);
+        }
+        if window.foreground(companion)? == window.hwnd() {
+            self.check_focus(window.hwnd(), element)?;
+        }
+        Ok(())
     }
 
     fn checked_state(
@@ -213,12 +266,7 @@ impl Session {
     ) -> Result<(IUIAutomationElement, State)> {
         let identity = &snapshot.identity;
         let window = &identity.window;
-        if Window::identify(window.hwnd())? != *window {
-            return Err(Error::Stale);
-        }
-        let before = window.foreground(companion)?;
-        let root = unsafe { self.uia.ElementFromHandle(window.hwnd()) }?;
-        let path = context::resolve(&self.walker, root, &identity.path)?;
+        let (before, path) = self.resolve_capture(snapshot, companion)?;
         let element = path.last().ok_or(Error::Stale)?;
         let state = control::read(&self.uia, &self.walker, element, snapshot.copy_only())?;
         if state.writer.method() != identity.method
@@ -442,7 +490,7 @@ impl Connector {
     pub async fn verify(&self, snapshot: Arc<Capture>, companion: Option<isize>) -> Result<()> {
         self.run(
             move |session, cancel| {
-                let _ = session.checked_state(&snapshot, companion)?;
+                session.verify(&snapshot, companion)?;
                 available(cancel)
             },
             Error::Unavailable,
@@ -479,7 +527,9 @@ mod tests {
                 session.capture(isize::MAX, &cancelled),
                 Err(Error::Stale)
             ));
-            native::tests::assert_copy_only_capture_is_rejected(&session);
+            for method in [Method::Preview, Method::TerminalSelection] {
+                native::tests::assert_copy_only_capture_is_rejected(&session, method);
+            }
         })
         .join()
         .unwrap();

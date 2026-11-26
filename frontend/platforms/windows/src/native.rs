@@ -1,12 +1,18 @@
 use crate::{Error, Result, MAX_TEXT};
 use std::{ops::Range, process};
-use windows::Win32::{
-    Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM},
-    System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
-    UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId,
-        IsWindow, IsWindowUnicode, SendMessageTimeoutW, GA_ROOT, GWL_STYLE, SMTO_ABORTIFHUNG,
-        WM_GETTEXT, WM_GETTEXTLENGTH,
+use windows::{
+    core::PWSTR,
+    Win32::{
+        Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM},
+        System::Threading::{
+            GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::{
+            GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+            GetWindowThreadProcessId, IsWindow, IsWindowUnicode, SendMessageTimeoutW, GA_ROOT,
+            GWL_STYLE, SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH,
+        },
     },
 };
 
@@ -55,6 +61,27 @@ impl Window {
 
     pub(crate) fn hwnd(&self) -> HWND {
         HWND(self.handle as *mut _)
+    }
+
+    pub(crate) fn is_windows_terminal(&self) -> bool {
+        if class_name(self.hwnd()).as_deref() != Some("CASCADIA_HOSTING_WINDOW_CLASS") {
+            return false;
+        }
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.pid) })
+        else {
+            return false;
+        };
+        let mut path = [0; 1024];
+        let mut len = path.len() as u32;
+        let result = unsafe {
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len)
+        };
+        let _ = unsafe { CloseHandle(handle) };
+        result.is_ok()
+            && String::from_utf16_lossy(&path[..len as usize])
+                .rsplit('\\')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("WindowsTerminal.exe"))
     }
 
     pub(crate) fn foreground(&self, companion: Option<isize>) -> Result<HWND> {
@@ -294,8 +321,11 @@ pub(crate) mod tests {
         assert_eq!(edit.text().unwrap(), original);
     }
 
-    pub(crate) fn assert_copy_only_capture_is_rejected(session: &crate::Session) {
-        use crate::{control::Method, Capture, Identity};
+    pub(crate) fn assert_copy_only_capture_is_rejected(
+        session: &crate::Session,
+        method: crate::control::Method,
+    ) {
+        use crate::{Capture, Identity};
         use std::sync::atomic::AtomicBool;
 
         let capture = Capture {
@@ -307,7 +337,7 @@ pub(crate) mod tests {
                 },
                 path: Vec::new(),
                 context: [0; 32],
-                method: Method::Preview,
+                method,
             },
             text: "Synthetic draft.".into(),
             selection: None,

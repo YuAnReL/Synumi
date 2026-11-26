@@ -42,6 +42,8 @@ Synumi 默认跟随系统语言，系统语言不受支持时使用英语。可�
 
 Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括 Google 搜索框等可编辑的网页联想输入框、原生文本框和 VS Code 中的 Codex 草稿框。
 
+在 Windows Terminal 中，拖选要润色的文字，再按同一个快捷键。跨行选区会清理行尾空格并保留换行和缩进。建议就绪后选择 **复制建议**，再手动粘贴。
+
 如果无法读取当前输入框，快捷键会显示一条短暂提示，光标留在原应用。
 
 此时可以先复制要润色的文字，再右键点击托盘图标，选择 **从剪贴板润色**。核对原文后点击 **润色**。建议可以继续编辑，选 **复制建议** 后回到原应用粘贴。
@@ -125,6 +127,8 @@ Choose **Follow system**, **Light**, or **Dark** in **Settings → General → I
 
 Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes editable web autocomplete fields such as Google Search, native text fields, and compatible Codex drafts in VS Code.
 
+In Windows Terminal, drag to select the text and use the same shortcut. Multiline selections have their trailing spaces trimmed while preserving line breaks and indentation. Choose **Copy suggestion** to paste the result manually.
+
 If Synumi cannot read the focused input, the shortcut shows a brief message and leaves focus in the original app.
 
 You can copy the text yourself and choose **Refine clipboard** from the tray menu. Check the copied text before choosing **Refine**. You can edit the suggestion, select **Copy suggestion**, and paste it in the original app.
@@ -207,6 +211,8 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 ### 支援範圍與隱私
 
 Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google 搜尋框等可編輯的網頁自動完成欄位、原生文字欄位，以及相容的 VS Code Codex 草稿欄位。
+
+在 Windows Terminal 中，拖選要潤飾的文字，再按同一個快速鍵。跨行選取會清除行尾空格，並保留換行與縮排。建議就緒後選擇 **複製建議**，再手動貼上。
 
 如果無法讀取目前的輸入欄位，快速鍵會顯示一則短暫提示，焦點留在原應用程式。
 
