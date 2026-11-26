@@ -1,0 +1,7 @@
+# Direct refinement from the clipboard shortcut
+
+If the shortcut cannot read the focused input and finds eligible clipboard text, the keypress starts the model request immediately. The card displays the same streaming progress as focused-input refinement. A completed clipboard suggestion can be edited and copied for manual paste. Successful copying closes the card.
+
+The shortcut still checks the focused input first and uses the clipboard only when its update was within the 15 seconds before the keypress. The host uses the captured text, preserves review and focus checks, and keeps clipboard suggestions in the copy-only flow. **Refine clipboard** in the tray previews the original and asks for confirmation before sending it. This distinction is based on how the draft was captured and needs no settings migration. A future macOS host can use the same review policy with its platform clipboard and focus APIs.
+
+The locked Windows check and release build passed. The host suite passed 26 tests with the optional issuer probe skipped. All 24 renderer and tray tests passed. The production code ran on Windows with a synthetic WinForms input to exercise the ordinary route and the copy prompt. A separate WinForms and WebView2 test build supplied synthetic clipboard text after the standard recency check. One shortcut streamed the clipboard suggestion through a loopback provider with one request, offered **Copy suggestion**, and rejected an Apply attempt. An expired notification still produced the copy prompt. The test left the desktop clipboard untouched.
