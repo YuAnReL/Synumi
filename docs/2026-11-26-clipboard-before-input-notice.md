@@ -1,0 +1,9 @@
+# Clipboard fallback before an input warning
+
+The previous shortcut read the clipboard only when Windows had reported a recent update with a matching sequence. A metadata check after the report showed WeChat as the clipboard owner and Unicode text as an available format. The input error path could issue the warning without attempting the clipboard read.
+
+The shortcut still gives confirmed recent clipboard text priority for supported inputs. If the focused input then fails to capture, the host reads the current clipboard before deciding whether to show the input warning. This fallback can show older text or text of unknown age. The source application must remain current, and the confirmation card shows the exact snapshot before a provider request. Protected inputs, verified empty inputs, and stale requests retain their own handling. Suggestions copied by Synumi are excluded from both automatic clipboard paths.
+
+Clipboard reads use the same Windows Unicode decoding and size limits as the tray action. A briefly occupied clipboard gets a bounded retry. The tray action and the shortcut share the existing confirmation and copy paths. This change needs no settings migration. [Windows clipboard sequences](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber) · [Clipboard locking](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openclipboard)
+
+Windows host tests passed 27 checks with one optional issuer probe skipped. All 24 renderer and tray tests passed. The locked Windows check and release build passed. On Windows, an isolated Synumi instance started after a synthetic draft was copied from WeChat. The actual shortcut opened a focused, read-only confirmation with the exact fixture, and the clipboard sequence stayed the same through the test. The fixture was cancelled at confirmation without a model request or a clipboard write.

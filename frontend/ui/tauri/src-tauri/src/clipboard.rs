@@ -1,5 +1,11 @@
 use crate::review::MAX_DRAFT_BYTES;
-use std::{mem::size_of, ptr, slice, sync::Mutex};
+use std::{
+    mem::size_of,
+    ptr, slice,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
 use windows_sys::{
     w,
     Win32::{
@@ -24,6 +30,8 @@ use windows_sys::{
 };
 
 const FRESH_MILLIS: u64 = 15_000;
+const OPEN_RETRY_BUDGET: Duration = Duration::from_millis(150);
+const OPEN_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
 struct Recent {
     update: Option<(u32, u64)>,
@@ -40,13 +48,16 @@ impl Recent {
 
     fn eligible(&self, sequence: u32, now: u64) -> bool {
         self.update.is_some_and(|(observed, posted_at)| {
-            sequence != 0
-                && sequence == observed
-                && self.ignored != Some(sequence)
+            sequence == observed
+                && self.can_preview(sequence)
                 && now
                     .checked_sub(posted_at)
                     .is_some_and(|age| age <= FRESH_MILLIS)
         })
+    }
+
+    fn can_preview(&self, sequence: u32) -> bool {
+        sequence != 0 && self.ignored != Some(sequence)
     }
 }
 
@@ -133,8 +144,9 @@ pub fn recent_sequence() -> Option<u32> {
 }
 
 pub fn ignore_copied_suggestion() {
+    let sequence = unsafe { GetClipboardSequenceNumber() };
     if let Ok(mut recent) = RECENT.lock() {
-        recent.ignored = Some(unsafe { GetClipboardSequenceNumber() });
+        recent.ignored = Some(sequence);
     }
 }
 
@@ -145,7 +157,38 @@ pub enum ReadError {
     TooLarge,
 }
 
+pub enum ReadSource {
+    Tray,
+    Recent(u32),
+    CaptureFallback,
+}
+
+impl ReadSource {
+    fn accepts(&self, recent: &Recent, sequence: u32) -> bool {
+        match self {
+            Self::Tray => true,
+            Self::Recent(expected) => sequence == *expected && recent.can_preview(sequence),
+            Self::CaptureFallback => recent.can_preview(sequence),
+        }
+    }
+}
+
 struct Open;
+
+impl Open {
+    fn acquire() -> Result<Self, ReadError> {
+        let deadline = Instant::now() + OPEN_RETRY_BUDGET;
+        loop {
+            if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+                return Ok(Self);
+            }
+            if Instant::now() >= deadline {
+                return Err(ReadError::Unavailable);
+            }
+            thread::sleep(OPEN_RETRY_INTERVAL);
+        }
+    }
+}
 
 impl Drop for Open {
     fn drop(&mut self) {
@@ -161,21 +204,14 @@ impl Drop for Locked {
     }
 }
 
-pub fn read_text() -> Result<String, ReadError> {
-    read_matching_text(None)
-}
-
-pub fn read_recent_text(sequence: u32) -> Result<String, ReadError> {
-    read_matching_text(Some(sequence))
-}
-
-fn read_matching_text(sequence: Option<u32>) -> Result<String, ReadError> {
-    if unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
-        return Err(ReadError::Unavailable);
-    }
-    let _open = Open;
-    if sequence.is_some_and(|expected| unsafe { GetClipboardSequenceNumber() } != expected) {
-        return Err(ReadError::Unavailable);
+pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
+    let _open = Open::acquire()?;
+    if !matches!(source, ReadSource::Tray) {
+        let sequence = unsafe { GetClipboardSequenceNumber() };
+        let recent = RECENT.lock().map_err(|_| ReadError::Unavailable)?;
+        if !source.accepts(&recent, sequence) {
+            return Err(ReadError::Unavailable);
+        }
     }
     let format = u32::from(CF_UNICODETEXT);
     if unsafe { IsClipboardFormatAvailable(format) } == 0 {
@@ -263,4 +299,21 @@ fn copying_a_suggestion_does_not_reopen_it_as_a_draft() {
     assert!(!recent.eligible(5, 20_001));
     recent.observe(6, 20_001);
     assert!(recent.eligible(6, 20_002));
+}
+
+#[test]
+fn fallback_accepts_unknown_and_old_text_versions_but_skips_the_last_suggestion() {
+    let mut recent = Recent {
+        update: None,
+        ignored: Some(8),
+    };
+    assert!(!recent.eligible(7, 20_000));
+    assert!(ReadSource::CaptureFallback.accepts(&recent, 7));
+    assert!(!ReadSource::Recent(6).accepts(&recent, 7));
+    assert!(!ReadSource::CaptureFallback.accepts(&recent, 8));
+    assert!(ReadSource::Tray.accepts(&recent, 8));
+    assert!(!ReadSource::CaptureFallback.accepts(&recent, 0));
+    recent.observe(9, 20_000);
+    assert!(!recent.eligible(9, 35_001));
+    assert!(ReadSource::CaptureFallback.accepts(&recent, 9));
 }

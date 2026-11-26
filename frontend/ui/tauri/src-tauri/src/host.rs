@@ -1,5 +1,5 @@
 use crate::{
-    clipboard::{self, ReadError},
+    clipboard::{self, ReadError, ReadSource},
     review::{Gate, Phase},
     settings::{self, Settings},
     worker::{Failure, Snapshot, Workers},
@@ -57,7 +57,7 @@ impl Notice {
     fn for_failure(id: u64, error: Failure, original: isize, snapshot: Option<&Snapshot>) -> Self {
         let (original, bounds) = match snapshot {
             Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => (*hwnd, Some(*bounds)),
-            None if matches!(error, Failure::Capture) => (original, None),
+            None if matches!(error, Failure::Capture | Failure::CaptureProtected) => (original, None),
             _ => return Self::Hidden,
         };
         Self::DraftProblem { id, error, original, bounds }
@@ -730,6 +730,16 @@ async fn show_clipboard_review(app: &AppHandle, id: u64, text: String, origin: O
     }
 }
 
+async fn read_clipboard(source: ReadSource) -> Result<String, ReadError> {
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        tauri::async_runtime::spawn_blocking(move || clipboard::read_text(source)),
+    ).await {
+        Ok(Ok(result)) => result,
+        _ => Err(ReadError::Unavailable),
+    }
+}
+
 async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
     let host = app.state::<Host>();
     let Ok(ordered) = host.tray.try_lock() else { return; };
@@ -743,19 +753,16 @@ async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
         review.notice = Notice::Hidden;
         id
     };
-    let read = tokio::time::timeout(
-        Duration::from_secs(2),
-        tauri::async_runtime::spawn_blocking(clipboard::read_text),
-    ).await;
+    let read = read_clipboard(ReadSource::Tray).await;
     if !tray.is_focused().unwrap_or(false) {
         cancel(&app, Some(id), Notice::Hidden);
         return;
     }
     let draft = match read {
-        Ok(Ok(Ok(text))) => Ok(text),
-        Ok(Ok(Err(ReadError::NoText))) => Err(Failure::ClipboardEmpty),
-        Ok(Ok(Err(ReadError::TooLarge))) => Err(Failure::ClipboardTooLarge),
-        _ => Err(Failure::ClipboardUnavailable),
+        Ok(text) => Ok(text),
+        Err(ReadError::NoText) => Err(Failure::ClipboardEmpty),
+        Err(ReadError::TooLarge) => Err(Failure::ClipboardTooLarge),
+        Err(ReadError::Unavailable) => Err(Failure::ClipboardUnavailable),
     };
     let _ = tray.destroy();
     drop(ordered);
@@ -799,6 +806,22 @@ fn confirm_clipboard(app: &AppHandle, id: u64) -> bool {
     true
 }
 
+async fn draft_after_capture(
+    captured: Result<Option<Snapshot>, Failure>,
+    original: isize,
+    clipboard: impl Future<Output = Option<Result<String, ReadError>>>,
+) -> Result<Option<Draft>, Failure> {
+    match captured {
+        Ok(snapshot) => Ok(snapshot.map(Draft::Input)),
+        Err(Failure::Capture) => match clipboard.await {
+            Some(Ok(text)) => Ok(Some(Draft::Clipboard { text, origin: Some(original) })),
+            Some(Err(_)) => Err(Failure::Capture),
+            None => Ok(None),
+        },
+        Err(error) => Err(error),
+    }
+}
+
 async fn capture_and_refine(app: &AppHandle, id: u64, original: isize) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let workers = host.workers.as_ref().map_err(|error| *error)?;
@@ -806,9 +829,17 @@ async fn capture_and_refine(app: &AppHandle, id: u64, original: isize) -> Result
     let Some(captured) = while_live(app, id, target, workers.capture(original)).await else {
         return Ok(());
     };
-    let Some(snapshot) = captured? else {
-        cancel(app, Some(id), Notice::Hidden);
-        return Ok(());
+    let clipboard = while_live(app, id, target, read_clipboard(ReadSource::CaptureFallback));
+    let snapshot = match draft_after_capture(captured, original, clipboard).await? {
+        Some(Draft::Input(snapshot)) => snapshot,
+        Some(Draft::Clipboard { text, origin }) => {
+            show_clipboard_review(app, id, text, origin).await;
+            return Ok(());
+        }
+        None => {
+            cancel(app, Some(id), Notice::Hidden);
+            return Ok(());
+        }
     };
     if !live(app, id, target)
         || !host.review.lock().unwrap().gate.captured(
@@ -894,17 +925,14 @@ fn shortcut(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(sequence) = recent_clipboard {
-            let read = while_live(&app, id, Some(original), tokio::time::timeout(
-                Duration::from_secs(2),
-                tauri::async_runtime::spawn_blocking(move || clipboard::read_recent_text(sequence)),
-            )).await;
+            let read = while_live(&app, id, Some(original), read_clipboard(ReadSource::Recent(sequence))).await;
             match read {
-                Some(Ok(Ok(Ok(text)))) => {
+                Some(Ok(text)) => {
                     show_clipboard_review(&app, id, text, Some(original)).await;
                     return;
                 }
                 None => return,
-                _ => {} // Keep using the focused input if the new clipboard text cannot be read.
+                Some(Err(_)) => {}
             }
         }
         if let Err(error) = capture_and_refine(&app, id, original).await {
@@ -1210,6 +1238,43 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unreadable_input_routes_readable_clipboard_text_to_confirmation() {
+        let draft = draft_after_capture(Err(Failure::Capture), 1, async {
+            Some(Ok("Clipboard draft".into()))
+        }).await.unwrap().unwrap();
+        assert_eq!(draft.origin(), Some(1));
+        assert!(draft.input().is_none());
+
+        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
+        let id = review.gate.start().unwrap();
+        let now = Instant::now();
+        assert!(review.gate.captured(id, draft, now + LIFETIME, true));
+        assert_eq!(review.view("Ctrl+Alt+R")["phase"], "confirming");
+        assert_eq!(review.view("Ctrl+Alt+R")["original"], "Clipboard draft");
+        assert!(review.gate.claim(id, None, now).is_none());
+    }
+
+    #[tokio::test]
+    async fn unreadable_clipboard_retains_the_notice_but_a_cancelled_read_does_not() {
+        let failure = draft_after_capture(Err(Failure::Capture), 1, async {
+            Some(Err(ReadError::NoText))
+        }).await;
+        assert!(matches!(failure, Err(Failure::Capture)));
+        assert!(draft_after_capture(Err(Failure::Capture), 1, async { None })
+            .await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn protected_and_empty_inputs_do_not_read_the_fallback_clipboard() {
+        async fn unexpected_read() -> Option<Result<String, ReadError>> {
+            panic!("Unexpected clipboard fallback");
+        }
+        let protected = draft_after_capture(Err(Failure::CaptureProtected), 1, unexpected_read()).await;
+        assert!(matches!(protected, Err(Failure::CaptureProtected)));
+        assert!(draft_after_capture(Ok(None), 1, unexpected_read()).await.unwrap().is_none());
+    }
 
     #[test]
     fn capture_failure_shows_a_dismissible_notice_without_an_applicable_review() {

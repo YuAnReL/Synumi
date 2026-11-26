@@ -36,6 +36,7 @@ fn connection_error(error: ProviderError) -> &'static str {
 pub enum Failure {
     Setup,
     Capture,
+    CaptureProtected,
     ClipboardUnavailable,
     ClipboardEmpty,
     ClipboardTooLarge,
@@ -48,7 +49,7 @@ impl Failure {
     pub fn message_key(self) -> &'static str {
         match self {
             Self::Setup => "workerSetup",
-            Self::Capture => "captureFailed",
+            Self::Capture | Self::CaptureProtected => "captureFailed",
             Self::ClipboardUnavailable => "clipboardUnavailable",
             Self::ClipboardEmpty => "clipboardEmpty",
             Self::ClipboardTooLarge => "clipboardTooLarge",
@@ -61,7 +62,7 @@ impl Failure {
     pub fn message(self) -> &'static str {
         match self {
             Self::Setup => "Open Settings to configure the provider and credentials.",
-            Self::Capture => "Could not read the input. Try again or copy the draft and choose Refine clipboard from the tray.",
+            Self::Capture | Self::CaptureProtected => "Could not read the input. Copy the draft and press the refinement shortcut again.",
             Self::ClipboardUnavailable => "Could not read the clipboard. Copy the draft and try again.",
             Self::ClipboardEmpty => "Copy some text, then choose Refine clipboard again.",
             Self::ClipboardTooLarge => "The clipboard text exceeds 128 KiB. Copy a shorter draft.",
@@ -177,6 +178,7 @@ impl Workers {
         let capture = match self.connector.capture(original).await {
             Ok(capture) => capture,
             Err(InputError::Stale) => return Ok(None),
+            Err(InputError::Protected) => return Err(Failure::CaptureProtected),
             Err(_) => return Err(Failure::Capture),
         };
         let range = {
