@@ -9,7 +9,6 @@ pub fn valid_draft(text: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Capturing,
-    Confirming,
     Refining,
     Ready,
     Applying,
@@ -30,7 +29,7 @@ impl<S> Job<S> {
     }
 
     pub fn shows_text(&self) -> bool {
-        matches!(self.phase, Phase::Confirming | Phase::Ready) || self.preview.is_some()
+        self.phase == Phase::Ready || self.preview.is_some()
     }
 }
 
@@ -67,13 +66,7 @@ impl<S: Clone> Gate<S> {
         Some(self.sequence)
     }
 
-    pub fn captured(
-        &mut self,
-        id: u64,
-        snapshot: S,
-        deadline: Instant,
-        requires_confirmation: bool,
-    ) -> bool {
+    pub fn captured(&mut self, id: u64, snapshot: S, deadline: Instant) -> bool {
         let Some(job) = self
             .job
             .as_mut()
@@ -81,24 +74,10 @@ impl<S: Clone> Gate<S> {
         else {
             return false;
         };
-        job.phase = if requires_confirmation {
-            Phase::Confirming
-        } else {
-            Phase::Refining
-        };
+        job.phase = Phase::Refining;
         job.snapshot = Some(snapshot);
         job.deadline = Some(deadline);
         true
-    }
-
-    pub fn confirm(&mut self, id: u64, now: Instant) -> Option<S> {
-        let job = self
-            .job
-            .as_mut()
-            .filter(|job| job.id == id && job.phase == Phase::Confirming && !job.expired(now))?;
-        let snapshot = job.snapshot.clone()?;
-        job.phase = Phase::Refining;
-        Some(snapshot)
     }
 
     pub fn suggest(&mut self, id: u64, proposal: String, now: Instant) -> bool {
@@ -200,8 +179,7 @@ mod tests {
         assert!(gate.captured(
             id,
             "original input identity",
-            now + Duration::from_secs(300),
-            false
+            now + Duration::from_secs(300)
         ));
         id
     }
@@ -290,26 +268,5 @@ mod tests {
         assert!(gate.edit(id, "valid edit".into(), now));
         assert_eq!(gate.claim(id, None, now + Duration::from_secs(300)), None);
         assert!(gate.cancel(Some(id)));
-    }
-
-    #[test]
-    fn clipboard_snapshot_requires_one_current_explicit_confirmation() {
-        let mut gate = Gate::new();
-        let now = Instant::now();
-        let deadline = now + Duration::from_secs(2);
-        let dismissed = gate.start().unwrap();
-        assert!(gate.captured(dismissed, "previous clipboard", deadline, true));
-        assert!(gate.cancel(Some(dismissed)));
-
-        let id = gate.start().unwrap();
-        assert!(gate.captured(id, "original clipboard", deadline, true));
-        assert!(!gate.suggest(id, "unsolicited suggestion".into(), now));
-        assert!(!gate.edit(id, "not the clipboard".into(), now));
-        assert_eq!(gate.claim(id, None, now), None);
-        assert_eq!(gate.confirm(dismissed, now), None);
-        assert_eq!(gate.confirm(id, deadline), None);
-        assert_eq!(gate.confirm(id, now), Some("original clipboard"));
-        assert_eq!(gate.confirm(id, now), None);
-        assert!(gate.suggest(id, "suggested wording".into(), now));
     }
 }

@@ -36,9 +36,6 @@ fn connection_error(error: ProviderError) -> &'static str {
 pub enum Failure {
     Setup,
     Capture,
-    ClipboardUnavailable,
-    ClipboardEmpty,
-    ClipboardTooLarge,
     Verify,
     Model,
     ApplyUnknown,
@@ -49,9 +46,6 @@ impl Failure {
         match self {
             Self::Setup => "workerSetup",
             Self::Capture => "captureFailed",
-            Self::ClipboardUnavailable => "clipboardUnavailable",
-            Self::ClipboardEmpty => "clipboardEmpty",
-            Self::ClipboardTooLarge => "clipboardTooLarge",
             Self::Verify => "verifyFailed",
             Self::Model => "refinementFailed",
             Self::ApplyUnknown => "applyUnknown",
@@ -62,9 +56,6 @@ impl Failure {
         match self {
             Self::Setup => "Open Settings to configure the provider and credentials.",
             Self::Capture => "Could not read the input. Copy the draft and press the refinement shortcut again.",
-            Self::ClipboardUnavailable => "Could not read the clipboard. Copy the draft and try again.",
-            Self::ClipboardEmpty => "Copy some text, then choose Refine clipboard again.",
-            Self::ClipboardTooLarge => "The clipboard text exceeds 128 KiB. Copy a shorter draft.",
             Self::Verify => "The original input could not be verified. Review the current draft again.",
             Self::Model => "Could not refine the draft. Check the preview's API settings and connection.",
             Self::ApplyUnknown => "Could not confirm the update. Check the original input before continuing. Synumi did not send it.",

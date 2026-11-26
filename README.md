@@ -22,7 +22,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 ### 快速开始
 
-1. **启动 Synumi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，之后可在托盘菜单里选择 **如何润色** 重看。
+1. **启动 Synumi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，介绍光标、选区和剪贴板三种用法。之后可在托盘菜单里选择 **如何润色** 重看。
 2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。使用 ChatGPT 账号时，连接账号、选择模型，再点击 **保存模型服务**。使用 API 服务时，配置密钥和模型，再点击 **保存并测试连接**。
 3. **润色草稿。** 将光标留在输入框里，按默认快捷键 `Ctrl+Alt+R`。浮窗会随模型返回逐步显示建议。完整建议通过校验后，可编辑建议、用 `Shift+Enter` 换行，然后按 `Enter` 或点击 **应用润色** 写回原输入框。按 `Esc` 保留原稿。
 
@@ -46,7 +46,7 @@ Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括 Google
 
 快捷键先读取当前输入框。只有读不到时，才尝试读取按键前 15 秒内复制的剪贴板文字。有可用文字就直接开始润色，否则提示先复制文字再按快捷键。
 
-剪贴板润色的建议可以继续编辑。按 `Enter` 或点击 **复制建议** 后，可以回到原应用粘贴。你也可以随时从托盘选择 **从剪贴板润色**，核对原文后再开始。
+剪贴板润色的建议可以继续编辑。按 `Enter` 或点击 **复制建议** 后，可以回到原应用粘贴。
 
 润色时，本次处理的文字会发给你配置的模型服务。只支持读取整框的纯文本输入框仍按整框润色。在浮窗里手动做的修改留在本地。
 
@@ -107,7 +107,7 @@ Synumi improves grammar and wording while preserving your meaning, tone and requ
 
 ### Quick start
 
-1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch. Select **How to refine** in the tray to reopen it.
+1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch and covers the cursor, selection and clipboard. Select **How to refine** in the tray to reopen it.
 2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account, choose a model and click **Save provider**. For an API provider, configure the key and model, then click **Save and test connection**.
 3. **Refine a draft.** Leave the cursor in the input and press the default `Ctrl+Alt+R` shortcut. The suggestion appears in the popup as the model generates it. After the complete suggestion passes validation, edit it if needed, use `Shift+Enter` for a line break, and press `Enter` or click **Apply refinement** to write it back. Press `Esc` to keep the original.
 
@@ -131,7 +131,7 @@ In Windows Terminal, drag to select the text and use the same shortcut. Multilin
 
 The shortcut reads the focused input first. If the input cannot be read, the shortcut checks for clipboard text copied in the 15 seconds before the keypress. It starts refining that text immediately when available, or prompts you to copy text and try again.
 
-You can edit the clipboard suggestion, press `Enter` or choose **Copy suggestion**, and paste it into the original app. **Refine clipboard** in the tray is also available at any time and shows the original for confirmation first.
+You can edit the clipboard suggestion, press `Enter` or choose **Copy suggestion**, and paste it into the original app.
 
 The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
 
@@ -192,7 +192,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 ### 快速開始
 
-1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，之後可在系統匣內選擇 **如何潤飾** 再次查看。
+1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，介紹游標、選取範圍和剪貼簿三種用法。之後可在系統匣內選擇 **如何潤飾** 再次查看。
 2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。 使用 ChatGPT 帳號時，連結帳號、選擇模型，再點擊 **儲存模型服務**。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
 3. **潤飾草稿。** 將游標留在輸入框中，按預設快速鍵 `Ctrl+Alt+R`。浮動視窗會隨模型回傳逐步顯示建議。完整建議通過驗證後，可編輯建議、用 `Shift+Enter` 換行，再按 `Enter` 或點擊 **套用潤飾** 寫回原輸入框。按 `Esc` 保留原稿。
 
@@ -216,7 +216,7 @@ Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google
 
 快速鍵先讀取目前的輸入欄位。只有讀不到時，才嘗試讀取按鍵前 15 秒內複製的剪貼簿文字。有可用文字就直接開始潤飾，否則提示先複製文字再按快速鍵。
 
-剪貼簿潤飾的建議可以繼續編輯。按 `Enter` 或點選 **複製建議** 後，可以回到原應用程式貼上。你也可以隨時從系統匣選擇 **從剪貼簿潤飾**，核對原文後再開始。
+剪貼簿潤飾的建議可以繼續編輯。按 `Enter` 或點選 **複製建議** 後，可以回到原應用程式貼上。
 
 本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
 

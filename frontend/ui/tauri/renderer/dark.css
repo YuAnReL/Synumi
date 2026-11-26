@@ -17,8 +17,6 @@
   --apply-shadow: inset -1px -1px 0 #c4b6ff25, inset -2px -3px 7px #b8a3f318;
   --apply-glow: .45;
   --guide-surface: linear-gradient(145deg, #24283a, #211e32);
-  --guide-step-text: #e0d2ff;
-  --guide-step-surface: #3b3156;
   --guide-demo-surface: #2a2540;
   --guide-field-border: #9b89d7;
   --guide-field-surface: #191722;

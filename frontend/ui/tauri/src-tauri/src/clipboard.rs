@@ -144,14 +144,14 @@ pub enum ReadError {
     TooLarge,
 }
 
-pub enum ReadSource {
-    Tray,
-    Shortcut { pressed_at: u64, sequence: u32 },
+pub struct ReadSource {
+    pressed_at: u64,
+    sequence: u32,
 }
 
 impl ReadSource {
     pub fn at_shortcut() -> Self {
-        Self::Shortcut {
+        Self {
             pressed_at: unsafe { GetTickCount64() },
             sequence: unsafe { GetClipboardSequenceNumber() },
         }
@@ -190,21 +190,15 @@ impl Drop for Locked {
 }
 
 pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
-    let expected = match source {
-        ReadSource::Tray => None,
-        ReadSource::Shortcut {
-            pressed_at,
-            sequence,
-        } => {
-            let recent = RECENT.lock().map_err(|_| ReadError::Unavailable)?;
-            if !recent.eligible(sequence, pressed_at) {
-                return Err(ReadError::NoText);
-            }
-            Some(sequence)
+    let ReadSource { pressed_at, sequence } = source;
+    {
+        let recent = RECENT.lock().map_err(|_| ReadError::Unavailable)?;
+        if !recent.eligible(sequence, pressed_at) {
+            return Err(ReadError::NoText);
         }
-    };
+    }
     let _open = Open::acquire()?;
-    if expected.is_some_and(|sequence| unsafe { GetClipboardSequenceNumber() } != sequence) {
+    if unsafe { GetClipboardSequenceNumber() } != sequence {
         return Err(ReadError::Unavailable);
     }
     let format = u32::from(CF_UNICODETEXT);

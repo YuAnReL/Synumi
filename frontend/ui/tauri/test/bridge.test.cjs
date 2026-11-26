@@ -60,6 +60,11 @@ test("the renderer can read states and send explicit review decisions through a 
 });
 
 test("the welcome guide shows the configured shortcut, supports dragging, and dismisses from all three controls", async () => {
+  const guideMarkup = rendererSource("index.html").match(/<ul class="guide-workflows"[^>]*>([\s\S]*?)<\/ul>/)[1];
+  const workflowLabels = [...guideMarkup.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => key);
+  assert.deepEqual(workflowLabels, [
+    "guideDraftTitle", "guideDraft", "guideSelectionTitle", "guideSelection", "guideClipboardTitle", "guideClipboard",
+  ]);
   const requests = [];
   const nodes = new Map();
   let render, renderInitial, focused;
@@ -369,33 +374,30 @@ test("a delayed clipboard write cannot close a newer review", async () => {
   assert.equal(nodes.get("refined").value, "New suggestion.");
 });
 
-test("clipboard review confirms a read-only original before offering to copy an edited suggestion", async () => {
+test("shortcut clipboard review streams read-only text and then copies the edited suggestion", async () => {
   const copies = [];
   const { nodes, render, enter, decisions, edits } = reviewFixture({ copy: async (text) => {
     copies.push(text);
   } });
   await Promise.resolve();
   const clipboard = { id: 17, clipboard: true, copy_only: true, original: "<draft> I has a question." };
-  render({ ...clipboard, phase: "confirming" });
   const editor = nodes.get("refined");
   const action = nodes.get("apply");
-  assert.equal(editor.value, clipboard.original);
+  render({ ...clipboard, phase: "refining" });
+  assert.equal(action.hidden, true);
+  render({ ...clipboard, phase: "refining", preview: "<draft> I have" });
+  assert.equal(editor.value, "<draft> I have");
   assert.equal(editor.readOnly, true);
-  assert.equal(editor.attributes.get("aria-label"), "Clipboard original");
+  assert.equal(editor.attributes.get("aria-label"), "Refinement preview");
   assert.equal(editor.attributes.get("placeholder"), "");
-  assert.equal(action.attributes.get("aria-label"), "Refine");
-  assert.deepEqual(decisions, []);
-
+  assert.equal(action.disabled, true);
   enter("keydown");
-  assert.deepEqual(decisions, []);
-  assert.equal(enter("keyup"), true);
+  enter("keyup");
   await new Promise(setImmediate);
-  assert.deepEqual(decisions, [[17, "refine"]]);
+  assert.deepEqual(decisions, []);
   assert.deepEqual(copies, []);
   assert.deepEqual(edits, []);
 
-  render({ ...clipboard, phase: "refining" });
-  assert.equal(action.hidden, true);
   render({ ...clipboard, phase: "ready", refined: "<draft> I have a question." });
   assert.equal(action.attributes.get("aria-label"), "Copy suggestion");
   assert.equal(editor.readOnly, false);
@@ -403,7 +405,7 @@ test("clipboard review confirms a read-only original before offering to copy an 
   editor.dispatchEvent(new Event("input"));
   action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
-  assert.deepEqual(decisions, [[17, "refine"], [17, "keep"]]);
+  assert.deepEqual(decisions, [[17, "keep"]]);
   assert.deepEqual(copies, [editor.value]);
 });
 

@@ -26,7 +26,7 @@ const REVIEW_WIDTH: f64 = 624.0;
 const REVIEW_HEIGHT: f64 = 88.0;
 const PROBLEM_HEIGHT: f64 = 64.0;
 const GUIDE_WIDTH: f64 = 704.0;
-const GUIDE_HEIGHT: f64 = 210.0;
+const GUIDE_HEIGHT: f64 = 320.0;
 const MIN_REVIEW_HEIGHT: u32 = 52;
 const LIFETIME: Duration = Duration::from_secs(300);
 const PROBLEM_LIFETIME: Duration = Duration::from_secs(4);
@@ -43,7 +43,6 @@ enum Notice {
     Hidden,
     Welcome { first_launch: bool },
     Problem(Failure),
-    ClipboardProblem(Failure),
     ShortcutUnavailable,
     DraftProblem {
         id: u64,
@@ -67,7 +66,7 @@ impl Notice {
 #[derive(Clone)]
 enum Draft {
     Input(Snapshot),
-    Clipboard { text: String, origin: Option<isize> },
+    Clipboard { text: String, origin: isize },
 }
 
 impl Draft {
@@ -85,9 +84,9 @@ impl Draft {
         }
     }
 
-    fn origin(&self) -> Option<isize> {
+    fn origin(&self) -> isize {
         match self {
-            Self::Input(snapshot) => Some(snapshot.hwnd),
+            Self::Input(snapshot) => snapshot.hwnd,
             Self::Clipboard { origin, .. } => *origin,
         }
     }
@@ -101,22 +100,14 @@ struct Review {
 
 impl Review {
     fn capture(&mut self, id: u64, draft: Draft, now: Instant) -> bool {
-        let requires_confirmation = matches!(draft, Draft::Clipboard { origin: None, .. });
-        self.gate.captured(id, draft, now + LIFETIME, requires_confirmation)
+        self.gate.captured(id, draft, now + LIFETIME)
     }
 
     fn dismiss_clipboard(&mut self) -> bool {
         let id = self.gate.job().filter(|job| {
             matches!(job.snapshot, Some(Draft::Clipboard { .. }))
         }).map(|job| job.id);
-        if let Some(id) = id {
-            return self.gate.cancel(Some(id));
-        }
-        if matches!(self.notice, Notice::ClipboardProblem(_)) {
-            self.notice = Notice::Hidden;
-            return true;
-        }
-        false
+        id.is_some_and(|id| self.gate.cancel(Some(id)))
     }
 
     fn dismiss_draft_problem(&mut self, id: u64) -> bool {
@@ -138,7 +129,6 @@ impl Review {
         if let Some(job) = self.gate.job() {
             let phase = match job.phase {
                 Phase::Capturing => return json!({"phase":"paused"}),
-                Phase::Confirming => "confirming",
                 Phase::Refining => "refining",
                 Phase::Ready => "ready",
                 Phase::Applying => return json!({"id":job.id, "phase":"applying"}),
@@ -156,7 +146,7 @@ impl Review {
         match self.notice {
             Notice::Hidden => json!({"phase":"paused"}),
             Notice::Welcome { .. } => json!({"phase":"welcome", "shortcut":shortcut}),
-            Notice::Problem(error) | Notice::ClipboardProblem(error) | Notice::DraftProblem { error, .. } => {
+            Notice::Problem(error) | Notice::DraftProblem { error, .. } => {
                 json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()})
             }
             Notice::ShortcutUnavailable => {
@@ -369,8 +359,8 @@ fn app_page(url: &tauri::Url) -> bool {
 
 async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::Result<()> {
     const WIDTH: f64 = 230.0;
-    // tray-panel in style.css: frame 16, heading 35, actions 118.
-    const HEIGHT: f64 = 169.0;
+    // tray-panel in style.css: frame 16, heading 35, actions 90.
+    const HEIGHT: f64 = 141.0;
     let host = app.state::<Host>();
     let _ordered = host.tray.lock().await;
     if let Some(window) = app.get_webview_window(TRAY_WINDOW) {
@@ -424,10 +414,6 @@ fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<
     }
     if action == "language" {
         return Ok(json!(app.state::<Settings>().ui_language()));
-    }
-    if action == "clipboard" {
-        tauri::async_runtime::spawn(open_clipboard_review(app, window));
-        return Ok(json!(true));
     }
     if !matches!(action.as_str(), "settings" | "help" | "quit" | "dismiss") {
         return Err("Invalid tray action");
@@ -538,10 +524,9 @@ fn refresh(app: &AppHandle) {
             let snapshot = draft.and_then(Draft::input);
             let (original, bounds, draft_problem) = match review.notice {
                 Notice::DraftProblem { id, original, bounds, .. } => (Some(original), bounds, Some(id)),
-                _ => (draft.and_then(Draft::origin), snapshot.and_then(|snapshot| snapshot.bounds), None),
+                _ => (draft.map(Draft::origin), snapshot.and_then(|snapshot| snapshot.bounds), None),
             };
-            let clipboard = matches!(draft, Some(Draft::Clipboard { .. }))
-                || matches!(review.notice, Notice::ClipboardProblem(_));
+            let clipboard = matches!(draft, Some(Draft::Clipboard { .. }));
             (
                 review.visible(),
                 original,
@@ -551,7 +536,7 @@ fn refresh(app: &AppHandle) {
                     _ => None,
                 },
                 draft_problem,
-                job.filter(|job| matches!(job.phase, Phase::Confirming | Phase::Ready)).map(|job| job.id),
+                job.filter(|job| job.phase == Phase::Ready).map(|job| job.id),
                 clipboard,
                 clipboard && !job.is_some_and(|job| job.shows_text()),
             )
@@ -601,11 +586,7 @@ fn refresh(app: &AppHandle) {
             let _ = place(&window, None, REVIEW_HEIGHT, PopupPlacement::KeepPosition);
         }
         let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
-        if clipboard && original.is_none() {
-            if needs_layout && window.show().is_ok() {
-                let _ = window.set_focus();
-            }
-        } else if let Some(first_launch) = welcome {
+        if let Some(first_launch) = welcome {
             if visible || window.show().is_ok() {
                 if first_launch {
                     app.state::<Settings>().mark_welcome_shown();
@@ -617,7 +598,7 @@ fn refresh(app: &AppHandle) {
             let review_window = window.clone();
             let _ = window.run_on_main_thread(move || {
                 let active = app.state::<Host>().review.lock().unwrap().gate.job().is_some_and(|job| {
-                    job.id == id && matches!(job.phase, Phase::Confirming | Phase::Ready) && !job.expired(Instant::now())
+                    job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
                 });
                 // The foreground window may have changed while this task was queued.
                 if active && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
@@ -685,7 +666,7 @@ fn cancel(app: &AppHandle, id: Option<u64>, notice: Notice) -> bool {
     cancelled
 }
 
-fn live(app: &AppHandle, id: u64, target: Option<isize>) -> bool {
+fn live(app: &AppHandle, id: u64, target: isize) -> bool {
     let host = app.state::<Host>();
     let expired = {
         let review = host.review.lock().unwrap();
@@ -698,7 +679,7 @@ fn live(app: &AppHandle, id: u64, target: Option<isize>) -> bool {
         };
         job.expired(Instant::now())
     };
-    if expired || target.is_some_and(|target| !original_or_review_has_focus(app, target)) {
+    if expired || !original_or_review_has_focus(app, target) {
         cancel(app, Some(id), Notice::Hidden);
         return false;
     }
@@ -708,7 +689,7 @@ fn live(app: &AppHandle, id: u64, target: Option<isize>) -> bool {
 async fn while_live<T>(
     app: &AppHandle,
     id: u64,
-    target: Option<isize>,
+    target: isize,
     operation: impl Future<Output = T>,
 ) -> Option<T> {
     tokio::pin!(operation);
@@ -721,24 +702,11 @@ async fn while_live<T>(
     None
 }
 
-fn publish_preview(app: &AppHandle, id: u64, target: Option<isize>, text: String) {
+fn publish_preview(app: &AppHandle, id: u64, target: isize, text: String) {
     if live(app, id, target)
         && app.state::<Host>().review.lock().unwrap().gate.preview(id, text, Instant::now())
     {
         let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
-    }
-}
-
-async fn show_tray_clipboard_review(app: &AppHandle, id: u64, text: String) {
-    if !live(app, id, None) {
-        return;
-    }
-    let captured = app.state::<Host>().review.lock().unwrap().capture(
-        id, Draft::Clipboard { text, origin: None }, Instant::now(),
-    );
-    if captured {
-        refresh(app);
-        while_live(app, id, None, pending::<()>()).await;
     }
 }
 
@@ -752,72 +720,6 @@ async fn read_clipboard(source: ReadSource) -> Result<String, ReadError> {
     }
 }
 
-async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
-    let host = app.state::<Host>();
-    let Ok(ordered) = host.tray.try_lock() else { return; };
-    if !tray.is_focused().unwrap_or(false) {
-        return;
-    }
-    let id = {
-        let mut review = host.review.lock().unwrap();
-        review.gate.cancel(None);
-        let Some(id) = review.gate.start() else { return; };
-        review.notice = Notice::Hidden;
-        id
-    };
-    let read = read_clipboard(ReadSource::Tray).await;
-    if !tray.is_focused().unwrap_or(false) {
-        cancel(&app, Some(id), Notice::Hidden);
-        return;
-    }
-    let draft = match read {
-        Ok(text) => Ok(text),
-        Err(ReadError::NoText) => Err(Failure::ClipboardEmpty),
-        Err(ReadError::TooLarge) => Err(Failure::ClipboardTooLarge),
-        Err(ReadError::Unavailable) => Err(Failure::ClipboardUnavailable),
-    };
-    let _ = tray.destroy();
-    drop(ordered);
-    match draft {
-        Ok(text) => show_tray_clipboard_review(&app, id, text).await,
-        Err(error) => { cancel(&app, Some(id), Notice::ClipboardProblem(error)); }
-    }
-}
-
-fn confirm_clipboard(app: &AppHandle, id: u64) -> bool {
-    let Some(target) = companion(app) else { return false; };
-    if unsafe { GetForegroundWindow() } != target {
-        return false;
-    }
-    let host = app.state::<Host>();
-    let Some(Draft::Clipboard { text, .. }) = host.review.lock().unwrap().gate.confirm(id, Instant::now())
-    else {
-        return false;
-    };
-    refresh(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let host = app.state::<Host>();
-        let result = while_live(&app, id, Some(target), async {
-            let workers = host.workers.as_ref().map_err(|error| *error)?;
-            workers.refine(&text, app.state::<Settings>().options(), |preview| {
-                publish_preview(&app, id, Some(target), preview);
-            }).await
-        }).await;
-        match result {
-            Some(Ok(proposal)) => {
-                let ready = host.review.lock().unwrap().gate.suggest(id, proposal, Instant::now());
-                if ready {
-                    refresh(&app);
-                }
-            }
-            Some(Err(error)) => { cancel(&app, Some(id), Notice::ClipboardProblem(error)); }
-            None => {}
-        }
-    });
-    true
-}
-
 async fn draft_after_capture(
     captured: Result<Option<Snapshot>, Failure>,
     original: isize,
@@ -826,7 +728,7 @@ async fn draft_after_capture(
     match captured {
         Ok(snapshot) => Ok(snapshot.map(Draft::Input)),
         Err(Failure::Capture) => match clipboard.await {
-            Some(Ok(text)) => Ok(Some(Draft::Clipboard { text, origin: Some(original) })),
+            Some(Ok(text)) => Ok(Some(Draft::Clipboard { text, origin: original })),
             Some(Err(_)) => Err(Failure::Capture),
             None => Ok(None),
         },
@@ -842,16 +744,15 @@ async fn capture_and_refine(
 ) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let workers = host.workers.as_ref().map_err(|error| *error)?;
-    let target = Some(original);
-    let Some(captured) = while_live(app, id, target, workers.capture(original)).await else {
+    let Some(captured) = while_live(app, id, original, workers.capture(original)).await else {
         return Ok(());
     };
-    let clipboard = while_live(app, id, target, read_clipboard(clipboard_source));
+    let clipboard = while_live(app, id, original, read_clipboard(clipboard_source));
     let Some(draft) = draft_after_capture(captured, original, clipboard).await? else {
         cancel(app, Some(id), Notice::Hidden);
         return Ok(());
     };
-    if !live(app, id, target)
+    if !live(app, id, original)
         || !host.review.lock().unwrap().capture(id, draft.clone(), Instant::now())
     {
         return Ok(());
@@ -859,14 +760,14 @@ async fn capture_and_refine(
     refresh(app);
     let options = app.state::<Settings>().options();
     let refinement = workers.refine(draft.text(), options, |preview| {
-        publish_preview(app, id, target, preview);
+        publish_preview(app, id, original, preview);
     });
-    let Some(proposal) = while_live(app, id, target, refinement).await else {
+    let Some(proposal) = while_live(app, id, original, refinement).await else {
         return Ok(());
     };
     let proposal = proposal?;
     if let Some(snapshot) = draft.input() {
-        let Some(verified) = while_live(app, id, target, workers.verify(snapshot, companion(app))).await
+        let Some(verified) = while_live(app, id, original, workers.verify(snapshot, companion(app))).await
         else {
             return Ok(());
         };
@@ -884,14 +785,14 @@ async fn capture_and_refine(
     }
     refresh(app);
     if let Some(snapshot) = draft.input() {
-        while let Some(verified) = while_live(app, id, target, async {
+        while let Some(verified) = while_live(app, id, original, async {
             tokio::time::sleep(Duration::from_secs(2)).await;
             workers.verify(snapshot, companion(app)).await
         }).await {
             verified?;
         }
     } else {
-        while_live(app, id, target, pending::<()>()).await;
+        while_live(app, id, original, pending::<()>()).await;
     }
     Ok(())
 }
@@ -939,7 +840,7 @@ fn shortcut(app: &AppHandle) {
                 let draft = review.gate.job().filter(|job| job.id == id)
                     .and_then(|job| job.snapshot.as_ref());
                 match draft {
-                    Some(Draft::Clipboard { origin: Some(original), .. }) => Notice::DraftProblem {
+                    Some(Draft::Clipboard { origin: original, .. }) => Notice::DraftProblem {
                         id, error, original: *original, bounds: None,
                     },
                     _ => Notice::for_failure(id, error, original, draft.and_then(Draft::input)),
@@ -988,7 +889,7 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
             .and_then(|snapshot| snapshot.bounds);
         (review.view(&shortcut), bounds)
     };
-    if matches!(view["phase"].as_str(), Some("ready" | "confirming")) || view["preview"].is_string() {
+    if view["phase"] == "ready" || view["preview"].is_string() {
         let max_height = popup_monitor(&window, bounds)
             .map_or(REVIEW_HEIGHT as u32, |(monitor, _)| max_review_height(&monitor));
         view["max_height"] = json!(max_height);
@@ -1056,7 +957,7 @@ async fn popup_drag(window: WebviewWindow, app: AppHandle, id: Option<u64>) -> R
         let mut review = host.review.lock().unwrap();
         match id {
             Some(id) if review.gate.job().is_some_and(|job| {
-                job.id == id && matches!(job.phase, Phase::Confirming | Phase::Refining | Phase::Ready) && !job.expired(Instant::now())
+                job.id == id && matches!(job.phase, Phase::Refining | Phase::Ready) && !job.expired(Instant::now())
             }) => {},
             None if review.gate.job().is_none() && matches!(review.notice, Notice::Welcome { .. }) => {},
             _ => return Ok(false),
@@ -1093,7 +994,6 @@ async fn review_decision(
             return Ok(cancel(&app, Some(id), Notice::Hidden));
         }
         "cancel" => return Ok(cancel(&app, Some(id), Notice::Hidden)),
-        "refine" => return Ok(confirm_clipboard(&app, id)),
         "apply" => {}
         _ => return Ok(false),
     }
@@ -1246,7 +1146,7 @@ mod tests {
         let draft = draft_after_capture(Err(Failure::Capture), 1, async {
             Some(Ok("Clipboard draft".into()))
         }).await.unwrap().unwrap();
-        assert_eq!(draft.origin(), Some(1));
+        assert_eq!(draft.origin(), 1);
         assert!(draft.input().is_none());
 
         let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
@@ -1255,7 +1155,6 @@ mod tests {
         assert!(review.capture(id, draft, now));
         assert_eq!(review.view("Ctrl+Alt+R")["phase"], "refining");
         assert_eq!(review.view("Ctrl+Alt+R")["original"], "Clipboard draft");
-        assert!(review.gate.confirm(id, now).is_none());
         assert!(review.gate.claim(id, None, now).is_none());
         assert!(review.gate.preview(id, "Suggested".into(), now));
         assert_eq!(review.view("Ctrl+Alt+R")["preview"], "Suggested");
@@ -1264,6 +1163,10 @@ mod tests {
         assert_eq!(ready["phase"], "ready");
         assert_eq!(ready["copy_only"], true);
         assert!(review.gate.job().unwrap().snapshot.as_ref().and_then(Draft::input).is_none());
+        assert!(review.dismiss_clipboard());
+        assert_eq!(review.view("Ctrl+Alt+R")["phase"], "paused");
+        assert!(review.gate.start().is_some());
+        assert!(!review.dismiss_clipboard());
     }
 
     #[tokio::test]
@@ -1321,29 +1224,5 @@ mod tests {
         assert!(review.visible());
         assert!(review.dismiss_draft_problem(2));
         assert!(!review.visible());
-    }
-
-    #[test]
-    fn a_tray_clipboard_draft_still_waits_for_confirmation() {
-        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
-        let now = Instant::now();
-        let id = review.gate.start().unwrap();
-        assert!(review.capture(
-            id, Draft::Clipboard { text: "Clipboard draft".into(), origin: None }, now,
-        ));
-        let preview = review.view("Ctrl+Alt+R");
-        assert_eq!(preview["phase"], "confirming");
-        assert_eq!(preview["original"], "Clipboard draft");
-        assert_eq!(preview["copy_only"], true);
-        assert!(review.gate.confirm(id, now).is_some());
-        assert!(review.gate.suggest(id, "Suggested wording".into(), now));
-        let ready = review.view("Ctrl+Alt+R");
-        assert_eq!(ready["phase"], "ready");
-        assert_eq!(ready["copy_only"], true);
-        assert!(review.gate.job().unwrap().snapshot.as_ref().and_then(Draft::input).is_none());
-        assert!(review.dismiss_clipboard());
-        assert_eq!(review.view("Ctrl+Alt+R")["phase"], "paused");
-        assert!(review.gate.start().is_some());
-        assert!(!review.dismiss_clipboard());
     }
 }

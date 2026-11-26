@@ -20,7 +20,7 @@ if (CSS.supports("backdrop-filter", "url(#review-rim-lens)")) {
 }
 
 function canDecide(phase) {
-  return phase === "ready" || phase === "confirming";
+  return phase === "ready";
 }
 
 function showsText(value) {
@@ -76,11 +76,10 @@ function render(value) {
   state = value; pending = false;
   const guide = state.phase === "welcome";
   const ready = state.phase === "ready";
-  const confirming = state.phase === "confirming";
   const streaming = state.phase === "refining" && Boolean(state.preview);
   const showText = showsText(state);
   review.hidden = guide;
-  review.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : "review"));
+  review.setAttribute("aria-label", text("review"));
   review.setAttribute("data-phase", state.phase);
   review.setAttribute("data-clipboard", String(Boolean(state.clipboard)));
   reviewDrag.hidden = !showText && state.phase !== "refining";
@@ -100,14 +99,14 @@ function render(value) {
     if (enteringGuide) shortcutGuide.focus({ preventScroll: true });
   }
   editor.hidden = !showText;
-  editor.value = confirming ? state.original : ready ? state.refined || "" : streaming ? state.preview : "";
-  editor.setAttribute("aria-label", text(confirming ? "clipboardOriginal" : streaming ? "streamingPreview" : "editRefinement"));
-  editor.setAttribute("placeholder", confirming || streaming || state.copy_only ? "" : text("enterText"));
+  editor.value = ready ? state.refined || "" : streaming ? state.preview : "";
+  editor.setAttribute("aria-label", text(streaming ? "streamingPreview" : "editRefinement"));
+  editor.setAttribute("placeholder", streaming || state.copy_only ? "" : text("enterText"));
   acceptedText = editor.value; editedSinceRender = false;
-  const help = text(streaming ? "refining" : confirming ? "clipboardConfirmHelp" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
-  byId("edit-status").textContent = streaming || confirming || (ready && state.copy_only) ? help : "";
+  const help = text(streaming ? "refining" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
+  byId("edit-status").textContent = streaming || (ready && state.copy_only) ? help : "";
   byId("review-help").textContent = help;
-  const actionLabel = text(confirming ? "refineClipboard" : state.copy_only ? "copySuggestion" : "apply");
+  const actionLabel = text(state.copy_only ? "copySuggestion" : "apply");
   clipboardAction.hidden = !state.clipboard;
   clipboardAction.textContent = state.clipboard ? actionLabel : "";
   apply.setAttribute("aria-label", actionLabel);
@@ -126,9 +125,7 @@ async function finishReview() {
   const id = state.id;
   pending = true; updateEditor();
   try {
-    if (state.phase === "confirming") {
-      await api.decide(id, "refine");
-    } else if (state.copy_only) {
+    if (state.copy_only) {
       try {
         await navigator.clipboard.writeText(editor.value);
       } catch {

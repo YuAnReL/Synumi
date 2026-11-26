@@ -22,8 +22,6 @@
   --apply-glow: 1;
   --guide-surface: linear-gradient(145deg, #f7f8fd, #edf0fc);
   --guide-rim: linear-gradient(125deg, #acbcfa, #b1b3fc 52%, #d2b6f3);
-  --guide-step-text: #393077;
-  --guide-step-surface: #ddd7fa;
   --guide-demo-surface: #e8e4fa;
   --guide-field-border: #9990e8;
   --guide-field-surface: #f9f8ff;
@@ -231,30 +229,20 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 #guide-close:hover { background: var(--surface-hover); }
 .guide-content {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
   align-items: center;
   gap: 22px;
 }
 .guide-copy h1 { margin: 0 0 9px; font-size: 22px; line-height: 1.15; font-weight: 680; }
-.guide-steps { display: grid; gap: 4px; margin: 0; padding: 0; counter-reset: guide-step; }
-.guide-steps li {
+.guide-workflows { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.guide-workflows li {
   display: grid;
-  grid-template-columns: 22px 1fr;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  font-weight: 550;
-  counter-increment: guide-step;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.35;
 }
-.guide-steps li::before {
-  content: counter(guide-step);
-  display: grid;
-  place-items: center;
-  height: 22px;
-  border-radius: 50%;
-  color: var(--guide-step-text);
-  background: var(--guide-step-surface);
-}
+.guide-workflows strong { color: var(--text); font-weight: 650; }
+.guide-workflows span { color: var(--muted-text); }
 .guide-demo { display: grid; gap: 12px; padding: 12px 16px; border-radius: 14px; background: var(--guide-demo-surface); }
 .guide-field {
   display: flex;
