@@ -46,7 +46,7 @@ Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括 Google
 
 如果无法读取当前输入框，快捷键会显示一条短暂提示，光标留在原应用。
 
-此时可以先复制要润色的文字，再右键点击托盘图标，选择 **从剪贴板润色**。核对原文后点击 **润色**。建议可以继续编辑，按 `Enter` 或点击 **复制建议** 复制并关闭浮窗，然后回到原应用粘贴。
+复制要润色的文字后，15 秒内按同一个快捷键会优先打开剪贴板原文确认。核对原文后按 `Enter` 或点击 **润色**。建议可以继续编辑，复制后回到原应用粘贴。超过 15 秒，快捷键照常读取焦点输入框，也可以从托盘选择 **从剪贴板润色**。
 
 润色时，本次处理的文字会发给你配置的模型服务。只支持读取整框的纯文本输入框仍按整框润色。在浮窗里手动做的修改留在本地。
 
@@ -131,7 +131,7 @@ In Windows Terminal, drag to select the text and use the same shortcut. Multilin
 
 If Synumi cannot read the focused input, the shortcut shows a brief message and leaves focus in the original app.
 
-You can copy the text yourself and choose **Refine clipboard** from the tray menu. Check the copied text before choosing **Refine**. You can edit the suggestion, press `Enter` or select **Copy suggestion** to copy and close the popup, then paste it in the original app.
+Copy the draft and press the same shortcut within 15 seconds to review the clipboard text first. Check the original and press `Enter` or choose **Refine**. You can edit and copy the suggestion, then paste it in the original app. After 15 seconds the shortcut uses the focused input as usual. **Refine clipboard** in the tray is also available at any time.
 
 The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
 
@@ -216,7 +216,7 @@ Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google
 
 如果無法讀取目前的輸入欄位，快速鍵會顯示一則短暫提示，焦點留在原應用程式。
 
-此時可以先複製要潤飾的文字，再以滑鼠右鍵點擊系統匣圖示並選擇 **從剪貼簿潤飾**。核對原文後點選 **潤飾**。建議可以繼續編輯，按 `Enter` 或點擊 **複製建議** 以複製並關閉浮動視窗，然後回到原應用程式貼上。
+複製要潤飾的文字後，15 秒內按同一個快速鍵會優先開啟剪貼簿原文確認。核對原文後按 `Enter` 或點選 **潤飾**。建議可以繼續編輯，複製後回到原應用程式貼上。超過 15 秒，快速鍵照常讀取焦點輸入框，也可以從系統匣選擇 **從剪貼簿潤飾**。
 
 本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
 

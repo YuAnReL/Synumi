@@ -67,14 +67,21 @@ impl Notice {
 #[derive(Clone)]
 enum Draft {
     Input(Snapshot),
-    Clipboard(String),
+    Clipboard { text: String, origin: Option<isize> },
 }
 
 impl Draft {
     fn input(&self) -> Option<&Snapshot> {
         match self {
             Self::Input(snapshot) => Some(snapshot),
-            Self::Clipboard(_) => None,
+            Self::Clipboard { .. } => None,
+        }
+    }
+
+    fn origin(&self) -> Option<isize> {
+        match self {
+            Self::Input(snapshot) => Some(snapshot.hwnd),
+            Self::Clipboard { origin, .. } => *origin,
         }
     }
 }
@@ -88,7 +95,7 @@ struct Review {
 impl Review {
     fn dismiss_clipboard(&mut self) -> bool {
         let id = self.gate.job().filter(|job| {
-            matches!(job.snapshot, Some(Draft::Clipboard(_)))
+            matches!(job.snapshot, Some(Draft::Clipboard { .. }))
         }).map(|job| job.id);
         if let Some(id) = id {
             return self.gate.cancel(Some(id));
@@ -127,7 +134,7 @@ impl Review {
             if let Some(draft) = &job.snapshot {
                 let (original, clipboard, copy_only) = match draft {
                     Draft::Input(snapshot) => (&snapshot.text, false, snapshot.copy_only),
-                    Draft::Clipboard(text) => (text, true, true),
+                    Draft::Clipboard { text, .. } => (text, true, true),
                 };
                 return json!({"id":job.id, "phase":phase, "original":original, "refined":job.proposal, "preview":job.preview,
                     "clipboard":clipboard, "copy_only":copy_only,
@@ -153,6 +160,7 @@ struct Host {
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     workers: Result<Workers, Failure>,
+    clipboard_listener: Option<clipboard::Listener>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -511,16 +519,16 @@ fn refresh(app: &AppHandle) {
                 return;
             }
         };
-        let (show, original, bounds, welcome, draft_problem, ready_id, clipboard, compact_clipboard) = {
+        let (show, original, bounds, welcome, draft_problem, focus_id, clipboard, compact_clipboard) = {
             let review = host.review.lock().unwrap();
             let job = review.gate.job();
             let draft = job.and_then(|job| job.snapshot.as_ref());
             let snapshot = draft.and_then(Draft::input);
             let (original, bounds, draft_problem) = match review.notice {
                 Notice::DraftProblem { id, original, bounds, .. } => (Some(original), bounds, Some(id)),
-                _ => (snapshot.map(|snapshot| snapshot.hwnd), snapshot.and_then(|snapshot| snapshot.bounds), None),
+                _ => (draft.and_then(Draft::origin), snapshot.and_then(|snapshot| snapshot.bounds), None),
             };
-            let clipboard = matches!(draft, Some(Draft::Clipboard(_)))
+            let clipboard = matches!(draft, Some(Draft::Clipboard { .. }))
                 || matches!(review.notice, Notice::ClipboardProblem(_));
             (
                 review.visible(),
@@ -531,7 +539,7 @@ fn refresh(app: &AppHandle) {
                     _ => None,
                 },
                 draft_problem,
-                job.filter(|job| job.phase == Phase::Ready).map(|job| job.id),
+                job.filter(|job| matches!(job.phase, Phase::Confirming | Phase::Ready)).map(|job| job.id),
                 clipboard,
                 clipboard && !job.is_some_and(|job| job.shows_text()),
             )
@@ -581,7 +589,7 @@ fn refresh(app: &AppHandle) {
             let _ = place(&window, None, REVIEW_HEIGHT, PopupPlacement::KeepPosition);
         }
         let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
-        if clipboard {
+        if clipboard && original.is_none() {
             if needs_layout && window.show().is_ok() {
                 let _ = window.set_focus();
             }
@@ -592,15 +600,15 @@ fn refresh(app: &AppHandle) {
                 }
                 let _ = window.set_focus();
             }
-        } else if let (Some(id), Some(original)) = (ready_id, original) {
+        } else if let (Some(id), Some(original)) = (focus_id, original) {
             let app = app.clone();
             let review_window = window.clone();
             let _ = window.run_on_main_thread(move || {
-                let ready = app.state::<Host>().review.lock().unwrap().gate.job().is_some_and(|job| {
-                    job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
+                let active = app.state::<Host>().review.lock().unwrap().gate.job().is_some_and(|job| {
+                    job.id == id && matches!(job.phase, Phase::Confirming | Phase::Ready) && !job.expired(Instant::now())
                 });
                 // The foreground window may have changed while this task was queued.
-                if ready && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
+                if active && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
                     let _ = review_window.set_focus();
                 }
             });
@@ -709,6 +717,19 @@ fn publish_preview(app: &AppHandle, id: u64, target: Option<isize>, text: String
     }
 }
 
+async fn show_clipboard_review(app: &AppHandle, id: u64, text: String, origin: Option<isize>) {
+    if !live(app, id, origin) {
+        return;
+    }
+    let captured = app.state::<Host>().review.lock().unwrap().gate.captured(
+        id, Draft::Clipboard { text, origin }, Instant::now() + LIFETIME, true,
+    );
+    if captured {
+        refresh(app);
+        while_live(app, id, origin, pending::<()>()).await;
+    }
+}
+
 async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
     let host = app.state::<Host>();
     let Ok(ordered) = host.tray.try_lock() else { return; };
@@ -739,15 +760,7 @@ async fn open_clipboard_review(app: AppHandle, tray: WebviewWindow) {
     let _ = tray.destroy();
     drop(ordered);
     match draft {
-        Ok(text) => {
-            let captured = host.review.lock().unwrap().gate.captured(
-                id, Draft::Clipboard(text), Instant::now() + LIFETIME, true,
-            );
-            if captured {
-                refresh(&app);
-                while_live(&app, id, None, pending::<()>()).await;
-            }
-        }
+        Ok(text) => show_clipboard_review(&app, id, text, None).await,
         Err(error) => { cancel(&app, Some(id), Notice::ClipboardProblem(error)); }
     }
 }
@@ -758,7 +771,7 @@ fn confirm_clipboard(app: &AppHandle, id: u64) -> bool {
         return false;
     }
     let host = app.state::<Host>();
-    let Some(Draft::Clipboard(text)) = host.review.lock().unwrap().gate.confirm(id, Instant::now())
+    let Some(Draft::Clipboard { text, .. }) = host.review.lock().unwrap().gate.confirm(id, Instant::now())
     else {
         return false;
     };
@@ -861,6 +874,7 @@ fn shortcut(app: &AppHandle) {
     if original == 0 {
         return;
     }
+    let recent_clipboard = clipboard::recent_sequence();
     let (id, had_notice) = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
@@ -879,6 +893,20 @@ fn shortcut(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if let Some(sequence) = recent_clipboard {
+            let read = while_live(&app, id, Some(original), tokio::time::timeout(
+                Duration::from_secs(2),
+                tauri::async_runtime::spawn_blocking(move || clipboard::read_recent_text(sequence)),
+            )).await;
+            match read {
+                Some(Ok(Ok(Ok(text)))) => {
+                    show_clipboard_review(&app, id, text, Some(original)).await;
+                    return;
+                }
+                None => return,
+                _ => {} // Keep using the focused input if the new clipboard text cannot be read.
+            }
+        }
         if let Err(error) = capture_and_refine(&app, id, original).await {
             let notice = {
                 let host = app.state::<Host>();
@@ -1022,7 +1050,19 @@ async fn review_decision(
 ) -> Result<bool, &'static str> {
     authorize(&window)?;
     match action.as_str() {
-        "keep" | "cancel" => return Ok(cancel(&app, Some(id), Notice::Hidden)),
+        "keep" => {
+            let host = app.state::<Host>();
+            let review = host.review.lock().unwrap();
+            if review.gate.job().is_some_and(|job| {
+                job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
+                    && job.snapshot.as_ref().is_some_and(|draft| draft.input().is_none_or(|input| input.copy_only))
+            }) {
+                clipboard::ignore_copied_suggestion();
+            }
+            drop(review);
+            return Ok(cancel(&app, Some(id), Notice::Hidden));
+        }
+        "cancel" => return Ok(cancel(&app, Some(id), Notice::Hidden)),
         "refine" => return Ok(confirm_clipboard(&app, id)),
         "apply" => {}
         _ => return Ok(false),
@@ -1106,6 +1146,7 @@ pub fn run() {
                 review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None }),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()), workers: Workers::new(directory, legacy),
+                clipboard_listener: clipboard::Listener::start(),
             });
             app.manage(settings);
             let icon = tauri::image::Image::from_bytes(include_bytes!("../../renderer/synumi.png"))?;
@@ -1150,12 +1191,16 @@ pub fn run() {
         })
         .build(tauri::generate_context!());
     match application {
-        Ok(app) => app.run(|_, event| {
+        Ok(app) => app.run(|app, event| {
             if let RunEvent::ExitRequested {
                 code: None, api, ..
             } = event
             {
                 api.prevent_exit();
+            } else if matches!(event, RunEvent::Exit) {
+                if let Some(listener) = &app.state::<Host>().clipboard_listener {
+                    listener.stop();
+                }
             }
         }),
         Err(_) => eprintln!("Could not initialize Synumi."),
@@ -1209,7 +1254,7 @@ mod tests {
         let now = Instant::now();
         let id = review.gate.start().unwrap();
         assert!(review.gate.captured(
-            id, Draft::Clipboard("Clipboard draft".into()), now + LIFETIME, true,
+            id, Draft::Clipboard { text: "Clipboard draft".into(), origin: Some(1) }, now + LIFETIME, true,
         ));
         let preview = review.view("Ctrl+Alt+R");
         assert_eq!(preview["phase"], "confirming");

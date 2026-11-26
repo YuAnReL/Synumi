@@ -1,15 +1,142 @@
 use crate::review::MAX_DRAFT_BYTES;
-use std::{mem::size_of, ptr, slice};
-use windows_sys::Win32::{
-    Foundation::HGLOBAL,
-    System::{
-        DataExchange::{
-            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+use std::{mem::size_of, ptr, slice, sync::Mutex};
+use windows_sys::{
+    w,
+    Win32::{
+        Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, WPARAM},
+        System::{
+            DataExchange::{
+                AddClipboardFormatListener, CloseClipboard, GetClipboardData,
+                GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+                RemoveClipboardFormatListener,
+            },
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+            SystemInformation::GetTickCount64,
         },
-        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
-        Ole::CF_UNICODETEXT,
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, GetMessageTime, HWND_MESSAGE, WM_CLIPBOARDUPDATE,
+            },
+        },
     },
 };
+
+const FRESH_MILLIS: u64 = 15_000;
+
+struct Recent {
+    update: Option<(u32, u64)>,
+    ignored: Option<u32>,
+}
+
+impl Recent {
+    fn observe(&mut self, sequence: u32, posted_at: u64) {
+        self.update = Some((sequence, posted_at));
+        if self.ignored != Some(sequence) {
+            self.ignored = None;
+        }
+    }
+
+    fn eligible(&self, sequence: u32, now: u64) -> bool {
+        self.update.is_some_and(|(observed, posted_at)| {
+            sequence != 0
+                && sequence == observed
+                && self.ignored != Some(sequence)
+                && now
+                    .checked_sub(posted_at)
+                    .is_some_and(|age| age <= FRESH_MILLIS)
+        })
+    }
+}
+
+static RECENT: Mutex<Recent> = Mutex::new(Recent {
+    update: None,
+    ignored: None,
+});
+
+// The host creates and stops this message-only window on its event-loop thread.
+pub struct Listener(isize);
+
+impl Listener {
+    pub fn start() -> Option<Self> {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                w!("STATIC"),
+                ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            )
+        };
+        if hwnd.is_null() {
+            return None;
+        }
+        let listener = Self(hwnd as isize);
+        if unsafe { SetWindowSubclass(hwnd, Some(clipboard_message), 0, 0) } == 0
+            || unsafe { AddClipboardFormatListener(hwnd) } == 0
+        {
+            listener.stop();
+            return None;
+        }
+        Some(listener)
+    }
+
+    pub fn stop(&self) {
+        let hwnd = self.0 as HWND;
+        unsafe {
+            RemoveClipboardFormatListener(hwnd);
+            RemoveWindowSubclass(hwnd, Some(clipboard_message), 0);
+            DestroyWindow(hwnd);
+        }
+    }
+}
+
+unsafe extern "system" fn clipboard_message(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    if message == WM_CLIPBOARDUPDATE {
+        if let Ok(mut recent) = RECENT.lock() {
+            let now = unsafe { GetTickCount64() };
+            // Message times use the low 32 bits of the system uptime.
+            let age = (now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32);
+            recent.observe(
+                unsafe { GetClipboardSequenceNumber() },
+                now.saturating_sub(u64::from(age)),
+            );
+        }
+        return 0;
+    }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+pub fn recent_sequence() -> Option<u32> {
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    let now = unsafe { GetTickCount64() };
+    RECENT
+        .lock()
+        .ok()?
+        .eligible(sequence, now)
+        .then_some(sequence)
+}
+
+pub fn ignore_copied_suggestion() {
+    if let Ok(mut recent) = RECENT.lock() {
+        recent.ignored = Some(unsafe { GetClipboardSequenceNumber() });
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadError {
@@ -35,10 +162,21 @@ impl Drop for Locked {
 }
 
 pub fn read_text() -> Result<String, ReadError> {
+    read_matching_text(None)
+}
+
+pub fn read_recent_text(sequence: u32) -> Result<String, ReadError> {
+    read_matching_text(Some(sequence))
+}
+
+fn read_matching_text(sequence: Option<u32>) -> Result<String, ReadError> {
     if unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
         return Err(ReadError::Unavailable);
     }
     let _open = Open;
+    if sequence.is_some_and(|expected| unsafe { GetClipboardSequenceNumber() } != expected) {
+        return Err(ReadError::Unavailable);
+    }
     let format = u32::from(CF_UNICODETEXT);
     if unsafe { IsClipboardFormatAvailable(format) } == 0 {
         return Err(ReadError::NoText);
@@ -97,4 +235,32 @@ mod tests {
         multibyte.push(0);
         assert_eq!(decode(&multibyte), Err(ReadError::TooLarge));
     }
+}
+#[test]
+fn shortcut_requires_a_current_recent_notification() {
+    let mut recent = Recent {
+        update: None,
+        ignored: None,
+    };
+    assert!(!recent.eligible(4, 20_000));
+    recent.observe(4, 20_000);
+    assert!(recent.eligible(4, 20_000));
+    assert!(recent.eligible(4, 35_000));
+    assert!(!recent.eligible(4, 35_001));
+    assert!(!recent.eligible(4, 19_999));
+    assert!(!recent.eligible(5, 20_100));
+    recent.observe(0, 20_100);
+    assert!(!recent.eligible(0, 20_101));
+}
+
+#[test]
+fn copying_a_suggestion_does_not_reopen_it_as_a_draft() {
+    let mut recent = Recent {
+        update: None,
+        ignored: Some(5),
+    };
+    recent.observe(5, 20_000);
+    assert!(!recent.eligible(5, 20_001));
+    recent.observe(6, 20_001);
+    assert!(recent.eligible(6, 20_002));
 }
