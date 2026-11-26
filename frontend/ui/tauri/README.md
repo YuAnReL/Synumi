@@ -6,7 +6,7 @@ Drag the grip at the top of the review box to move it. The box grows or shrinks 
 
 If Synumi cannot read the focused input, it shows a brief message near the original window without taking focus. The shortcut stays quiet when it verifies that there is no text to refine. After a draft has been read, failure messages appear above the original input when there is room. These messages close after about four seconds or when you switch away.
 
-The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. The connector skips fields with embedded content it cannot preserve.
+The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. This includes editable autocomplete controls such as the Google Search field. Fixed-choice dropdowns and fields with embedded content that cannot be preserved are skipped.
 
 For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synumi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
 
@@ -61,6 +61,8 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 ```
 
 With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. When the suggestion appears, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
+
+Open [the web input fixture](test/web-inputs.html) in Edge to check browser fields. Apply the sample revision in Plain search, Editable ARIA combo and Datalist autocomplete. Run the ARIA combo with its suggestions open and after pressing **Esc** to close them. The page title should stay unchanged after Apply. For Draft changes on blur, trigger review with the sample draft and verify that `Draft changed in the page.` stays intact as the stale review closes. Read-only, fixed-choice, password, and embedded-button fields should show no applicable review.
 
 Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
 

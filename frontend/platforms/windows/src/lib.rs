@@ -166,8 +166,7 @@ impl Session {
                 let kind = unsafe { element.CurrentControlType() }?;
                 let native = native::Edit::new(unsafe { element.CurrentNativeWindowHandle() }?);
                 if unsafe { element.CurrentHasKeyboardFocus() }?.as_bool()
-                    && (matches!(kind, UIA_EditControlTypeId | UIA_DocumentControlTypeId)
-                        || native.is_some())
+                    && (control::text_input_kind(kind) || native.is_some())
                 {
                     break element;
                 }
@@ -185,7 +184,7 @@ impl Session {
         if rect.right <= rect.left || rect.bottom <= rect.top {
             return Err(Error::Unsupported);
         }
-        let hash = context::hash(&self.uia, &path, ids.last().ok_or(Error::Stale)?)?;
+        let hash = context::hash(&self.uia, &path, &ids)?;
         if foreground() != handle || !unsafe { element.CurrentHasKeyboardFocus() }?.as_bool() {
             return Err(Error::Stale);
         }
@@ -226,8 +225,7 @@ impl Session {
             || state.text != snapshot.text
             || ((before == window.hwnd() || snapshot.copy_only())
                 && state.selection()? != snapshot.selection)
-            || context::hash(&self.uia, &path, identity.path.last().ok_or(Error::Stale)?)?
-                != identity.context
+            || context::hash(&self.uia, &path, &identity.path)? != identity.context
         {
             return Err(Error::Stale);
         }

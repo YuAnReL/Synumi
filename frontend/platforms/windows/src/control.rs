@@ -119,6 +119,13 @@ pub(crate) fn limited(value: &str) -> bool {
     value.len() <= MAX_TEXT && !value.contains(['\0', '\u{fffc}'])
 }
 
+pub(crate) fn text_input_kind(kind: UIA_CONTROLTYPE_ID) -> bool {
+    matches!(
+        kind,
+        UIA_EditControlTypeId | UIA_DocumentControlTypeId | UIA_ComboBoxControlTypeId
+    )
+}
+
 pub(crate) fn read(
     uia: &IUIAutomation,
     walker: &IUIAutomationTreeWalker,
@@ -139,7 +146,7 @@ pub(crate) fn read(
         }
     }
     let kind = unsafe { element.CurrentControlType() }?;
-    let editable_kind = matches!(kind, UIA_EditControlTypeId | UIA_DocumentControlTypeId);
+    let editable_kind = text_input_kind(kind);
     if !unsafe { element.CurrentIsEnabled() }?.as_bool()
         || unsafe { element.CurrentIsOffscreen() }?.as_bool()
         || (!editable_kind || !unsafe { element.CurrentIsKeyboardFocusable() }?.as_bool())
@@ -148,24 +155,27 @@ pub(crate) fn read(
     {
         return Err(Error::Unsupported);
     }
-    let pattern = pattern::<IUIAutomationTextPattern>(element, UIA_TextPatternId)?;
+    let text_pattern = pattern::<IUIAutomationTextPattern>(element, UIA_TextPatternId)?;
     let contents = read_writable(
         uia,
         walker,
         element,
+        kind,
         legacy,
         native.as_ref(),
-        pattern.as_ref(),
+        text_pattern.as_ref(),
     );
     match contents {
         Ok((text, writer)) => Ok(State {
             text,
             writer,
             native,
-            pattern,
+            pattern: text_pattern,
         }),
-        Err(Error::Unsupported) if preview_allowed && editable_kind => {
-            let pattern = pattern.ok_or(Error::Unsupported)?;
+        Err(Error::Unsupported)
+            if preview_allowed && editable_kind && kind != UIA_ComboBoxControlTypeId =>
+        {
+            let pattern = text_pattern.ok_or(Error::Unsupported)?;
             let selection = single_selection(&pattern)?;
             let read_only =
                 Property::new(unsafe { selection.GetAttributeValue(UIA_IsReadOnlyAttributeId) }?);
@@ -195,36 +205,42 @@ fn read_writable(
     uia: &IUIAutomation,
     walker: &IUIAutomationTreeWalker,
     element: &IUIAutomationElement,
+    kind: UIA_CONTROLTYPE_ID,
     legacy: Option<IUIAutomationLegacyIAccessiblePattern>,
     native: Option<&Edit>,
     text_pattern: Option<&IUIAutomationTextPattern>,
 ) -> Result<(String, Writer)> {
     assert_text_children(walker, element)?;
-    let (mut content, writer) =
-        if let Some(value) = pattern::<IUIAutomationValuePattern>(element, UIA_ValuePatternId)? {
-            if unsafe { value.CurrentIsReadOnly() }?.as_bool() {
-                return Err(Error::Protected);
-            }
-            (
-                text(unsafe { value.CurrentValue() }?)?,
-                Writer::Value(value),
-            )
-        } else if let Some(native) = native {
-            (native.text()?, Writer::Native)
-        } else if let Some(legacy) = legacy {
-            if unsafe { legacy.CurrentRole() }? != 42 {
-                return Err(Error::Unsupported);
-            }
-            if unsafe { legacy.CurrentState() }? & 64 != 0 {
-                return Err(Error::Protected);
-            }
-            (
-                text(unsafe { legacy.CurrentValue() }?)?,
-                Writer::Legacy(legacy),
-            )
-        } else {
+    let value = pattern::<IUIAutomationValuePattern>(element, UIA_ValuePatternId)?;
+    // A combo box can expose a selected option as its value. Require a text
+    // document as well as a writable string value on the same element.
+    if kind == UIA_ComboBoxControlTypeId && (text_pattern.is_none() || value.is_none()) {
+        return Err(Error::Unsupported);
+    }
+    let (mut content, writer) = if let Some(value) = value {
+        if unsafe { value.CurrentIsReadOnly() }?.as_bool() {
+            return Err(Error::Protected);
+        }
+        (
+            text(unsafe { value.CurrentValue() }?)?,
+            Writer::Value(value),
+        )
+    } else if let Some(native) = native {
+        (native.text()?, Writer::Native)
+    } else if let Some(legacy) = legacy {
+        if unsafe { legacy.CurrentRole() }? != 42 {
             return Err(Error::Unsupported);
-        };
+        }
+        if unsafe { legacy.CurrentState() }? & 64 != 0 {
+            return Err(Error::Protected);
+        }
+        (
+            text(unsafe { legacy.CurrentValue() }?)?,
+            Writer::Legacy(legacy),
+        )
+    } else {
+        return Err(Error::Unsupported);
+    };
     if let Some(pattern) = text_pattern {
         let document = unsafe { pattern.DocumentRange() }?;
         if !matches!(writer, Writer::Native) {

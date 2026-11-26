@@ -40,7 +40,7 @@ Synumi 默认跟随系统语言，系统语言不受支持时使用英语。可�
 
 ### 支持范围
 
-Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括符合条件的浏览器表单、原生文本框和 VS Code 中的 Codex 草稿框。
+Synumi 支持 Windows 上能够验证读写的纯文本输入框，包括 Google 搜索框等可编辑的网页联想输入框、原生文本框和 VS Code 中的 Codex 草稿框。
 
 如果无法读取当前输入框，快捷键会显示一条短暂提示，光标留在原应用。
 
@@ -121,7 +121,7 @@ Choose **Follow system**, **Light**, or **Dark** in **Settings → General → I
 
 ### Supported inputs and privacy
 
-Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes compatible browser forms, native text fields and Codex drafts in VS Code that meet the same requirements.
+Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes editable web autocomplete fields such as Google Search, native text fields, and compatible Codex drafts in VS Code.
 
 If Synumi cannot read the focused input, the shortcut shows a brief message and leaves focus in the original app.
 
@@ -202,7 +202,7 @@ Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可�
 
 ### 支援範圍與隱私
 
-Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括相容的瀏覽器表單、原生文字欄位，以及符合相同條件的 VS Code Codex 草稿欄位。
+Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google 搜尋框等可編輯的網頁自動完成欄位、原生文字欄位，以及相容的 VS Code Codex 草稿欄位。
 
 如果無法讀取目前的輸入欄位，快速鍵會顯示一則短暫提示，焦點留在原應用程式。
 

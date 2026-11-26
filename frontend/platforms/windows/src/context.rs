@@ -106,6 +106,7 @@ pub(crate) fn resolve(
 struct Context {
     hash: Sha256,
     deadline: Instant,
+    suggestion_lists: Vec<Vec<i32>>,
     visited: usize,
     parts: usize,
     bytes: usize,
@@ -141,7 +142,8 @@ impl Context {
         if self.visited > 1024 || depth > 40 || Instant::now() >= self.deadline {
             return Err(Error::Unsupported);
         }
-        if id(element)? == input {
+        let runtime_id = id(element)?;
+        if runtime_id == input || self.suggestion_lists.contains(&runtime_id) {
             return Ok(());
         }
         let kind = unsafe { element.CurrentControlType() }?;
@@ -208,18 +210,52 @@ fn heading(element: &IUIAutomationElement) -> Option<i32> {
         .filter(|value| matches!(value, 1..=9 | 80051..=80059))
 }
 
+fn suggestion_lists(
+    element: &IUIAutomationElement,
+    kind: UIA_CONTROLTYPE_ID,
+    path_ids: &[Vec<i32>],
+) -> Result<Vec<Vec<i32>>> {
+    if kind != UIA_ComboBoxControlTypeId {
+        return Ok(Vec::new());
+    }
+    let Some(controlled) = control::optional_interface(unsafe { element.CurrentControllerFor() })?
+    else {
+        return Ok(Vec::new());
+    };
+    let count = unsafe { controlled.Length() }?;
+    if count > 32 {
+        return Err(Error::Unsupported);
+    }
+    let mut lists = Vec::new();
+    for index in 0..count {
+        let target = unsafe { controlled.GetElement(index) }?;
+        if unsafe { target.CurrentControlType() }? == UIA_ListControlTypeId {
+            let target_id = id(&target)?;
+            if !path_ids.contains(&target_id) {
+                lists.push(target_id);
+            }
+        }
+    }
+    Ok(lists)
+}
+
 pub(crate) fn hash(
     uia: &IUIAutomation,
     path: &[IUIAutomationElement],
-    input_id: &[i32],
+    path_ids: &[Vec<i32>],
 ) -> Result<[u8; 32]> {
     let Some((element, ancestors)) = path.split_last() else {
         return Err(Error::Stale);
     };
+    let input_id = path_ids.last().ok_or(Error::Stale)?;
+    let kind = unsafe { element.CurrentControlType() }?;
     let condition = unsafe { uia.CreateTrueCondition() }?;
     let mut context = Context {
         hash: Sha256::new(),
         deadline: Instant::now() + Duration::from_secs(3),
+        // The popup can close when Review takes focus. Exclude only lists
+        // that UI Automation identifies as controlled by this combo box.
+        suggestion_lists: suggestion_lists(element, kind, path_ids)?,
         visited: 0,
         parts: 0,
         bytes: 0,
@@ -281,7 +317,6 @@ pub(crate) fn hash(
             }
         }
     }
-    let kind = unsafe { element.CurrentControlType() }?;
     context.add(&[
         "input",
         &kind.0.to_string(),

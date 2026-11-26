@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synumi web input validation</title>
+<style>
+  body { font: 19px system-ui; margin: 40px; }
+  section { margin: 1em 0; }
+  input, select, button { font: inherit; min-width: 26ch; }
+</style>
+<form id="fixture">
+  <section>
+    <label>Plain search <input id="plain" type="search" autocomplete="off"></label>
+  </section>
+  <section>
+    <label>Editable ARIA combo
+      <input id="combo" role="combobox" aria-expanded="false"
+        aria-autocomplete="list" aria-controls="suggestions">
+    </label>
+    <ul id="suggestions" role="listbox" hidden><li role="option">Synthetic option</li></ul>
+  </section>
+  <section>
+    <label>Datalist autocomplete <input id="datalist-input" list="matches"></label>
+    <datalist id="matches">
+      <option value="I has a third question.">
+      <option value="I have a third question.">
+    </datalist>
+  </section>
+  <section>
+    <label>Read-only combo
+      <input id="readonly" role="combobox" aria-expanded="false" readonly value="I has a protected draft.">
+    </label>
+  </section>
+  <section>
+    <label>Fixed option
+      <select id="fixed">
+        <option>I has a fixed option.</option>
+        <option>Other option</option>
+      </select>
+    </label>
+  </section>
+  <section>
+    <button id="button-combo" type="button" role="combobox" aria-expanded="false"
+      aria-controls="suggestions">I has a button option.</button>
+  </section>
+  <section>
+    <label>Password <input id="password" type="password" value="I has a fake password."></label>
+  </section>
+  <section>
+    Text with embedded button
+    <span id="rich" contenteditable="true" role="combobox" aria-expanded="false">I has a rich draft.
+      <button type="button" contenteditable="false">Attachment</button>
+    </span>
+  </section>
+  <section>
+    <label>Draft changes on blur <input id="stale" role="combobox" aria-expanded="false"></label>
+  </section>
+</form>
+<script>
+  const combo = document.getElementById("combo");
+  const suggestions = document.getElementById("suggestions");
+  function setOpen(open) {
+    combo.setAttribute("aria-expanded", String(open));
+    suggestions.hidden = !open;
+  }
+  combo.addEventListener("input", () => setOpen(Boolean(combo.value)));
+  combo.addEventListener("blur", () => setOpen(false));
+  combo.addEventListener("keydown", event => {
+    if (event.key === "Escape") setOpen(false);
+  });
+  const stale = document.getElementById("stale");
+  stale.addEventListener("blur", () => {
+    stale.value = "Draft changed in the page.";
+  });
+  document.getElementById("fixture").addEventListener("submit", event => {
+    event.preventDefault();
+    document.title = "Unexpected form submission";
+  });
+</script>
