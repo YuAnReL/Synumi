@@ -1,7 +1,7 @@
 use fancy_regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{ops::Range, sync::LazyLock};
-use synumi_windows_input::{text_boundary, Selection};
+use crate::input::{text_boundary, Selection};
 
 static FENCES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -113,7 +113,8 @@ pub fn preserves_literals(text: &str, range: &Range<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synumi_windows_input::Source;
+    #[cfg(windows)]
+    use crate::input::Source;
 
     #[test]
     fn selection_and_verified_checkpoint_precede_the_paragraph() {
@@ -122,6 +123,7 @@ mod tests {
         let current = draft.find("Current").unwrap();
         let selection = Selection {
             range: caret..caret,
+            #[cfg(windows)]
             source: Source::Native,
         };
         let checkpoint = Checkpoint::new(current, &draft[..current + 3]);
@@ -138,6 +140,7 @@ mod tests {
         );
         let selected = Selection {
             range: current..current + 2,
+            #[cfg(windows)]
             source: Source::Uia,
         };
         assert_eq!(
@@ -146,6 +149,7 @@ mod tests {
         );
         let before = Selection {
             range: 0..0,
+            #[cfg(windows)]
             source: Source::Native,
         };
         assert_eq!(
@@ -155,6 +159,7 @@ mod tests {
         let position = checkpoint.applied.end;
         let at_checkpoint = Selection {
             range: position..position,
+            #[cfg(windows)]
             source: Source::Native,
         };
         assert_eq!(
@@ -170,6 +175,7 @@ mod tests {
         let caret = applied.len();
         let selection = Selection {
             range: caret..caret,
+            #[cfg(windows)]
             source: Source::Uia,
         };
         assert_eq!(
@@ -181,6 +187,7 @@ mod tests {
         let end = extended.len();
         let selection = Selection {
             range: end..end,
+            #[cfg(windows)]
             source: Source::Uia,
         };
         assert_eq!(
@@ -197,6 +204,7 @@ mod tests {
         let checkpoint = Checkpoint::new(start, applied);
         let selection = Selection {
             range: caret..caret,
+            #[cfg(windows)]
             source: Source::Uia,
         };
         assert_eq!(

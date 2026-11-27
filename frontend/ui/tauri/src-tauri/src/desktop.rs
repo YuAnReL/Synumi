@@ -14,6 +14,34 @@ use windows_sys::{
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
 };
+
+pub fn foreground() -> isize {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
+}
+
+pub fn focus_epoch() -> u64 { 0 }
+
+pub fn review_focus(window: &tauri::WebviewWindow) -> Option<isize> {
+    window.hwnd().ok().map(|handle| handle.0 as isize)
+}
+
+pub fn source_window_anchor(original: isize) -> Option<(f64, f64, f64)> {
+    use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(original as _, &mut rect) } == 0
+        || rect.right <= rect.left || rect.bottom <= rect.top
+    { return None; }
+    let right = f64::from(rect.right);
+    let x = (f64::from(rect.left) + right) / 2.0;
+    Some((x, f64::from(rect.top), right - x))
+}
+
+pub fn show_unfocused(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
+    if let Some(handle) = review_focus(window) {
+        unsafe { ShowWindowAsync(handle as _, SW_SHOWNOACTIVATE); }
+    }
+}
 use winreg::{
     enums::{HKEY_CURRENT_USER, KEY_SET_VALUE, REG_BINARY},
     RegKey, RegValue,

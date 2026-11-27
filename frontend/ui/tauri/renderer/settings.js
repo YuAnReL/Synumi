@@ -33,7 +33,9 @@ const errorKeys = new Map([
   ["Invalid refinement preferences.", "refinementInvalid"],
   ["Sign-in cancelled.", "signInCancelled"],
   ["Could not read or change Windows startup settings.", "startupFailed"],
+  ["Could not read or change login settings.", "startupFailed"],
   ["Could not read or save encrypted Windows credentials.", "providerKeyStorage"],
+  ["Could not read or save credentials in the macOS Keychain.", "providerKeyStorage"],
   ["Open Settings to configure the provider and credentials.", "workerSetup"],
 ]);
 const providerErrorKeys = new Set([
@@ -280,9 +282,16 @@ const shortcutVirtualKeys = {
   186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/", 192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
 };
 
-function shortcutKey({ key, keyCode }) {
+function shortcutKey({ key, keyCode, code }) {
   if (key === " ") return "Space";
   if (shortcutNamedKeys.has(key) || /^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return key;
+  if (general.platform === "macos") {
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Numpad(?:\d|Multiply|Add|Subtract|Decimal|Divide)$/.test(code)) return code;
+    return { Semicolon: ";", Equal: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/", Backquote: "`",
+      BracketLeft: "[", Backslash: "\\", BracketRight: "]", Quote: "'" }[code];
+  }
   if (keyCode >= 96 && keyCode <= 105) return `Numpad${keyCode - 96}`;
   if ((keyCode >= 48 && keyCode <= 57) || (keyCode >= 65 && keyCode <= 90)) return String.fromCharCode(keyCode);
   return shortcutVirtualKeys[keyCode];
@@ -292,7 +301,8 @@ function renderShortcut() {
   shortcutButton.toggleAttribute("data-recording", recordingShortcut);
   byId("shortcut-value").dir = recordingShortcut ? "auto" : "ltr";
   if (recordingShortcut) setMessage("shortcut-value", "pressShortcut");
-  else setText("shortcut-value", shortcutDraft);
+  else setText("shortcut-value", general.platform === "macos" ? shortcutDraft.split("+")
+    .map(key => ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key)).join(" + ") : shortcutDraft);
   setMessage("shortcut-help", recordingShortcut ? "shortcutRecording" :
     shortcutDraft !== general.shortcut ? "shortcutSaveHint" : "recordShortcut");
 }
@@ -346,6 +356,7 @@ function renderGeneral(value) {
   general = value;
   shortcutDraft = value.shortcut;
   shortcutButton.disabled = false;
+  byId("accessibility-row").hidden = value.platform !== "macos";
   renderShortcut();
   byId("refine-translate").checked = value.refinement.translate;
   byId("refine-language").value = value.refinement.target_language;
@@ -353,6 +364,21 @@ function renderGeneral(value) {
   byId("refine-style").value = value.refinement.style;
   setMessage("config-status", value.registered ? "" : "shortcutUnavailable");
 }
+
+async function checkAccessibility(prompt = false) {
+  if (general?.platform !== "macos") return;
+  const button = byId("accessibility-permission");
+  try {
+    const { trusted } = await invoke(prompt ? "accessibility_prompt" : "accessibility_get");
+    button.disabled = trusted;
+    setMessage("accessibility-status", trusted ? "accessibilityAllowed" : "accessibilityHelp");
+  } catch {
+    setMessage("accessibility-status", "accessibilityHelp");
+  }
+}
+
+byId("accessibility-permission").addEventListener("click", () => void checkAccessibility(true));
+window.addEventListener("focus", () => void checkAccessibility());
 
 function renderStartup(state) {
   startupState = state;
@@ -455,6 +481,7 @@ async function initialize() {
     renderTheme(value.ui_theme ?? "system");
     themePicker.disabled = false;
     renderGeneral(value);
+    void checkAccessibility();
   }, (error) => setError("config-status", error)).finally(() => showTab(tab));
   void invoke("startup_get").then(renderStartup, (error) => setError("startup-status", error));
   try {

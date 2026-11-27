@@ -1,0 +1,11 @@
+[package]
+name = "synumi-macos-input"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tokio = { version = "1", features = ["rt", "time"] }
+
+[build-dependencies]
+cc = "1"

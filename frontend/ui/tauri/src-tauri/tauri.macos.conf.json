@@ -1,0 +1,9 @@
+{
+  "identifier": "com.wordrefiner.synumi",
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.icns", "../renderer/synumi.png"],
+    "macOS": { "minimumSystemVersion": "13.0" }
+  }
+}

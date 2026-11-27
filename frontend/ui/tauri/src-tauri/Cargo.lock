@@ -3685,6 +3685,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "synumi-macos-input"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "tokio",
+]
+
+[[package]]
 name = "synumi-refinement"
 version = "0.1.0"
 dependencies = [
@@ -5132,9 +5140,11 @@ dependencies = [
  "base64 0.23.1",
  "fancy-regex",
  "percent-encoding",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "synumi-macos-input",
  "synumi-refinement",
  "synumi-windows-input",
  "tauri",

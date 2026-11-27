@@ -11,7 +11,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tokio::sync::Notify;
 
 pub const WINDOW: &str = "settings";
+#[cfg(windows)]
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+R";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SHORTCUT: &str = "Super+Alt+R";
 
 pub struct Settings {
     file: PathBuf,
@@ -41,7 +44,8 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
         .join("Word Refiner");
     fs::create_dir_all(&directory)?;
     let file = directory.join("preferences.json");
-    let legacy_preferences = if env::var_os("WORD_REFINER_TAURI_DATA").is_none() {
+    let migrate = cfg!(windows) && env::var_os("WORD_REFINER_TAURI_DATA").is_none();
+    let legacy_preferences = if migrate {
         read(&legacy.join("companion.json")).unwrap_or(Value::Null)
     } else {
         Value::Null
@@ -74,7 +78,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute() && path.is_file())
                 .unwrap_or_else(|| legacy.join("provider.json"));
-            if env::var_os("WORD_REFINER_TAURI_DATA").is_none() {
+            if migrate {
                 for filename in [
                     "provider-keys.bin",
                     "chatgpt-accounts.bin",
@@ -85,7 +89,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
                     }
                 }
             }
-            if let Some(bytes) = (env::var_os("WORD_REFINER_TAURI_DATA").is_none())
+            if let Some(bytes) = migrate
                 .then(|| bounded(&legacy_provider, 65536))
                 .flatten()
             {
@@ -283,6 +287,7 @@ impl Settings {
             "refinement": preferences.refinement,
             "ui_language": preferences.ui_language,
             "ui_theme": preferences.ui_theme,
+            "platform": std::env::consts::OS,
         })
     }
 
@@ -391,6 +396,10 @@ impl Settings {
                 Ok(json!(theme))
             }
             "startup_get" => workers?.startup(None).await,
+            #[cfg(target_os = "macos")]
+            "accessibility_get" | "accessibility_prompt" => Ok(json!({
+                "trusted": crate::input::system::accessibility_trusted(action == "accessibility_prompt")
+            })),
             "startup_set" => {
                 let _guard = self.save.lock().await;
                 workers?

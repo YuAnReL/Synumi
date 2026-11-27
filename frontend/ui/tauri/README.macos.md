@@ -1,0 +1,32 @@
+# Synumi for macOS
+
+Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later. Click its icon to open **Settings**, **How to refine**, or **Quit**.
+
+1. Configure a model service in **Settings**. Synumi supports API providers and ChatGPT account authorization. Saved API keys and account tokens use the macOS Keychain.
+2. Press **⌘⌥R** in a supported input. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. To enable focused input, open **Settings → General → Accessibility** and grant Synumi access under **System Settings → Privacy & Security → Accessibility**.
+3. When a field is unreadable, copy the draft with **⌘C** and press **⌘⌥R** within 15 seconds. The first programmatic read may prompt for permission to access the system clipboard. The shortcut accepts a clipboard change observed since this launch. A readable empty field takes precedence over the clipboard.
+
+The suggestion streams into the popup while the source app keeps focus. The complete suggestion can be edited after validation. Press **Shift+Enter** for a newline, **Enter** or **Apply refinement** to confirm, or **Esc** to cancel. For a clipboard draft or a field that only supports safe reads, **Enter** copies the suggestion and closes the popup. Use **⌘V** to paste in the original app.
+
+Direct Apply uses the system's selected-text interface for verified native text fields. Web content with readable text uses **Copy suggestion**. Coverage depends on what the focused control exposes to macOS. Switch to the copy workflow when Synomi cannot read the field. Password fields are skipped. Synomi leaves sending to the original application.
+
+The interface language, appearance, and shortcut can be changed in **General**. Use **Start Synomi when I sign in** from an installed app to register a macOS login item. Preferences default to `~/Library/Application Support/com.wordrefiner.synumi` through Tauri's app configuration directory. Configurations on the same Mac keep separate Keychain entries. Set `WORD_REFINER_TAURI_DATA` to an absolute scratch directory to isolate a test app launch.
+
+## Build and package
+
+Run on an Apple Silicon Mac with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#macos). From the repository root:
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+bash frontend/ui/tauri/package-macos.sh frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri dist/synumi-macos-arm64
+```
+
+The script produces an ad hoc signed `Synumi.app` and `Synumi.dmg` for local validation. For a public direct download, sign the distributable with Developer ID and complete Apple notarization. Tauri's [macOS signing guide](https://v2.tauri.app/distribute/sign/macos/) describes the distribution build.
+
+## Verify without a live model
+
+Run `node frontend/ui/tauri/test/mock-provider.cjs` and configure an isolated profile with its printed provider settings and the synthetic key `synthetic-preview-key` in `WORD_REFINER_API_KEY`. Open the packaged app using `open -n -a` with `--env` to set `WORD_REFINER_TAURI_DATA` and `WORD_REFINER_TAURI_SETTINGS` to absolute paths for the launched app, or launch its executable directly for a local debug check.
+
+Use a synthetic draft such as `I has a question.` in a native text field. Confirm that the streaming preview leaves focus in the source app, **Enter** applies `I have a question.`, **⌘Z** restores the original, and switching apps closes the review. Repeat with copied text in an unsupported field. The clipboard review should offer **Copy suggestion** and close after copying. Test again after 15 seconds, and with a copied suggestion, to check that neither starts another review.
+
+Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml`, `cargo test --manifest-path frontend/platforms/macos/Cargo.toml`, and `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` from the root.

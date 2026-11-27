@@ -242,7 +242,9 @@ impl ModelSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::windows::fs::OpenOptionsExt};
+    use std::fs;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
     fn save_distinguishes_base_url_validation_from_file_errors() {
@@ -276,13 +278,16 @@ mod tests {
         request["settings"]["base_url"] = json!("https://example.invalid/v1");
         request["api_key"] = json!("");
         // Allow reading and writing, but prevent Windows from replacing the open file.
-        let locked = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(3)
-            .open(&file)
-            .unwrap();
-        assert_eq!(settings.save(request.clone()), Err(WRITE_FAILED));
-        drop(locked);
+        #[cfg(windows)]
+        {
+            let locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&file)
+                .unwrap();
+            assert_eq!(settings.save(request.clone()), Err(WRITE_FAILED));
+            drop(locked);
+        }
         assert_eq!(fs::read(&file).unwrap(), original);
 
         fs::write(&file, br#"{"provider":"openai_chatgpt","model":"other"}"#).unwrap();
@@ -341,6 +346,7 @@ mod tests {
         assert!(settings
             .authorization(&Settings::parse(&request).unwrap())
             .is_err());
+        #[cfg(windows)]
         std::fs::remove_file(directory.join("provider-keys.bin")).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }

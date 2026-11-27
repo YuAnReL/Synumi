@@ -89,7 +89,7 @@ function render(value) {
     const keys = (state.shortcut || "Ctrl+Alt+R").split("+");
     byId("shortcut-keys").replaceChildren(...keys.flatMap((key, index) => {
       const cap = document.createElement("kbd");
-      cap.textContent = key;
+      cap.textContent = state.platform === "macos" ? ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key) : key;
       if (!index) return [cap];
       const separator = document.createElement("span");
       separator.textContent = "+";
@@ -127,16 +127,20 @@ async function finishReview() {
   try {
     if (state.copy_only) {
       try {
-        await navigator.clipboard.writeText(editor.value);
+        if (state.native_clipboard) {
+          if (!await api.decide(id, "copy", editor.value)) throw new Error("Copy failed");
+        } else {
+          await navigator.clipboard.writeText(editor.value);
+        }
       } catch {
         if (state.id === id) {
           editor.focus({ preventScroll: true });
           editor.select();
-          byId("edit-status").textContent = text("copySelection");
+          byId("edit-status").textContent = text(state.platform === "macos" ? "copySelectionMac" : "copySelection");
         }
         return;
       }
-      if (state.id === id) await api.decide(id, "keep");
+      if (!state.native_clipboard && state.id === id) await api.decide(id, "keep");
     } else {
       await api.decide(id, "apply", editedSinceRender ? editor.value : undefined);
     }

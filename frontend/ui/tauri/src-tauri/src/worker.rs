@@ -2,6 +2,7 @@ use crate::{
     account::Account,
     desktop,
     draft_range::{self, Checkpoint},
+    input::{Capture, Connector, Error as InputError, Identity},
     model_settings::ModelSettings,
     review::valid_draft,
 };
@@ -13,7 +14,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 use synumi_refinement::{api_provider, Client, Error as ProviderError};
-use synumi_windows_input::{Capture, Connector, Error as InputError, Identity};
 
 const MAX_CHECKPOINTS: usize = 32;
 const CONNECTION_TEST_DRAFT: &str = "This is a connection test.";
@@ -69,7 +69,7 @@ pub struct Snapshot {
     range: Range<usize>,
     pub text: String,
     pub copy_only: bool,
-    pub hwnd: isize,
+    pub origin: isize,
     pub bounds: Option<(f64, f64, f64)>,
 }
 
@@ -95,7 +95,10 @@ impl Workers {
             None => directory.join("provider.json"),
         };
         Ok(Self {
+            #[cfg(windows)]
             connector: Connector::new().map_err(|_| Failure::Setup)?,
+            #[cfg(target_os = "macos")]
+            connector: Connector::default(),
             client: Client::new().map_err(|_| Failure::Setup)?,
             account: Account::new(directory.clone(), legacy.clone()),
             model_settings: ModelSettings::new(directory, legacy, settings),
@@ -168,6 +171,8 @@ impl Workers {
         let capture = match self.connector.capture(original).await {
             Ok(capture) => capture,
             Err(InputError::Stale) => return Ok(None),
+            #[cfg(target_os = "macos")]
+            Err(InputError::Protected) => return Ok(None),
             Err(_) => return Err(Failure::Capture),
         };
         let range = {
@@ -191,9 +196,18 @@ impl Workers {
         };
         Ok(Some(Snapshot {
             text: text.to_owned(),
+            #[cfg(windows)]
             copy_only: capture.copy_only(),
-            hwnd: capture.hwnd(),
+            #[cfg(target_os = "macos")]
+            copy_only: capture.copy_only,
+            #[cfg(windows)]
+            origin: capture.hwnd(),
+            #[cfg(target_os = "macos")]
+            origin: capture.origin,
+            #[cfg(windows)]
             bounds: Some(capture.bounds),
+            #[cfg(target_os = "macos")]
+            bounds: capture.bounds,
             capture: Arc::new(capture),
             range,
         }))

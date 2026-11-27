@@ -6,7 +6,7 @@
 
 **把发给编程助手的英文写得更清楚。**
 
-Synumi 是一款 Windows 桌面工具，用来润色你正在写的英文提示词。写好草稿，按一下快捷键，就能在原输入框旁看到修改建议。你可以继续编辑建议，满意后应用，再在原应用里发送。
+Synumi 是一款 桌面工具，用来润色你正在写的英文提示词。写好草稿，按一下快捷键，就能在原输入框旁看到修改建议。你可以继续编辑建议，满意后应用，再在原应用里发送。
 
 Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿里的代码、路径、链接和 Markdown 格式也会保留。
 
@@ -21,6 +21,8 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 > Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
 
 ### 快速开始
+
+以下步骤以 Windows x64 为例。Apple 芯片 Mac 可从菜单栏打开 Synomi 设置，默认快捷键为 **⌘⌥R**。 [macOS 使用与构建指南](frontend/ui/tauri/README.macos.md)
 
 1. **启动 Synumi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，介绍光标、选区和剪贴板三种用法。之后可在托盘菜单里选择 **如何润色** 重看。
 2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。使用 ChatGPT 账号时，连接账号、选择模型，再点击 **保存模型服务**。使用 API 服务时，配置密钥和模型，再点击 **保存并测试连接**。
@@ -64,8 +66,9 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 
 | 目录或文件 | 职责 |
 | --- | --- |
-| `frontend/ui/tauri/` | Windows 托盘、快捷键、WebView2 界面和手动应用流程。 |
+| `frontend/ui/tauri/` | Windows 和 macOS 的菜单、快捷键、界面和手动应用流程。 |
 | `frontend/platforms/windows/` | 读取、校验和写回 Windows 中受支持的焦点输入框。 |
+| `frontend/platforms/macos/` | 读取、校验和写回 macOS 中受支持的焦点输入框，以及接入系统剪贴板和钥匙串。 |
 | `backend/src/` | 草稿润色、受保护内容校验、模型设置和请求。 |
 
 Tauri 在主程序中处理润色请求。模型只收到本次草稿和编辑指令。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
@@ -91,7 +94,7 @@ node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.t
 
 **Write clearer English prompts for coding assistants.**
 
-Synumi is a Windows desktop companion that polishes English prompts as you write. Press a shortcut to see a suggestion beside the original input, edit it if needed, and apply it. Send the draft from the original app when you're ready.
+Synumi is a desktop companion that polishes English prompts as you write. Press a shortcut to see a suggestion beside the original input, edit it if needed, and apply it. Send the draft from the original app when you're ready.
 
 Synumi improves grammar and wording while preserving your meaning, tone and requirements. It keeps the code, paths, links and Markdown in your draft.
 
@@ -106,6 +109,8 @@ Synumi improves grammar and wording while preserving your meaning, tone and requ
 > Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
 
 ### Quick start
+
+The steps below cover Windows x64. On Apple Silicon Macs, use the Synomi menu bar icon and the default **⌘⌥R** shortcut. [macOS build and user guide](frontend/ui/tauri/README.macos.md)
 
 1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch and covers the cursor, selection and clipboard. Select **How to refine** in the tray to reopen it.
 2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account, choose a model and click **Save provider**. For an API provider, configure the key and model, then click **Save and test connection**.
@@ -149,8 +154,9 @@ The portable executable includes the refinement engine and the Windows input con
 
 | Location | Responsibility |
 | --- | --- |
-| `frontend/ui/tauri/` | Windows tray, shortcut, WebView2 interface and explicit Apply flow. |
+| `frontend/ui/tauri/` | Windows and macOS menus, shortcuts, interface, and explicit Apply flow. |
 | `frontend/platforms/windows/` | Capture, verification and writeback for supported focused Windows inputs. |
+| `frontend/platforms/macos/` | Capture, verification and writeback for supported macOS inputs, plus pasteboard and Keychain integration. |
 | `backend/src/` | Draft refinement, protected-content validation, model settings and requests. |
 
 Tauri handles refinement in the main executable. Each model request contains the current draft and editing instructions. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
@@ -176,7 +182,7 @@ The current popup follows the layout of the [split Review design](prototypes/rev
 
 **讓寫給程式設計助理的英文提示詞更清楚。**
 
-Synumi 是一款 Windows 桌面工具，用來潤飾正在撰寫的英文提示詞。按下快速鍵，原輸入框旁便會出現建議。你可以編輯並套用建議，再回到原應用程式送出。
+Synumi 是一款 桌面工具，用來潤飾正在撰寫的英文提示詞。按下快速鍵，原輸入框旁便會出現建議。你可以編輯並套用建議，再回到原應用程式送出。
 
 Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會保留草稿中的程式碼、路徑、連結和 Markdown 格式。
 
@@ -191,6 +197,8 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 > Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
 
 ### 快速開始
+
+以下步驟以 Windows x64 為例。搭載 Apple 晶片的 Mac 可從選單列開啟 Synomi 設定，預設快速鍵為 **⌘⌥R**。 [macOS 使用與建置指南](frontend/ui/tauri/README.macos.md)
 
 1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，介紹游標、選取範圍和剪貼簿三種用法。之後可在系統匣內選擇 **如何潤飾** 再次查看。
 2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。 使用 ChatGPT 帳號時，連結帳號、選擇模型，再點擊 **儲存模型服務**。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
@@ -234,8 +242,9 @@ cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo
 
 | 位置 | 職責 |
 | --- | --- |
-| `frontend/ui/tauri/` | Windows 系統匣、快速鍵、WebView2 介面和手動套用流程。 |
+| `frontend/ui/tauri/` | Windows 與 macOS 的選單、快速鍵、介面和手動套用流程。 |
 | `frontend/platforms/windows/` | 讀取、驗證和寫回 Windows 中受支援的焦點輸入欄位。 |
+| `frontend/platforms/macos/` | 讀取、驗證和寫回 macOS 中受支援的焦點輸入欄位，並整合剪貼簿和鑰匙圈。 |
 | `backend/src/` | 草稿潤飾、受保護內容驗證、模型設定和請求。 |
 
 Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編輯指示。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。

@@ -1,5 +1,6 @@
 use crate::{
     clipboard::{self, ReadError, ReadSource},
+    desktop,
     review::{Gate, Phase},
     settings::{self, Settings},
     worker::{Failure, Snapshot, Workers},
@@ -8,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     cell::Cell,
     future::{pending, Future},
-    sync::Mutex,
+    sync::{atomic::{AtomicU64, Ordering}, Mutex},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -18,7 +19,6 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
-use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
@@ -31,12 +31,6 @@ const MIN_REVIEW_HEIGHT: u32 = 52;
 const LIFETIME: Duration = Duration::from_secs(300);
 const PROBLEM_LIFETIME: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(200);
-
-#[link(name = "user32")]
-extern "system" {
-    fn GetForegroundWindow() -> isize;
-    fn ShowWindowAsync(hwnd: isize, command: i32) -> i32;
-}
 
 #[derive(Clone, Copy)]
 enum Notice {
@@ -55,7 +49,7 @@ enum Notice {
 impl Notice {
     fn for_failure(id: u64, error: Failure, original: isize, snapshot: Option<&Snapshot>) -> Self {
         let (original, bounds) = match snapshot {
-            Some(Snapshot { hwnd, bounds: Some(bounds), .. }) => (*hwnd, Some(*bounds)),
+            Some(Snapshot { origin, bounds: Some(bounds), .. }) => (*origin, Some(*bounds)),
             None if matches!(error, Failure::Capture) => (original, None),
             _ => return Self::Hidden,
         };
@@ -86,7 +80,7 @@ impl Draft {
 
     fn origin(&self) -> isize {
         match self {
-            Self::Input(snapshot) => snapshot.hwnd,
+            Self::Input(snapshot) => snapshot.origin,
             Self::Clipboard { origin, .. } => *origin,
         }
     }
@@ -159,6 +153,7 @@ impl Review {
 
 struct Host {
     review: Mutex<Review>,
+    origin_epoch: AtomicU64,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     workers: Result<Workers, Failure>,
@@ -180,36 +175,16 @@ enum PopupPlacement {
     KeepPosition,
 }
 
-fn window_handle(window: &WebviewWindow) -> Option<isize> {
-    window.hwnd().ok().map(|handle| handle.0 as isize)
-}
-
 fn companion(app: &AppHandle) -> Option<isize> {
-    window_handle(&app.get_webview_window(REVIEW_WINDOW)?)
+    desktop::review_focus(&app.get_webview_window(REVIEW_WINDOW)?)
 }
 
 fn original_or_review_has_focus(app: &AppHandle, original: isize) -> bool {
-    let foreground = unsafe { GetForegroundWindow() };
-    foreground == original
-        || app
-            .get_webview_window(REVIEW_WINDOW)
-            .as_ref()
-            .and_then(window_handle)
-            == Some(foreground)
-}
-
-fn source_window_anchor(original: isize) -> Option<(f64, f64, f64)> {
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(original as _, &mut rect) } == 0
-        || rect.right <= rect.left
-        || rect.bottom <= rect.top
-    {
-        return None;
+    if desktop::focus_epoch() != app.state::<Host>().origin_epoch.load(Ordering::Acquire) {
+        return false;
     }
-    let right = f64::from(rect.right);
-    let x = (f64::from(rect.left) + right) / 2.0;
-    let y = f64::from(rect.top);
-    Some((x, y, right - x))
+    let foreground = desktop::foreground();
+    foreground == original || companion(app) == Some(foreground)
 }
 
 fn popup_monitor(
@@ -366,7 +341,7 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
     if let Some(window) = app.get_webview_window(TRAY_WINDOW) {
         return window.destroy();
     }
-    let window = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
+    let builder = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
         .theme(app.state::<Settings>().window_theme())
         .title("Synumi tray")
         .inner_size(WIDTH, HEIGHT)
@@ -377,11 +352,12 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .skip_taskbar(true)
         .always_on_top(true)
         .on_navigation(|url| app_page(url) && url.path() == "/tray.html")
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(windows)]
+    let builder = builder.skip_taskbar(true);
+    let window = builder.build()?;
     window.on_window_event({
         let window = window.clone();
         move |event| if let WindowEvent::Focused(false) = event {
@@ -571,7 +547,7 @@ fn refresh(app: &AppHandle) {
                 };
                 let anchor = bounds.or_else(|| {
                     if draft_problem.is_some() {
-                        original.and_then(source_window_anchor)
+                        original.and_then(desktop::source_window_anchor)
                     } else {
                         None
                     }
@@ -601,7 +577,8 @@ fn refresh(app: &AppHandle) {
                     job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
                 });
                 // The foreground window may have changed while this task was queued.
-                if active && unsafe { GetForegroundWindow() } == original && review_window.show().is_ok() {
+                if active && desktop::foreground() == original
+                    && original_or_review_has_focus(&app, original) && review_window.show().is_ok() {
                     let _ = review_window.set_focus();
                 }
             });
@@ -614,16 +591,11 @@ fn refresh(app: &AppHandle) {
                     Notice::DraftProblem { id: current, .. } if current == id
                 );
                 if active && original_or_review_has_focus(&app, original) {
-                    if let Some(hwnd) = window_handle(&review_window) {
-                        unsafe { ShowWindowAsync(hwnd, 4); }
-                    }
+                    desktop::show_unfocused(&review_window);
                 }
             });
         } else if !visible {
-            if let Some(hwnd) = window_handle(&window) {
-                // SW_SHOWNOACTIVATE presents the card without changing the source window.
-                unsafe { ShowWindowAsync(hwnd, 4); }
-            }
+            desktop::show_unfocused(&window);
         }
     });
 }
@@ -810,7 +782,8 @@ fn shortcut(app: &AppHandle) {
     }
     let guide_focused = app.get_webview_window(REVIEW_WINDOW)
         .is_some_and(|window| window.is_focused().unwrap_or(false));
-    let original = unsafe { GetForegroundWindow() };
+    let epoch = desktop::focus_epoch();
+    let original = desktop::foreground();
     if original == 0 {
         return;
     }
@@ -824,6 +797,7 @@ fn shortcut(app: &AppHandle) {
         let Some(id) = review.gate.start() else {
             return;
         };
+        host.origin_epoch.store(epoch, Ordering::Release);
         let had_notice = !matches!(review.notice, Notice::Hidden);
         review.notice = Notice::Hidden;
         (id, had_notice)
@@ -895,6 +869,11 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
         view["max_height"] = json!(max_height);
     }
     view["ui_language"] = json!(settings.ui_language());
+    #[cfg(target_os = "macos")]
+    {
+        view["native_clipboard"] = json!(true);
+        view["platform"] = json!("macos");
+    }
     Ok(view)
 }
 
@@ -981,6 +960,8 @@ async fn review_decision(
 ) -> Result<bool, &'static str> {
     authorize(&window)?;
     match action.as_str() {
+        #[cfg(target_os = "macos")]
+        "copy" => return copy_review(&app, id, text).await,
         "keep" => {
             let host = app.state::<Host>();
             let review = host.review.lock().unwrap();
@@ -1008,7 +989,7 @@ async fn review_decision(
         .and_then(|job| job.snapshot.as_ref())
         .and_then(Draft::input)
         .filter(|snapshot| !snapshot.copy_only)
-        .map(|snapshot| snapshot.hwnd);
+        .map(|snapshot| snapshot.origin);
     let Some(target) = target else { return Ok(false); };
     if !original_or_review_has_focus(&app, target) {
         cancel(&app, Some(id), Notice::Hidden);
@@ -1036,7 +1017,7 @@ async fn review_decision(
     .await;
     let notice = match &result {
         Ok(()) => Notice::Hidden,
-        Err(error) => Notice::for_failure(id, *error, snapshot.hwnd, Some(&snapshot)),
+        Err(error) => Notice::for_failure(id, *error, snapshot.origin, Some(&snapshot)),
     };
     let completed = {
         let mut review = host.review.lock().unwrap();
@@ -1050,6 +1031,33 @@ async fn review_decision(
         present_notice(&app, notice);
     }
     Ok(result.is_ok())
+}
+
+#[cfg(target_os = "macos")]
+async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<bool, &'static str> {
+    let (reply, response) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let host = handle.state::<Host>();
+        let target = host.review.lock().unwrap().gate.job()
+            .filter(|job| job.id == id)
+            .and_then(|job| job.snapshot.as_ref()).map(Draft::origin);
+        let copied = target.is_some_and(|original| {
+            if !original_or_review_has_focus(&handle, original) { return false; }
+            let mut review = host.review.lock().unwrap();
+            let Some(job) = review.gate.job().filter(|job| {
+                job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
+                    && job.snapshot.as_ref().is_some_and(|draft| draft.input().is_none_or(|input| input.copy_only))
+            }) else { return false; };
+            let Some(text) = text.as_deref().or(job.proposal.as_deref()).filter(|text| crate::review::valid_draft(text))
+            else { return false; };
+            if !clipboard::write_suggestion(text) { return false; }
+            review.gate.cancel(Some(id))
+        });
+        if copied { refresh(&handle); }
+        let _ = reply.send(copied);
+    }).map_err(|_| "Could not copy the suggestion.")?;
+    response.await.map_err(|_| "Could not copy the suggestion.")
 }
 
 pub fn run() {
@@ -1071,9 +1079,15 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                crate::input::system::track_activations();
+            }
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
             app.manage(Host {
                 review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None }),
+                origin_epoch: AtomicU64::new(0),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()), workers: Workers::new(directory, legacy),
                 clipboard_listener: clipboard::Listener::start(),
@@ -1082,9 +1096,11 @@ pub fn run() {
             let icon = tauri::image::Image::from_bytes(include_bytes!("../../renderer/synumi.png"))?;
             TrayIconBuilder::with_id("companion").icon(icon).tooltip("Synumi")
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { position, button: MouseButton::Right, button_state: MouseButtonState::Up, .. } = event {
-                        let app = tray.app_handle().clone();
-                        tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
+                    if let TrayIconEvent::Click { position, button, button_state: MouseButtonState::Up, .. } = event {
+                        if button == MouseButton::Right || (cfg!(target_os = "macos") && button == MouseButton::Left) {
+                            let app = tray.app_handle().clone();
+                            tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
+                        }
                     }
                 }).build(app)?;
             let startup = std::env::args_os().any(|argument| argument == "--startup");

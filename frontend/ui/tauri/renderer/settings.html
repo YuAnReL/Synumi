@@ -58,10 +58,17 @@
               <div class="settings-row toggle-row">
                 <div>
                   <label for="start-at-login" data-i18n="startAtLogin">Start Synumi when I sign in</label>
-                  <p id="startup-help" class="muted" data-i18n="startupHelp">Start in the tray after Windows sign-in. Changes are saved immediately.</p>
+                  <p id="startup-help" class="muted" data-i18n="startupHelp">Start automatically when you sign in. Changes are saved immediately.</p>
                   <p id="startup-status" role="status" class="muted"></p>
                 </div>
                 <input id="start-at-login" type="checkbox" role="switch" aria-describedby="startup-help startup-status" disabled>
+              </div>
+              <div id="accessibility-row" class="settings-row" hidden>
+                <div>
+                  <span data-i18n="accessibilityTitle">Accessibility</span>
+                  <p id="accessibility-status" role="status" class="muted"></p>
+                </div>
+                <button id="accessibility-permission" type="button" data-i18n="accessibilityRequest">Request access</button>
               </div>
             </div>
           </section>

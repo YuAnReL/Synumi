@@ -153,7 +153,7 @@ function reviewFixture({ copy } = {}) {
   const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; }, state: async () => ({ phase: "paused" }),
     onWorkArea: (callback) => { workArea = callback; },
-    decide: async (...args) => { decisions.push(args); },
+    decide: async (...args) => { decisions.push(args); return true; },
     drag: async (id) => { drags.push(id); },
     edit: async (...args) => { edits.push(args); },
     resize: async (...args) => { sizes.push(args); },
@@ -352,6 +352,21 @@ test("copy-only review closes after Enter copies, and stays open if copying fail
   action.dispatchEvent(new Event("click"));
   await new Promise(setImmediate);
   assert.deepEqual(decisions, [[1, "keep"], [3, "apply", undefined]]);
+});
+
+test("macOS copy-only review sends edited text to the native clipboard without applying", async () => {
+  const { nodes, render, enter, decisions } = reviewFixture();
+  await new Promise(resolve => setImmediate(resolve));
+  render({ phase: "ready", id: 41, refined: "A suggestion.", copy_only: true,
+    clipboard: true, native_clipboard: true, platform: "macos" });
+  const editor = nodes.get("refined");
+  editor.value = "An edited suggestion.";
+  editor.dispatchEvent(new Event("input"));
+  enter("keydown");
+  assert.deepEqual(decisions, []);
+  enter("keyup");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(decisions, [[41, "copy", "An edited suggestion."]]);
 });
 
 test("a delayed clipboard write cannot close a newer review", async () => {

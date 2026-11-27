@@ -1,31 +1,40 @@
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod account;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "macos/account_http.rs")]
 mod account_http;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "macos/clipboard.rs")]
 mod clipboard;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "macos/desktop.rs")]
 mod desktop;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod draft_range;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod host;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod model_settings;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod review;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod settings;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod worker;
 
+#[cfg(target_os = "macos")]
+use synumi_macos_input as input;
+#[cfg(windows)]
+use synumi_windows_input as input;
+
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     host::run();
-    #[cfg(not(windows))]
-    eprintln!("Synumi supports Windows.");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    eprintln!("Synumi supports Windows and macOS.");
 }

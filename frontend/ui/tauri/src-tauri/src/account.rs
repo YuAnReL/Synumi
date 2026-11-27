@@ -145,9 +145,9 @@ trait AccountIo: Sync {
     fn request(&self, url: Url, request: Request) -> impl Future<Output = Result<Value>> + Send;
 }
 
-struct WindowsAccountIo;
+struct SystemAccountIo;
 
-impl AccountIo for WindowsAccountIo {
+impl AccountIo for SystemAccountIo {
     async fn browser(&self, url: Url) -> Result<()> {
         tokio::task::spawn_blocking(move || desktop::open_browser(&url))
             .await
@@ -174,7 +174,7 @@ impl Account {
     }
 
     pub async fn settings(&self, action: &str, value: Value) -> Result<Value> {
-        let io = WindowsAccountIo;
+        let io = SystemAccountIo;
         match action {
             "account_status" => Ok(self.vault()?.data.status()),
             "account_signin" => {
@@ -326,7 +326,7 @@ impl Account {
     }
 
     pub async fn authorization(&self, model: &str) -> Result<Value> {
-        self.authorize(model, &WindowsAccountIo).await
+        self.authorize(model, &SystemAccountIo).await
     }
 
     async fn authorize(&self, model: &str, io: &impl AccountIo) -> Result<Value> {
@@ -790,6 +790,7 @@ mod tests {
         assert_eq!(authorization["access_token"], "rotated-access");
         assert!(account.authorize("hidden-model", &fake).await.is_err());
         assert_eq!(account.sign_out(&fake).await.unwrap()["connected"], false);
+        #[cfg(windows)]
         assert!(!fs::read(directory.join("chatgpt-accounts.bin"))
             .unwrap()
             .windows(16)
@@ -808,6 +809,7 @@ mod tests {
             .await
             .is_err());
 
+        #[cfg(windows)]
         fs::remove_file(directory.join("chatgpt-accounts.bin")).unwrap();
         fs::remove_file(directory.join("chatgpt-host.json")).unwrap();
         fs::remove_dir(directory).unwrap();
