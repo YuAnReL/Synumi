@@ -295,7 +295,7 @@ fn popup(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .transparent(true)
         .shadow(false)
         .always_on_top(true)
-        .on_navigation(|url| app_page(url) && matches!(url.path(), "/" | "/index.html"))
+        .on_navigation(review_page)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
     window.on_window_event({
@@ -330,6 +330,11 @@ fn app_page(url: &tauri::Url) -> bool {
         (url.scheme(), url.host_str()),
         ("http", Some("tauri.localhost")) | ("tauri", Some("localhost"))
     )
+}
+
+fn review_page(url: &tauri::Url) -> bool {
+    // Tauri uses the bare custom-protocol origin for index.html on macOS.
+    app_page(url) && matches!(url.path(), "" | "/" | "/index.html")
 }
 
 async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::Result<()> {
@@ -419,26 +424,29 @@ fn request_settings(app: &AppHandle) {
 async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let _ordered = host.tray.lock().await;
-    if let Some(window) = app.get_webview_window(settings::WINDOW) {
-        window.show()?;
-        if window.is_minimized()? {
-            window.unminimize()?;
-        }
-        return window.set_focus();
+    let window = if let Some(window) = app.get_webview_window(settings::WINDOW) {
+        window
+    } else {
+        WebviewWindowBuilder::new(app, settings::WINDOW, WebviewUrl::App("settings.html".into()))
+            .theme(app.state::<Settings>().window_theme())
+            .title("Synumi Settings")
+            .inner_size(590.0, 655.0)
+            .min_inner_size(400.0, 430.0)
+            .visible(false)
+            .focused(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .center()
+            .on_navigation(|url| app_page(url) && url.path() == "/settings.html")
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .build()?
+    };
+    if window.is_minimized()? {
+        window.unminimize()?;
     }
-    WebviewWindowBuilder::new(app, settings::WINDOW, WebviewUrl::App("settings.html".into()))
-        .theme(app.state::<Settings>().window_theme())
-        .title("Synumi Settings")
-        .inner_size(590.0, 655.0)
-        .min_inner_size(400.0, 430.0)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .center()
-        .on_navigation(|url| app_page(url) && url.path() == "/settings.html")
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
-    Ok(())
+    window.show()?;
+    window.set_focus()
 }
 
 #[tauri::command]
@@ -1156,6 +1164,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_accepts_both_platforms_homepage_urls() {
+        for url in [
+            "tauri://localhost",
+            "tauri://localhost/",
+            "http://tauri.localhost/",
+            "tauri://localhost/index.html",
+        ] {
+            assert!(review_page(&url.parse().unwrap()), "{url}");
+        }
+        for url in [
+            "tauri://localhost/settings.html",
+            "tauri://other-host",
+            "https://example.test/",
+        ] {
+            assert!(!review_page(&url.parse().unwrap()), "{url}");
+        }
+    }
 
     #[tokio::test]
     async fn a_shortcut_clipboard_draft_starts_refining_and_can_only_offer_copy() {
