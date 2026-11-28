@@ -1,8 +1,48 @@
 use crate::input::system;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
-use tauri::WebviewWindow;
+use tauri::{
+    menu::{Menu, MenuItem},
+    AppHandle, WebviewWindow, Wry,
+};
 use url::Url;
+
+pub struct TrayMenu {
+    pub menu: Menu<Wry>,
+    items: [MenuItem<Wry>; 3],
+}
+
+impl TrayMenu {
+    pub fn new(app: &AppHandle, language: &str) -> tauri::Result<Self> {
+        let titles = Self::titles(language);
+        let items = [
+            MenuItem::with_id(app, "synumi-tray-settings", titles[0], true, None::<&str>)?,
+            MenuItem::with_id(app, "synumi-tray-help", titles[1], true, None::<&str>)?,
+            MenuItem::with_id(app, "synumi-tray-quit", titles[2], true, None::<&str>)?,
+        ];
+        let menu = Menu::with_items(app, &[&items[0], &items[1], &items[2]])?;
+        Ok(Self { menu, items })
+    }
+
+    pub fn set_language(&self, language: &str) {
+        for (item, title) in self.items.iter().zip(Self::titles(language)) {
+            let _ = item.set_text(title);
+        }
+    }
+
+    fn titles(language: &str) -> [&'static str; 3] {
+        let language = if language == "system" {
+            system::menu_language()
+        } else {
+            language
+        };
+        match language {
+            "zh-CN" => ["设置…", "如何润色", "退出"],
+            "zh-TW" => ["設定…", "如何潤飾", "結束"],
+            _ => ["Settings…", "How to refine", "Quit"],
+        }
+    }
+}
 
 pub fn foreground() -> isize {
     system::foreground()
@@ -58,9 +98,11 @@ pub fn open_browser(url: &Url) -> Result<(), &'static str> {
 
 pub fn startup(_: &Path, requested: Option<bool>) -> Result<Value, &'static str> {
     match system::startup(requested) {
-        0 => Ok(json!({"available":true,"enabled":false})),
-        1 => Ok(json!({"available":true,"enabled":true})),
-        2 => Ok(json!({"available":true,"enabled":false,"disabled_by_windows":true})),
+        status @ 0..=2 => Ok(json!({
+            "available": true,
+            "enabled": status == 1,
+            "requires_approval": status == 2,
+        })),
         -2 if requested.is_none() => Ok(json!({"available":false,"enabled":false})),
         _ if requested.is_none() => Ok(json!({"available":false,"enabled":false})),
         _ => Err("Could not read or change login settings."),

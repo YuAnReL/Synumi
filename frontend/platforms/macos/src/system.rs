@@ -57,10 +57,12 @@ extern "C" {
     fn wr_source_bounds(origin: isize, bounds: *mut NativeBounds) -> bool;
     fn wr_show_unfocused(window: *mut c_void);
     fn wr_accessibility_trusted(prompt: bool) -> bool;
+    fn wr_menu_language() -> i32;
     fn wr_pasteboard_version() -> isize;
     fn wr_pasteboard_read(version: isize, limit: usize, text: *mut Bytes) -> i32;
     fn wr_pasteboard_write(bytes: *const u8, length: usize) -> isize;
     fn wr_startup(request: i32) -> i32;
+    fn wr_open_login_items();
     fn wr_secret_read(account: *const std::ffi::c_char, limit: usize, value: *mut Bytes) -> i32;
     fn wr_secret_write(
         account: *const std::ffi::c_char,
@@ -111,6 +113,14 @@ pub fn accessibility_trusted(prompt: bool) -> bool {
     unsafe { wr_accessibility_trusted(prompt) }
 }
 
+pub fn menu_language() -> &'static str {
+    match unsafe { wr_menu_language() } {
+        1 => "zh-CN",
+        2 => "zh-TW",
+        _ => "en",
+    }
+}
+
 pub fn pasteboard_version() -> isize {
     unsafe { wr_pasteboard_version() }
 }
@@ -131,6 +141,10 @@ pub fn pasteboard_write(text: &str) -> Option<isize> {
 
 pub fn startup(request: Option<bool>) -> i32 {
     unsafe { wr_startup(request.map_or(-1, i32::from)) }
+}
+
+pub fn open_login_items() {
+    unsafe { wr_open_login_items() }
 }
 
 pub fn secret_read(account: &CStr, limit: usize) -> Result<Option<Vec<u8>>, ()> {

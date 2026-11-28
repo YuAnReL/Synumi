@@ -35,7 +35,7 @@ cp "$config/Info.plist" "$plist"
 /usr/bin/plutil -insert CFBundleVersion -string "$version" "$plist"
 /usr/bin/plutil -insert LSMinimumSystemVersion -string "$minimum" "$plist"
 
-/usr/bin/codesign --force --sign - "$app"
+/usr/bin/codesign --force --sign "${SYNOMI_MACOS_SIGN_IDENTITY:--}" "$app"
 /usr/bin/codesign --verify --strict "$app"
 
 stage=$(/usr/bin/mktemp -d "$output/.image.XXXXXX")

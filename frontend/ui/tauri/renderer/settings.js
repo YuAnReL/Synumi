@@ -108,10 +108,13 @@ const accountModelPicker = byId("account-model");
 const save = byId("save-settings");
 const picker = byId("account-profile");
 const startup = byId("start-at-login");
+const startupApprove = byId("startup-approve");
+const accessibilityButton = byId("accessibility-permission");
 const shortcutButton = byId("refinement-shortcut");
 let tab = 0, model, general, account, startupState, accountBusy = true, saving = false;
 let accountModels, accountModel = "";
 let shortcutDraft, recordingShortcut = false;
+let accessibilityTrusted, accessibilityRequest = 0, startupRequest = 0, changingStartup = false;
 
 const windowAction = (action) => window.__TAURI__.core.invoke("settings_window", { action });
 const windowControls = document.querySelector(".window-controls");
@@ -428,32 +431,66 @@ function renderGeneral(value) {
 
 async function checkAccessibility(prompt = false) {
   if (general?.platform !== "macos") return;
-  const button = byId("accessibility-permission");
+  const request = ++accessibilityRequest;
+  let trusted;
   try {
-    const { trusted } = await invoke(prompt ? "accessibility_prompt" : "accessibility_get");
-    button.disabled = trusted;
-    setMessage("accessibility-status", trusted ? "accessibilityAllowed" : "accessibilityHelp");
-  } catch {
-    setMessage("accessibility-status", "accessibilityHelp");
-  }
+    ({ trusted } = await invoke(prompt ? "accessibility_prompt" : "accessibility_get"));
+  } catch { /* An unreadable status is displayed separately from a denial. */ }
+  if (request !== accessibilityRequest) return;
+  accessibilityTrusted = trusted;
+  const message = trusted === true ? "accessibilityAllowed" :
+    trusted === false ? "accessibilityHelp" : "accessibilityCheckFailed";
+  if (byId("accessibility-status").dataset.i18n !== message) setMessage("accessibility-status", message);
+  const button = trusted ? "accessibilityRecheck" : "accessibilityRequest";
+  if (accessibilityButton.dataset.i18n !== button) setMessage("accessibility-permission", button);
 }
 
-byId("accessibility-permission").addEventListener("click", () => void checkAccessibility(true));
-window.addEventListener("focus", () => void checkAccessibility());
+accessibilityButton.addEventListener("click", () => void checkAccessibility(!accessibilityTrusted));
+
+function refreshMacSettings() {
+  if (general?.platform !== "macos" || document.visibilityState === "hidden") return;
+  void checkAccessibility();
+  void refreshStartup();
+}
+window.addEventListener("focus", refreshMacSettings);
+document.addEventListener("visibilitychange", refreshMacSettings);
 
 function renderStartup(state) {
   startupState = state;
-  startup.checked = state.enabled;
+  startup.checked = state.enabled || state.requires_approval === true;
   startup.disabled = !state.available;
-  setMessage("startup-status", state.available ? (state.disabled_by_windows ? "startupDisabled" : "") :
-    "startupUnavailable");
+  startupApprove.hidden = state.requires_approval !== true;
+  let message = "";
+  if (!state.available) message = "startupUnavailable";
+  else if (state.requires_approval) message = "startupNeedsApproval";
+  else if (state.disabled_by_windows) message = "startupDisabled";
+  else if (general?.platform === "macos") message = state.enabled ? "startupEnabled" : "startupOff";
+  setMessage("startup-status", message);
+}
+
+async function refreshStartup() {
+  if (changingStartup) return;
+  const request = ++startupRequest;
+  try {
+    const state = await invoke("startup_get");
+    if (request === startupRequest) renderStartup(state);
+  } catch (error) {
+    if (request === startupRequest) setError("startup-status", error);
+  }
 }
 
 byId("refine-translate").addEventListener("change", (event) => { byId("refine-language").disabled = !event.target.checked; });
+startupApprove.addEventListener("click", () => void invoke("startup_open").catch((error) => setError("startup-status", error)));
 startup.addEventListener("change", async () => {
+  if (changingStartup) return;
+  changingStartup = true;
+  ++startupRequest;
   startup.disabled = true;
   try { renderStartup(await invoke("startup_set", startup.checked)); }
-  catch (error) { renderStartup(startupState); setError("startup-status", error); }
+  catch (error) {
+    if (startupState) renderStartup(startupState);
+    setError("startup-status", error);
+  } finally { changingStartup = false; }
 });
 
 function providerPayload() {
@@ -543,9 +580,15 @@ async function initialize() {
     renderTheme(value.ui_theme ?? "system");
     themePicker.disabled = false;
     renderGeneral(value);
-    void checkAccessibility();
+    if (value.platform === "macos") {
+      if (startupState) renderStartup(startupState);
+      void checkAccessibility();
+      setInterval(() => {
+        if (tab === 0 && document.visibilityState === "visible") void checkAccessibility();
+      }, 2000);
+    }
   }, (error) => setError("config-status", error)).finally(() => showTab(tab));
-  void invoke("startup_get").then(renderStartup, (error) => setError("startup-status", error));
+  void refreshStartup();
   try {
     renderModel(await invoke("model_get"));
     if (model.provider_removed) setMessage("model-status", "providerRetired");

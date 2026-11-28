@@ -59,10 +59,26 @@ void wr_show_unfocused(void *raw) {
 }
 
 bool wr_accessibility_trusted(bool prompt) {
-    @autoreleasepool {
-        if (!prompt) return AXIsProcessTrusted();
+    if (!prompt) return AXIsProcessTrusted();
+    __block bool trusted = false;
+    onMain(^{ @autoreleasepool {
         NSDictionary *options = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
-        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        trusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    }});
+    return trusted;
+}
+
+int wr_menu_language(void) {
+    @autoreleasepool {
+        for (NSString *identifier in NSLocale.preferredLanguages) {
+            NSLocale *locale = [NSLocale localeWithLocaleIdentifier:identifier];
+            if ([locale.languageCode isEqualToString:@"en"]) return 0;
+            if ([locale.languageCode isEqualToString:@"zh"]) {
+                if (locale.scriptCode) return [locale.scriptCode isEqualToString:@"Hant"] ? 2 : 1;
+                return [@[@"TW", @"HK", @"MO"] containsObject:locale.countryCode ?: @""] ? 2 : 1;
+            }
+        }
+        return 0;
     }
 }
 
@@ -105,19 +121,32 @@ intptr_t wr_pasteboard_write(const uint8_t *bytes, size_t length) {
 int wr_startup(int request) {
     __block int result = -1;
     onMain(^{ @autoreleasepool {
-        if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+        NSURL *bundle = NSBundle.mainBundle.bundleURL;
+        id readOnly = nil;
+        if (![bundle.pathExtension isEqualToString:@"app"] ||
+            ([bundle getResourceValue:&readOnly forKey:NSURLVolumeIsReadOnlyKey error:NULL] && [readOnly boolValue])) {
+            result = -2;
+            return;
+        }
         SMAppService *service = SMAppService.mainAppService;
-        if (request == 1 && service.status == SMAppServiceStatusNotRegistered && ![service registerAndReturnError:NULL]) return;
-        if (request == 0 && (service.status == SMAppServiceStatusEnabled || service.status == SMAppServiceStatusRequiresApproval) &&
+        SMAppServiceStatus status = service.status;
+        // macOS can report NotFound for the main app before its first registration.
+        if (request == 1 && (status == SMAppServiceStatusNotRegistered || status == SMAppServiceStatusNotFound) &&
+            ![service registerAndReturnError:NULL]) return;
+        if (request == 0 && (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval) &&
             ![service unregisterAndReturnError:NULL]) return;
         switch (service.status) {
             case SMAppServiceStatusEnabled: result = 1; break;
             case SMAppServiceStatusRequiresApproval: result = 2; break;
-            case SMAppServiceStatusNotRegistered: result = 0; break;
-            case SMAppServiceStatusNotFound: result = -2; break;
+            case SMAppServiceStatusNotRegistered:
+            case SMAppServiceStatusNotFound: result = request == 1 ? -1 : 0; break;
         }
     }});
     return result;
+}
+
+void wr_open_login_items(void) {
+    onMain(^{ [SMAppService openSystemSettingsLoginItems]; });
 }
 
 static NSDictionary *secretQuery(const char *account) {

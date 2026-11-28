@@ -60,6 +60,7 @@
                   <label for="start-at-login" data-i18n="startAtLogin">Start Synumi when I sign in</label>
                   <p id="startup-help" class="muted" data-i18n="startupHelp">Start automatically when you sign in. Changes are saved immediately.</p>
                   <p id="startup-status" role="status" class="muted"></p>
+                  <button id="startup-approve" type="button" data-i18n="startupOpenSettings" hidden>Open Login Items</button>
                 </div>
                 <input id="start-at-login" type="checkbox" role="switch" aria-describedby="startup-help startup-status" disabled>
               </div>
@@ -68,7 +69,7 @@
                   <span data-i18n="accessibilityTitle">Accessibility</span>
                   <p id="accessibility-status" role="status" class="muted"></p>
                 </div>
-                <button id="accessibility-permission" type="button" data-i18n="accessibilityRequest">Request access</button>
+                <button id="accessibility-permission" type="button" data-i18n="accessibilityRequest" aria-describedby="accessibility-status">Request access</button>
               </div>
             </div>
           </section>

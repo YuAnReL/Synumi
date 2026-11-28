@@ -461,7 +461,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -505,7 +505,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   theme.disabled = true;
 
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
-    ui_theme: savedTheme,
+    ui_theme: savedTheme, platform: macAction ? "macos" : "windows",
     refinement: { translate: false, target_language: "en", style: "preserve" } };
   let model = savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
   const window = new EventTarget();
@@ -533,15 +533,21 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     }
     if (action === "model_test") return testConnection(value);
     if (action.startsWith("account_") && accountAction) return accountAction(action, value);
+    if (macAction && /^(accessibility|startup)_/.test(action)) return macAction(action, value);
     return { general_get: general, model_get: model,
       startup_get: { available: true }, account_status: {} }[action];
   } } };
-  const document = {
-    getElementById: byId, querySelector: () => controls, documentElement: { lang: "en" }, body: new Element(),
-    get activeElement() { return focused; },
-    querySelectorAll: (selector) => selector === "[data-i18n]" ?
-      [...nodes.values()].filter((node) => node.dataset.i18n) : [],
+  const document = new class extends EventTarget {
+    getElementById = byId;
+    querySelector = () => controls;
+    documentElement = { lang: "en" };
+    body = new Element();
+    visibilityState = "visible";
+    get activeElement() { return focused; }
+    querySelectorAll = (selector) => selector === "[data-i18n]" ?
+      [...nodes.values()].filter((node) => node.dataset.i18n) : [];
   };
+  let interval;
   loadLocale(window, document);
   const renderer = rendererSource("settings.js");
   vm.runInNewContext(renderer, {
@@ -551,12 +557,83 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
         this.textContent = label;
         this.value = value;
       }
-    }, requestAnimationFrame() {}, cancelAnimationFrame() {},
+    }, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
   });
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
-  return { byId, requests, window, document, generalTab, providerTab, tabList, themeOptions, focused: () => focused, settle, submit };
+  return { byId, requests, window, document, generalTab, providerTab, tabList, themeOptions,
+    focused: () => focused, settle, submit, tick: () => interval?.() };
 }
+
+test("Mac Settings refreshes Accessibility after permission changes and reports unreadable status", async () => {
+  let status = false;
+  const { byId, requests, window, settle, tick } = settingsFixture({ macAction(action) {
+    if (action === "startup_get") return { available: true, enabled: false };
+    if (status === undefined) throw "Synthetic status failure";
+    return { trusted: status };
+  } });
+  const label = byId("accessibility-status");
+  const button = byId("accessibility-permission");
+  await settle();
+  assert.equal(label.dataset.i18n, "accessibilityHelp");
+  button.dispatchEvent(new Event("click"));
+  await settle();
+  assert.ok(requests.some(({ action }) => action === "accessibility_prompt"));
+
+  status = true;
+  tick();
+  await settle();
+  assert.equal(label.dataset.i18n, "accessibilityAllowed");
+  assert.equal(button.dataset.i18n, "accessibilityRecheck");
+
+  status = false;
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(label.dataset.i18n, "accessibilityHelp");
+  status = undefined;
+  tick();
+  await settle();
+  assert.equal(label.dataset.i18n, "accessibilityCheckFailed");
+});
+
+test("Mac login startup can be enabled, approved externally, then disabled", async () => {
+  let state = { available: true, enabled: false };
+  const { byId, requests, window, settle } = settingsFixture({ macAction(action, value) {
+    if (action === "startup_set") {
+      state = { available: true, enabled: false, requires_approval: value };
+    }
+    if (action === "startup_get" || action === "startup_set") return state;
+    if (action === "startup_open") return null;
+    return { trusted: false };
+  } });
+  const startup = byId("start-at-login");
+  const approve = byId("startup-approve");
+  const label = byId("startup-status");
+  await settle();
+  assert.equal(startup.disabled, false);
+  assert.equal(label.dataset.i18n, "startupOff");
+
+  startup.checked = true;
+  startup.dispatchEvent(new Event("change"));
+  await settle();
+  assert.equal(label.dataset.i18n, "startupNeedsApproval");
+  assert.equal(approve.hidden, false);
+  approve.dispatchEvent(new Event("click"));
+  assert.ok(requests.some(({ action }) => action === "startup_open"));
+
+  state = { available: true, enabled: true };
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(label.dataset.i18n, "startupEnabled");
+  assert.equal(approve.hidden, true);
+  assert.equal(startup.checked, true);
+
+  startup.checked = false;
+  startup.dispatchEvent(new Event("change"));
+  await settle();
+  assert.equal(label.dataset.i18n, "startupOff");
+  assert.equal(startup.checked, false);
+});
 
 test("Settings opens on General and saves the active settings tab", async () => {
   const accountAction = (action) => action === "account_models" ? ["example-model"] :

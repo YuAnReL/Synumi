@@ -13,11 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     webview::{NewWindowResponse, PageLoadEvent},
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(windows)]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
 
 const REVIEW_WINDOW: &str = "review";
@@ -337,6 +339,7 @@ fn review_page(url: &tauri::Url) -> bool {
     app_page(url) && matches!(url.path(), "" | "/" | "/index.html")
 }
 
+#[cfg(windows)]
 async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::Result<()> {
     const WIDTH: f64 = 230.0;
     // tray-panel in style.css: frame 16, heading 35, actions 90.
@@ -346,7 +349,7 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
     if let Some(window) = app.get_webview_window(TRAY_WINDOW) {
         return window.destroy();
     }
-    let builder = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
+    let window = WebviewWindowBuilder::new(app, TRAY_WINDOW, WebviewUrl::App("tray.html".into()))
         .theme(app.state::<Settings>().window_theme())
         .title("Synumi tray")
         .inner_size(WIDTH, HEIGHT)
@@ -357,12 +360,11 @@ async fn open_tray(app: &AppHandle, position: PhysicalPosition<f64>) -> tauri::R
         .decorations(false)
         .transparent(true)
         .shadow(false)
+        .skip_taskbar(true)
         .always_on_top(true)
         .on_navigation(|url| app_page(url) && url.path() == "/tray.html")
-        .on_new_window(|_, _| NewWindowResponse::Deny);
-    #[cfg(windows)]
-    let builder = builder.skip_taskbar(true);
-    let window = builder.build()?;
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
     window.on_window_event({
         let window = window.clone();
         move |event| if let WindowEvent::Focused(false) = event {
@@ -400,10 +402,16 @@ fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<
         return Err("Invalid tray action");
     }
     let _ = window.destroy();
-    match action.as_str() {
-        "settings" => request_settings(&app),
-        "help" => welcome(&app, false),
-        "quit" if cancel(&app, None, Notice::Hidden) => {
+    menu_action(&app, &action);
+    Ok(json!(true))
+}
+
+fn menu_action(app: &AppHandle, action: &str) {
+    match action {
+        "settings" => request_settings(app),
+        "help" => welcome(app, false),
+        "quit" if cancel(app, None, Notice::Hidden) => {
+            let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(POLL * 2).await;
                 app.exit(0);
@@ -411,7 +419,6 @@ fn tray_action(window: WebviewWindow, app: AppHandle, action: String) -> Result<
         }
         _ => {}
     }
-    Ok(json!(true))
 }
 
 fn request_settings(app: &AppHandle) {
@@ -1102,15 +1109,25 @@ pub fn run() {
             });
             app.manage(settings);
             let icon = tauri::image::Image::from_bytes(include_bytes!("../../renderer/synumi.png"))?;
-            TrayIconBuilder::with_id("companion").icon(icon).tooltip("Synumi")
+            let tray = TrayIconBuilder::with_id("companion").icon(icon).tooltip("Synumi");
+            #[cfg(windows)]
+            tray
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { position, button, button_state: MouseButtonState::Up, .. } = event {
-                        if button == MouseButton::Right || (cfg!(target_os = "macos") && button == MouseButton::Left) {
-                            let app = tray.app_handle().clone();
-                            tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
-                        }
+                    if let TrayIconEvent::Click { position, button: MouseButton::Right, button_state: MouseButtonState::Up, .. } = event {
+                        let app = tray.app_handle().clone();
+                        tauri::async_runtime::spawn(async move { let _ = open_tray(&app, position).await; });
                     }
                 }).build(app)?;
+            #[cfg(target_os = "macos")]
+            {
+                let menu = desktop::TrayMenu::new(app.handle(), &app.state::<Settings>().ui_language())?;
+                tray.menu(&menu.menu).on_menu_event(|app, event| {
+                    if let Some(action) = event.id().as_ref().strip_prefix("synumi-tray-") {
+                        menu_action(app, action);
+                    }
+                }).build(app)?;
+                app.manage(menu);
+            }
             let startup = std::env::args_os().any(|argument| argument == "--startup");
             let settings = app.state::<Settings>();
             let registered = settings.register(app.handle());

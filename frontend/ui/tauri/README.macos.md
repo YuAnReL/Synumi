@@ -1,6 +1,6 @@
 # Synumi for macOS
 
-Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later. Click its icon to open **Settings**, **How to refine**, or **Quit**.
+Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later. Click or right-click its icon to open the macOS menu for **Settings**, **How to refine**, and **Quit**.
 
 1. Choose a provider in **Settings → Model provider**. Connect a ChatGPT account and allow plan usage to choose one of that account's available models. For API providers, enter the model ID and configure the key. Saved API keys and account tokens use the macOS Keychain.
 2. Press **⌘⌥R** in a supported input. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. To enable focused input, open **Settings → General → Accessibility** and grant Synumi access under **System Settings → Privacy & Security → Accessibility**.
@@ -12,6 +12,10 @@ Direct Apply uses the system's selected-text interface for verified native text 
 
 The interface language, appearance, and shortcut can be changed in **General**. Use **Start Synomi when I sign in** from an installed app to register a macOS login item. Preferences default to `~/Library/Application Support/com.wordrefiner.synumi` through Tauri's app configuration directory. Configurations on the same Mac keep separate Keychain entries. Set `WORD_REFINER_TAURI_DATA` to an absolute scratch directory to isolate a test app launch.
 
+The Accessibility row updates while it is open and offers **Check again** when granted. If a previous development build is still listed and the new app shows **Permission needed**, remove the old entry and add the current Synumi from **Applications**.
+
+If login startup is waiting for approval, choose **Open Login Items**, allow Synumi, then return to Settings to check the updated status.
+
 ## Build and package
 
 Run on an Apple Silicon Mac with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#macos). From the repository root:
@@ -22,6 +26,8 @@ bash frontend/ui/tauri/package-macos.sh frontend/ui/tauri/src-tauri/target/relea
 ```
 
 The script produces an ad hoc signed `Synumi.app` and `Synumi.dmg` for local validation. For a public direct download, sign the distributable with Developer ID and complete Apple notarization. Tauri's [macOS signing guide](https://v2.tauri.app/distribute/sign/macos/) describes the distribution build.
+
+macOS can require a new permission grant after installing another ad hoc build. To sign with a certificate available in the current login session, set `SYNOMI_MACOS_SIGN_IDENTITY` to its name or fingerprint.
 
 ## Verify without a live model
 

@@ -382,7 +382,12 @@ impl Settings {
         match action {
             "general_get" => Ok(self.state()),
             "general_save" => self.change(app, value).await,
-            "language_set" => self.change_language(value).await,
+            "language_set" => {
+                let result = self.change_language(value).await?;
+                #[cfg(target_os = "macos")]
+                app.state::<crate::desktop::TrayMenu>().set_language(&self.ui_language());
+                Ok(result)
+            }
             "theme_set" => {
                 let _guard = self.save.lock().await;
                 let theme = self.persist_theme(&value)?;
@@ -400,6 +405,11 @@ impl Settings {
             "accessibility_get" | "accessibility_prompt" => Ok(json!({
                 "trusted": crate::input::system::accessibility_trusted(action == "accessibility_prompt")
             })),
+            #[cfg(target_os = "macos")]
+            "startup_open" => {
+                crate::input::system::open_login_items();
+                Ok(Value::Null)
+            }
             "startup_set" => {
                 let _guard = self.save.lock().await;
                 workers?
