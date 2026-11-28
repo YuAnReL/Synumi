@@ -565,31 +565,51 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     focused: () => focused, settle, submit, tick: () => interval?.() };
 }
 
-test("Mac Settings refreshes Accessibility after permission changes and reports unreadable status", async () => {
+test("Mac Settings opens Accessibility and confirms permission independently", async () => {
   let status = false;
+  let canOpen = true;
   const { byId, requests, window, settle, tick } = settingsFixture({ macAction(action) {
     if (action === "startup_get") return { available: true, enabled: false };
+    if (action === "accessibility_open") {
+      if (!canOpen) throw "Synthetic System Settings failure";
+      return null;
+    }
     if (status === undefined) throw "Synthetic status failure";
     return { trusted: status };
   } });
   const label = byId("accessibility-status");
   const button = byId("accessibility-permission");
+  const recheck = byId("accessibility-recheck");
   await settle();
   assert.equal(label.dataset.i18n, "accessibilityHelp");
   button.dispatchEvent(new Event("click"));
+  assert.equal(label.dataset.i18n, "accessibilityOpening");
   await settle();
-  assert.ok(requests.some(({ action }) => action === "accessibility_prompt"));
+  assert.ok(requests.some(({ action }) => action === "accessibility_open"));
+  assert.equal(label.dataset.i18n, "accessibilityWaiting");
+
+  recheck.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(requests.at(-1).action, "accessibility_get");
+  assert.equal(label.dataset.i18n, "accessibilityStillNeeded");
 
   status = true;
   tick();
   await settle();
   assert.equal(label.dataset.i18n, "accessibilityAllowed");
-  assert.equal(button.dataset.i18n, "accessibilityRecheck");
+  assert.equal(button.hidden, true);
 
   status = false;
   window.dispatchEvent(new Event("focus"));
   await settle();
   assert.equal(label.dataset.i18n, "accessibilityHelp");
+  assert.equal(button.hidden, false);
+
+  canOpen = false;
+  button.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(label.dataset.i18n, "accessibilityOpenFailed");
+
   status = undefined;
   tick();
   await settle();

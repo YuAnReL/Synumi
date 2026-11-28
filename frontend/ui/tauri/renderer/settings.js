@@ -110,11 +110,13 @@ const picker = byId("account-profile");
 const startup = byId("start-at-login");
 const startupApprove = byId("startup-approve");
 const accessibilityButton = byId("accessibility-permission");
+const accessibilityRecheck = byId("accessibility-recheck");
 const shortcutButton = byId("refinement-shortcut");
 let tab = 0, model, general, account, startupState, accountBusy = true, saving = false;
 let accountModels, accountModel = "";
 let shortcutDraft, recordingShortcut = false;
-let accessibilityTrusted, accessibilityRequest = 0, startupRequest = 0, changingStartup = false;
+let accessibilityFeedback, accessibilityRequest = 0;
+let startupRequest = 0, changingStartup = false;
 
 const windowAction = (action) => window.__TAURI__.core.invoke("settings_window", { action });
 const windowControls = document.querySelector(".window-controls");
@@ -429,23 +431,43 @@ function renderGeneral(value) {
   setMessage("config-status", value.registered ? "" : "shortcutUnavailable");
 }
 
-async function checkAccessibility(prompt = false) {
+async function checkAccessibility() {
   if (general?.platform !== "macos") return;
   const request = ++accessibilityRequest;
   let trusted;
   try {
-    ({ trusted } = await invoke(prompt ? "accessibility_prompt" : "accessibility_get"));
+    ({ trusted } = await invoke("accessibility_get"));
   } catch { /* An unreadable status is displayed separately from a denial. */ }
   if (request !== accessibilityRequest) return;
-  accessibilityTrusted = trusted;
+  if (trusted === true) accessibilityFeedback = undefined;
   const message = trusted === true ? "accessibilityAllowed" :
-    trusted === false ? "accessibilityHelp" : "accessibilityCheckFailed";
+    trusted !== false ? "accessibilityCheckFailed" :
+    accessibilityFeedback ?? "accessibilityHelp";
   if (byId("accessibility-status").dataset.i18n !== message) setMessage("accessibility-status", message);
-  const button = trusted ? "accessibilityRecheck" : "accessibilityRequest";
-  if (accessibilityButton.dataset.i18n !== button) setMessage("accessibility-permission", button);
+  if (trusted === true && document.activeElement === accessibilityButton) accessibilityRecheck.focus();
+  accessibilityButton.hidden = trusted === true;
 }
 
-accessibilityButton.addEventListener("click", () => void checkAccessibility(!accessibilityTrusted));
+accessibilityButton.addEventListener("click", async () => {
+  if (general?.platform !== "macos" || accessibilityButton.disabled) return;
+  accessibilityButton.disabled = true;
+  accessibilityFeedback = "accessibilityOpening";
+  setMessage("accessibility-status", accessibilityFeedback);
+  try {
+    await invoke("accessibility_open");
+    accessibilityFeedback = "accessibilityWaiting";
+  } catch {
+    accessibilityFeedback = "accessibilityOpenFailed";
+  } finally {
+    accessibilityButton.disabled = false;
+    void checkAccessibility();
+  }
+});
+
+accessibilityRecheck.addEventListener("click", () => {
+  accessibilityFeedback = "accessibilityStillNeeded";
+  void checkAccessibility();
+});
 
 function refreshMacSettings() {
   if (general?.platform !== "macos" || document.visibilityState === "hidden") return;

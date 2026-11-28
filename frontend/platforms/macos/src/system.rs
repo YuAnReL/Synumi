@@ -56,7 +56,8 @@ extern "C" {
     fn wr_activation_epoch() -> u64;
     fn wr_source_bounds(origin: isize, bounds: *mut NativeBounds) -> bool;
     fn wr_show_unfocused(window: *mut c_void);
-    fn wr_accessibility_trusted(prompt: bool) -> bool;
+    fn wr_accessibility_trusted() -> bool;
+    fn wr_open_accessibility_settings() -> bool;
     fn wr_menu_language() -> i32;
     fn wr_pasteboard_version() -> isize;
     fn wr_pasteboard_read(version: isize, limit: usize, text: *mut Bytes) -> i32;
@@ -109,8 +110,12 @@ pub unsafe fn show_unfocused(window: *mut c_void) {
     wr_show_unfocused(window)
 }
 
-pub fn accessibility_trusted(prompt: bool) -> bool {
-    unsafe { wr_accessibility_trusted(prompt) }
+pub fn accessibility_trusted() -> bool {
+    unsafe { wr_accessibility_trusted() }
+}
+
+pub fn open_accessibility_settings() -> bool {
+    unsafe { wr_open_accessibility_settings() }
 }
 
 pub fn menu_language() -> &'static str {

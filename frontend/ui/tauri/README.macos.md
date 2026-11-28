@@ -12,7 +12,7 @@ Direct Apply uses the system's selected-text interface for verified native text 
 
 The interface language, appearance, and shortcut can be changed in **General**. Use **Start Synomi when I sign in** from an installed app to register a macOS login item. Preferences default to `~/Library/Application Support/com.wordrefiner.synumi` through Tauri's app configuration directory. Configurations on the same Mac keep separate Keychain entries. Set `WORD_REFINER_TAURI_DATA` to an absolute scratch directory to isolate a test app launch.
 
-The Accessibility row updates while it is open and offers **Check again** when granted. If a previous development build is still listed and the new app shows **Permission needed**, remove the old entry and add the current Synumi from **Applications**.
+The Accessibility row has separate **Open System Settings** and **Check again** actions and refreshes while Settings is open. Add the current Synumi from **Applications** if it is missing from the system list. If the system switch is on and Synumi still needs permission after an ad hoc update, remove the old entry and add the current app.
 
 If login startup is waiting for approval, choose **Open Login Items**, allow Synumi, then return to Settings to check the updated status.
 

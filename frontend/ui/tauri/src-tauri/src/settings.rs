@@ -402,9 +402,13 @@ impl Settings {
             }
             "startup_get" => workers?.startup(None).await,
             #[cfg(target_os = "macos")]
-            "accessibility_get" | "accessibility_prompt" => Ok(json!({
-                "trusted": crate::input::system::accessibility_trusted(action == "accessibility_prompt")
+            "accessibility_get" => Ok(json!({
+                "trusted": crate::input::system::accessibility_trusted()
             })),
+            #[cfg(target_os = "macos")]
+            "accessibility_open" => crate::input::system::open_accessibility_settings()
+                .then_some(Value::Null)
+                .ok_or("Could not open Accessibility settings."),
             #[cfg(target_os = "macos")]
             "startup_open" => {
                 crate::input::system::open_login_items();

@@ -58,14 +58,17 @@ void wr_show_unfocused(void *raw) {
     [(__bridge NSWindow *)raw orderFrontRegardless];
 }
 
-bool wr_accessibility_trusted(bool prompt) {
-    if (!prompt) return AXIsProcessTrusted();
-    __block bool trusted = false;
+bool wr_accessibility_trusted(void) {
+    return AXIsProcessTrusted();
+}
+
+bool wr_open_accessibility_settings(void) {
+    __block bool opened = false;
     onMain(^{ @autoreleasepool {
-        NSDictionary *options = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
-        trusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"];
+        opened = [NSWorkspace.sharedWorkspace openURL:url];
     }});
-    return trusted;
+    return opened;
 }
 
 int wr_menu_language(void) {

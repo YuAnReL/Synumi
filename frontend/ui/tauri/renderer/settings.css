@@ -122,6 +122,8 @@ input::placeholder { color: var(--muted-text); }
 .settings-group { border: 1px solid var(--group-border); border-radius: 11px; background: var(--group-surface); }
 .settings-row, .settings-field { padding: 9px 13px; }
 .settings-row[hidden] { display: none; }
+.accessibility-actions { display: grid; gap: 6px; }
+.accessibility-actions button[hidden] { display: none; }
 .settings-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
