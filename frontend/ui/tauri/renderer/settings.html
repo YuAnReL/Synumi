@@ -152,9 +152,18 @@
             </div>
           </section>
           <section class="settings-section" aria-labelledby="model-title">
-            <h2 id="model-title"><label for="model-name" data-i18n="model">Model</label></h2>
+            <h2 id="model-title" data-i18n="model">Model</h2>
             <div class="settings-group settings-field">
-              <input id="model-name" dir="ltr" maxlength="256" required spellcheck="false" placeholder="Model ID from your provider" data-i18n-placeholder="modelId">
+              <div id="account-models">
+                <select id="account-model" dir="ltr" required disabled aria-labelledby="model-title" aria-describedby="account-model-status">
+                  <option value="" data-i18n="chooseModel">Choose a model</option>
+                </select>
+                <p id="account-model-status" role="status" class="muted"></p>
+                <div class="account-actions">
+                  <button id="account-model-refresh" type="button" class="secondary" disabled data-i18n="refreshModels">Refresh models</button>
+                </div>
+              </div>
+              <input id="model-name" dir="ltr" maxlength="256" required hidden spellcheck="false" aria-labelledby="model-title" placeholder="Model ID from your provider" data-i18n-placeholder="modelId">
             </div>
           </section>
           <details id="model-advanced" class="settings-group settings-disclosure">

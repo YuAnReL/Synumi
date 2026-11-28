@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     future::Future,
     io::{self, Write},
@@ -177,6 +178,10 @@ impl Account {
         let io = SystemAccountIo;
         match action {
             "account_status" => Ok(self.vault()?.data.status()),
+            "account_models" => {
+                let (_, models) = self.model_catalog(&io).await?;
+                Ok(json!(models))
+            }
             "account_signin" => {
                 self.sign_in(value.as_str().filter(|id| !id.is_empty()), &io)
                     .await
@@ -325,11 +330,19 @@ impl Account {
         Ok(id.into())
     }
 
-    pub async fn authorization(&self, model: &str) -> Result<Value> {
+    pub async fn authorization(&self, model: &str) -> Result<String> {
         self.authorize(model, &SystemAccountIo).await
     }
 
-    async fn authorize(&self, model: &str, io: &impl AccountIo) -> Result<Value> {
+    async fn authorize(&self, model: &str, io: &impl AccountIo) -> Result<String> {
+        let (access, models) = self.model_catalog(io).await?;
+        if !models.iter().any(|id| id == model) {
+            return Err("The selected ChatGPT model is unavailable to this connection.");
+        }
+        Ok(access)
+    }
+
+    async fn model_catalog(&self, io: &impl AccountIo) -> Result<(String, Vec<String>)> {
         let mut vault = self.vault()?;
         let index = vault
             .data
@@ -374,15 +387,22 @@ impl Account {
                 Request::Bearer(access.clone()),
             )
             .await?;
-        if !catalog["models"]
+        let mut seen = HashSet::new();
+        let models = catalog["models"]
             .as_array()
             .ok_or(AUTH_ERROR)?
             .iter()
-            .any(|entry| entry["visibility"] == "list" && entry["slug"] == model)
-        {
-            return Err("The selected ChatGPT model is unavailable to this connection.");
-        }
-        Ok(json!({"access_token":access}))
+            .filter(|entry| entry["visibility"] == "list")
+            .filter_map(|entry| entry["slug"].as_str())
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= 256
+                    && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+                    && seen.insert(*id)
+            })
+            .map(str::to_owned)
+            .collect();
+        Ok((access.clone(), models))
     }
 
     async fn sign_out(&self, io: &impl AccountIo) -> Result<Value> {
@@ -738,9 +758,15 @@ mod tests {
                 "/keys" => Ok(self.jwks.lock().unwrap().clone()),
                 "/v1/models" => {
                     assert!(matches!(request, Request::Bearer(token) if token == "rotated-access"));
-                    Ok(
-                        json!({"models":[{"visibility":"list","slug":"synthetic-model"},{"visibility":"hidden","slug":"hidden-model"}]}),
-                    )
+                    Ok(json!({"models":[
+                        {"visibility":"list","slug":"synthetic-model","private":"synthetic-metadata"},
+                        {"visibility":"list","slug":"another-model"},
+                        {"visibility":"list","slug":"synthetic-model"},
+                        {"visibility":"hidden","slug":"hidden-model"},
+                        {"visibility":"list","slug":"bad model"},
+                        {"visibility":"list","slug":42},
+                        {"slug":"unknown-visibility"}
+                    ]}))
                 }
                 "/revoke" => {
                     assert!(
@@ -783,13 +809,17 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let account = Account::new(directory.clone(), directory.clone());
         let fake = FakeAccount::default();
+        assert!(account.model_catalog(&fake).await.is_err());
         let state = account.sign_in(None, &fake).await.unwrap();
         assert_eq!(state["sharing"], true);
         assert!(!state.to_string().contains("synthetic-access"));
+        let (_, models) = account.model_catalog(&fake).await.unwrap();
+        assert_eq!(models, ["synthetic-model", "another-model"]);
         let authorization = account.authorize("synthetic-model", &fake).await.unwrap();
-        assert_eq!(authorization["access_token"], "rotated-access");
+        assert_eq!(authorization, "rotated-access");
         assert!(account.authorize("hidden-model", &fake).await.is_err());
         assert_eq!(account.sign_out(&fake).await.unwrap()["connected"], false);
+        assert!(account.model_catalog(&fake).await.is_err());
         #[cfg(windows)]
         assert!(!fs::read(directory.join("chatgpt-accounts.bin"))
             .unwrap()
@@ -808,6 +838,7 @@ mod tests {
             .authorize("synthetic-model", &identity_only)
             .await
             .is_err());
+        assert!(account.model_catalog(&identity_only).await.is_err());
 
         #[cfg(windows)]
         fs::remove_file(directory.join("chatgpt-accounts.bin")).unwrap();

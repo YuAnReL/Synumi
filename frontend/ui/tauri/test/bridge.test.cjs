@@ -461,7 +461,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -478,7 +478,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     }
     focus() { focused = this; }
     querySelectorAll() { return []; }
-    replaceChildren() {}
+    replaceChildren(...children) { this.children = children; }
   }
   const byId = (id) => {
     if (!nodes.has(id)) nodes.set(id, Object.assign(new Element(), { id }));
@@ -532,6 +532,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       return model;
     }
     if (action === "model_test") return testConnection(value);
+    if (action.startsWith("account_") && accountAction) return accountAction(action, value);
     return { general_get: general, model_get: model,
       startup_get: { available: true }, account_status: {} }[action];
   } } };
@@ -544,7 +545,13 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   loadLocale(window, document);
   const renderer = rendererSource("settings.js");
   vm.runInNewContext(renderer, {
-    window, document, Option: class extends Element {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
+    window, document, Option: class extends Element {
+      constructor(label, value) {
+        super();
+        this.textContent = label;
+        this.value = value;
+      }
+    }, requestAnimationFrame() {}, cancelAnimationFrame() {},
   });
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -552,7 +559,10 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
 }
 
 test("Settings opens on General and saves the active settings tab", async () => {
-  const { byId, requests, generalTab, providerTab, tabList, focused, settle, submit } = settingsFixture();
+  const accountAction = (action) => action === "account_models" ? ["example-model"] :
+    { active: "example", connected: true, sharing: true };
+  const { byId, requests, generalTab, providerTab, tabList, focused, settle, submit } =
+    settingsFixture({ accountAction });
   const save = byId("save-settings");
   const content = byId("settings-content");
   assert.equal(save.disabled, true);
@@ -574,6 +584,7 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(byId("model-panel").hidden, false);
   assert.equal(content.scrollTop, 0);
   assert.equal(save.textContent, "Save provider");
+  await settle();
   content.scrollTop = 180;
   submit();
   await settle();
@@ -584,6 +595,82 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(focused(), generalTab);
   assert.equal(byId("model-panel").hidden, true);
   assert.equal(content.scrollTop, 0);
+});
+
+test("the ChatGPT model picker follows the active connection and saves its selected model", async () => {
+  const profiles = [{ id: "first", label: "First" }, { id: "second", label: "Second" }];
+  let active = "first";
+  let sharing = false;
+  let firstLoadFails = true;
+  const accountAction = (action, value) => {
+    if (action === "account_models") {
+      assert.ok(sharing);
+      if (firstLoadFails) {
+        firstLoadFails = false;
+        throw "Synthetic network failure";
+      }
+      return active === "first" ? ["example-model", "alternate-model"] : ["other-model"];
+    }
+    if (action === "account_signin") sharing = true;
+    if (action === "account_select") active = value;
+    if (action === "account_signout") sharing = false;
+    return { active, connected: action !== "account_signout", sharing, profiles, revoked: true };
+  };
+  const { byId, providerTab, requests, settle, submit } = settingsFixture({ accountAction });
+  const picker = byId("account-model");
+  const status = byId("account-model-status");
+  const refresh = byId("account-model-refresh");
+  const save = byId("save-settings");
+  const options = () => picker.children.map((option) => option.value);
+
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  assert.equal(byId("model-name").hidden, true);
+  assert.equal(picker.disabled, true);
+  assert.equal(refresh.disabled, true);
+  assert.equal(save.disabled, true);
+  assert.equal(status.dataset.i18n, "accountModelsNeedConnection");
+  assert.ok(!requests.some(({ action }) => action === "account_models"));
+
+  byId("account-signin").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(status.dataset.i18n, "accountModelsFailed");
+  assert.equal(refresh.disabled, false);
+  assert.equal(save.disabled, true);
+
+  refresh.dispatchEvent(new Event("click"));
+  assert.equal(status.dataset.i18n, "accountModelsLoading");
+  await settle();
+  assert.deepEqual(options(), ["", "example-model", "alternate-model"]);
+  assert.equal(picker.value, "example-model");
+  assert.equal(save.disabled, false);
+
+  picker.value = "alternate-model";
+  picker.dispatchEvent(new Event("change"));
+  refresh.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(picker.value, "alternate-model");
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "model_save");
+  assert.equal(requests.at(-1).value.settings.model, "alternate-model");
+
+  const profilePicker = byId("account-profile");
+  profilePicker.value = "second";
+  profilePicker.dispatchEvent(new Event("change"));
+  await settle();
+  assert.deepEqual(options(), ["", "other-model"]);
+  assert.equal(picker.value, "");
+  assert.equal(status.dataset.i18n, "accountModelUnavailable");
+  assert.equal(save.disabled, true);
+  submit();
+  assert.equal(requests.at(-1).action, "account_models");
+
+  byId("account-signout").dispatchEvent(new Event("click"));
+  await settle();
+  assert.deepEqual(options(), [""]);
+  assert.equal(picker.disabled, true);
+  assert.equal(save.disabled, true);
 });
 
 test("Base URL help follows the selected provider", async () => {

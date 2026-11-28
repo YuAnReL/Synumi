@@ -2,7 +2,7 @@
 
 Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later. Click its icon to open **Settings**, **How to refine**, or **Quit**.
 
-1. Configure a model service in **Settings**. Synumi supports API providers and ChatGPT account authorization. Saved API keys and account tokens use the macOS Keychain.
+1. Choose a provider in **Settings → Model provider**. Connect a ChatGPT account and allow plan usage to choose one of that account's available models. For API providers, enter the model ID and configure the key. Saved API keys and account tokens use the macOS Keychain.
 2. Press **⌘⌥R** in a supported input. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. To enable focused input, open **Settings → General → Accessibility** and grant Synumi access under **System Settings → Privacy & Security → Accessibility**.
 3. When a field is unreadable, copy the draft with **⌘C** and press **⌘⌥R** within 15 seconds. The first programmatic read may prompt for permission to access the system clipboard. The shortcut accepts a clipboard change observed since this launch. A readable empty field takes precedence over the clipboard.
 

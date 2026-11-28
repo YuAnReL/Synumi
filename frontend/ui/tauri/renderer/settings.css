@@ -183,6 +183,7 @@ input[type="checkbox"]:checked::before { justify-self: end; background: var(--to
 input[type="checkbox"]:disabled { opacity: .55; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .account-actions button { padding: 7px 10px; }
+#account-models .account-actions { margin-top: 6px; }
 #refinement-shortcut {
   color: var(--settings-accent);
   background: var(--shortcut-surface);

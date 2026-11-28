@@ -118,7 +118,14 @@ impl Workers {
             .map_err(|_| "Another settings action is in progress.")?;
         match action {
             "model_get" => self.model_settings.read(),
-            "model_save" => self.model_settings.save(value),
+            "model_save" => {
+                let settings = &value["settings"];
+                if settings["provider"] == "openai_chatgpt" {
+                    let model = settings["model"].as_str().ok_or("providerFieldsInvalid")?;
+                    self.account.authorization(model).await?;
+                }
+                self.model_settings.save(value)
+            }
             "model_test" => {
                 let revision = value.as_str().ok_or("providerConnectionChanged")?;
                 let settings = self
@@ -275,16 +282,11 @@ impl Workers {
                 .configured()
                 .map_err(|_| Failure::Setup)?;
             let secret = if settings.provider == "openai_chatgpt" {
-                let authorization = self
-                    .account
-                    .authorization(&settings.model)
-                    .await
-                    .map_err(|_| Failure::Setup)?;
                 Some(
-                    authorization["access_token"]
-                        .as_str()
-                        .ok_or(Failure::Setup)?
-                        .to_owned(),
+                    self.account
+                        .authorization(&settings.model)
+                        .await
+                        .map_err(|_| Failure::Setup)?,
                 )
             } else {
                 self.model_settings

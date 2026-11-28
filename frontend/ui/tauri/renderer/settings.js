@@ -32,6 +32,7 @@ const errorKeys = new Map([
   ["Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.", "shortcutInvalid"],
   ["Invalid refinement preferences.", "refinementInvalid"],
   ["Sign-in cancelled.", "signInCancelled"],
+  ["The selected ChatGPT model is unavailable to this connection.", "accountModelUnavailable"],
   ["Could not read or change Windows startup settings.", "startupFailed"],
   ["Could not read or change login settings.", "startupFailed"],
   ["Could not read or save encrypted Windows credentials.", "providerKeyStorage"],
@@ -103,11 +104,13 @@ const tabs = tabList.querySelectorAll('[role="tab"]');
 const modelTab = byId("model-tab");
 const modelStatus = byId("model-status");
 const providerPicker = byId("model-provider");
+const accountModelPicker = byId("account-model");
 const save = byId("save-settings");
 const picker = byId("account-profile");
 const startup = byId("start-at-login");
 const shortcutButton = byId("refinement-shortcut");
 let tab = 0, model, general, account, startupState, accountBusy = true, saving = false;
+let accountModels, accountModel = "";
 let shortcutDraft, recordingShortcut = false;
 
 const windowAction = (action) => window.__TAURI__.core.invoke("settings_window", { action });
@@ -152,12 +155,14 @@ function showTab(index, focus = false) {
     button.tabIndex = position === index ? 0 : -1;
     byId(button.getAttribute("aria-controls")).hidden = position !== index;
   });
-  const providerAction = providerPicker.value === "openai_chatgpt" ? "saveProvider" : "saveAndTestProvider";
+  const chatgpt = providerPicker.value === "openai_chatgpt";
+  const providerAction = chatgpt ? "saveProvider" : "saveAndTestProvider";
   setMessage("save-settings", onModel ? providerAction : "saveGeneral");
-  save.disabled = saving || (onModel ? !model || accountBusy : !general);
+  save.disabled = saving || (onModel ? !model || accountBusy || (chatgpt && !accountModelPicker.value) : !general);
   modelStatus.hidden = !onModel;
   byId("config-status").hidden = onModel;
   if (focus) tabs[index].focus();
+  if (onModel && chatgpt && accountModels === undefined) void loadAccountModels();
 }
 
 tabs.forEach((button, index) => button.addEventListener("click", () => showTab(index)));
@@ -183,6 +188,8 @@ function providerFields() {
   const helpKey = baseUrlHelpKeys[provider];
   byId("chatgpt-connection").hidden = !chatgpt;
   byId("api-connection").hidden = chatgpt;
+  byId("account-models").hidden = !chatgpt;
+  byId("model-name").hidden = chatgpt;
   byId("api-model-options").hidden = chatgpt;
   baseUrl.readOnly = ["openai_api", "openrouter"].includes(provider);
   setMessage(baseUrlHelp.id, helpKey);
@@ -198,7 +205,8 @@ function renderModel(value) {
   model = value;
   const current = value.settings;
   providerPicker.value = current.provider;
-  byId("model-name").value = current.model || "";
+  byId("model-name").value = current.provider === "openai_chatgpt" ? "" : current.model || "";
+  resetAccountModel();
   byId("model-base-url").value = current.base_url || baseUrls[current.provider] || "";
   byId("model-reasoning").value = current.model_reasoning_effort || "";
   byId("model-timeout").value = current.timeout_seconds || 60;
@@ -214,7 +222,8 @@ providerPicker.addEventListener("change", (event) => {
   if (provider === model?.settings.provider) {
     renderModel(model);
   } else {
-    byId("model-name").value = provider === "openai_chatgpt" ? "gpt-6-luna" : "";
+    byId("model-name").value = "";
+    resetAccountModel();
     byId("model-base-url").value = baseUrls[provider] || "";
     byId("model-reasoning").value = "";
     byId("model-key-env").value = keyVariables[provider] || "";
@@ -241,6 +250,46 @@ function renderAccount() {
   picker.disabled = accountBusy;
   byId("account-signin").disabled = accountBusy;
   byId("account-signout").disabled = accountBusy || !account?.connected;
+  renderAccountModels();
+}
+
+function resetAccountModel() {
+  accountModel = model?.settings.provider === "openai_chatgpt" ? model.settings.model || "" : "";
+  renderAccountModels();
+}
+
+function renderAccountModels() {
+  const models = accountModels ?? [];
+  const placeholder = new Option(text("chooseModel"), "");
+  placeholder.dataset.i18n = "chooseModel";
+  accountModelPicker.replaceChildren(placeholder, ...models.map((id) => new Option(id, id)));
+  accountModelPicker.value = models.includes(accountModel) ? accountModel : "";
+  accountModelPicker.disabled = accountBusy || models.length === 0;
+  byId("account-model-refresh").disabled = accountBusy || !account?.sharing;
+  const message = !account?.sharing ? "accountModelsNeedConnection" :
+    accountModels === undefined ? "accountModelsLoading" :
+    accountModels === null ? "accountModelsFailed" :
+    models.length === 0 ? "accountModelsEmpty" :
+    accountModel && !accountModelPicker.value ? "accountModelUnavailable" : "";
+  setMessage("account-model-status", message);
+  byId("account-model-status").hidden = !message;
+}
+
+async function loadAccountModels() {
+  if (accountBusy || saving || !account?.sharing) return;
+  accountBusy = true;
+  accountModels = undefined;
+  renderAccount();
+  showTab(tab);
+  try {
+    accountModels = await invoke("account_models");
+  } catch {
+    accountModels = null;
+  } finally {
+    accountBusy = false;
+    renderAccount();
+    showTab(tab);
+  }
 }
 
 async function accountAction(action, value) {
@@ -252,7 +301,11 @@ async function accountAction(action, value) {
   setMessage("account-message", action === "signin" ? "signInBrowser" : "");
   try {
     const result = await invoke(`account_${action}`, value);
-    if (action !== "usage") account = result;
+    if (action !== "usage") {
+      account = result;
+      accountModels = undefined;
+      resetAccountModel();
+    }
     if (action === "signin") setMessage("account-message", result.connected ? "connected" : "");
     if (action === "signout") setMessage("account-message", result.revoked ? "signedOut" : "signOutUnconfirmed");
   } catch (error) { setError("account-message", error); }
@@ -269,6 +322,14 @@ picker.addEventListener("change", () => { if (picker.value) void accountAction("
 byId("account-signout").addEventListener("click", () => void accountAction("signout"));
 byId("account-usage").addEventListener("click", () => void accountAction("usage"));
 byId("account-cancel").addEventListener("click", () => void invoke("account_cancel").catch((error) => setError("account-message", error)));
+byId("account-model-refresh").addEventListener("click", () => void loadAccountModels());
+accountModelPicker.addEventListener("change", () => {
+  accountModel = accountModelPicker.value;
+  setMessage("account-model-status", "");
+  byId("account-model-status").hidden = true;
+  setMessage("model-status", "saveProviderHint");
+  showTab(tab);
+});
 
 const shortcutNamedKeys = new Set([
   "Backspace", "Tab", "Enter", "CapsLock", "PageUp", "PageDown", "End", "Home", "ArrowLeft", "ArrowUp",
@@ -397,7 +458,8 @@ startup.addEventListener("change", async () => {
 
 function providerPayload() {
   const provider = providerPicker.value;
-  const settings = { provider, model: byId("model-name").value.trim(), timeout_seconds: byId("model-timeout").valueAsNumber };
+  const selectedModel = provider === "openai_chatgpt" ? accountModelPicker.value : byId("model-name").value.trim();
+  const settings = { provider, model: selectedModel, timeout_seconds: byId("model-timeout").valueAsNumber };
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;
   if (provider !== "openai_chatgpt") {
     settings.base_url = byId("model-base-url").value.trim();
