@@ -259,21 +259,24 @@ function renderAccount() {
 }
 
 function resetAccountModel() {
-  accountModel = model?.settings.provider === "openai_chatgpt" ? model.settings.model || "" : "";
+  const saved = model?.settings.provider === "openai_chatgpt" ? model.settings.model : "";
+  accountModel = saved || model?.default_chatgpt_model || "";
   renderAccountModels();
 }
 
 function renderAccountModels() {
   const models = accountModels ?? [];
+  const fallback = account?.sharing && accountModels == null ? model?.default_chatgpt_model || "" : "";
   const placeholder = new Option(text("chooseModel"), "");
   placeholder.dataset.i18n = "chooseModel";
-  accountModelPicker.replaceChildren(placeholder, ...models.map((id) => new Option(id, id)));
-  accountModelPicker.value = models.includes(accountModel) ? accountModel : "";
+  const options = fallback ? [fallback] : models;
+  accountModelPicker.replaceChildren(placeholder, ...options.map((id) => new Option(id, id)));
+  accountModelPicker.value = models.includes(accountModel) ? accountModel : fallback;
   accountModelPicker.disabled = accountBusy || models.length === 0;
   byId("account-model-refresh").disabled = accountBusy || !account?.sharing;
   const message = !account?.sharing ? "accountModelsNeedConnection" :
     accountModels === undefined ? "accountModelsLoading" :
-    accountModels === null ? "accountModelsFailed" :
+    accountModels === null ? (fallback ? "accountModelsFailedWithDefault" : "accountModelsFailed") :
     models.length === 0 ? "accountModelsEmpty" :
     accountModel && !accountModelPicker.value ? "accountModelUnavailable" : "";
   setMessage("account-model-status", message);

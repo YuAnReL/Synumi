@@ -25,7 +25,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 以下步骤以 Windows x64 为例。Apple 芯片 Mac 可从菜单栏打开 Synomi 设置，默认快捷键为 **⌘⌥R**。 [macOS 使用与构建指南](frontend/ui/tauri/README.macos.md)
 
 1. **启动 Synumi。** 解压整个 Windows x64 便携版 ZIP，运行 `word-refiner-tauri.exe`。首次运行会显示快捷键指南，介绍光标、选区和剪贴板三种用法。之后可在托盘菜单里选择 **如何润色** 重看。
-2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。连接 ChatGPT 账号并允许使用套餐额度后，从当前账号的可用列表选择模型，再点击 **保存模型服务**。使用 API 服务时，配置密钥和模型，再点击 **保存并测试连接**。
+2. **配置模型。** 右键点击 Windows 托盘里的应用图标，打开 **设置 → 模型服务**。连接 ChatGPT 账号并允许使用套餐额度后，从当前账号的可用列表选择模型。列表暂时无法加载时，可以先保存默认模型，之后再选择其他模型。使用 API 服务时，配置密钥和模型，再点击 **保存并测试连接**。
 3. **润色草稿。** 将光标留在输入框里，按默认快捷键 `Ctrl+Alt+R`。浮窗会随模型返回逐步显示建议。完整建议通过校验后，可编辑建议、用 `Shift+Enter` 换行，然后按 `Enter` 或点击 **应用润色** 写回原输入框。按 `Esc` 保留原稿。
 
 切换到其他应用会取消当前润色。修改过原输入框里的草稿后，可以再次按快捷键获取新建议。你可以在 **设置 → 常规** 自定义快捷键，或设置登录 Windows 时启动。
@@ -113,7 +113,7 @@ Synumi improves grammar and wording while preserving your meaning, tone and requ
 The steps below cover Windows x64. On Apple Silicon Macs, use the Synomi menu bar icon and the default **⌘⌥R** shortcut. [macOS build and user guide](frontend/ui/tauri/README.macos.md)
 
 1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch and covers the cursor, selection and clipboard. Select **How to refine** in the tray to reopen it.
-2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account and allow plan usage, choose a model available to that account, then click **Save provider**. For an API provider, configure the key and model, then click **Save and test connection**.
+2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account and allow plan usage, then choose and save a model. If the list fails to load, save the default and choose another model later. For an API provider, configure the key and model, then click **Save and test connection**.
 3. **Refine a draft.** Leave the cursor in the input and press the default `Ctrl+Alt+R` shortcut. The suggestion appears in the popup as the model generates it. After the complete suggestion passes validation, edit it if needed, use `Shift+Enter` for a line break, and press `Enter` or click **Apply refinement** to write it back. Press `Esc` to keep the original.
 
 Switching apps cancels the current refinement. After editing the original draft, use the shortcut again for a fresh suggestion. Customize the shortcut or enable Windows sign-in startup in **Settings → General**.
@@ -201,7 +201,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 以下步驟以 Windows x64 為例。搭載 Apple 晶片的 Mac 可從選單列開啟 Synomi 設定，預設快速鍵為 **⌘⌥R**。 [macOS 使用與建置指南](frontend/ui/tauri/README.macos.md)
 
 1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，介紹游標、選取範圍和剪貼簿三種用法。之後可在系統匣內選擇 **如何潤飾** 再次查看。
-2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。連結 ChatGPT 帳號並允許使用方案額度後，從目前帳號的可用清單選擇模型，再點擊 **儲存模型服務**。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
+2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。連結 ChatGPT 帳號並允許使用方案額度後，從目前帳號的可用清單選擇模型。清單暫時無法載入時，可以先儲存預設模型，之後再選擇其他模型。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
 3. **潤飾草稿。** 將游標留在輸入框中，按預設快速鍵 `Ctrl+Alt+R`。浮動視窗會隨模型回傳逐步顯示建議。完整建議通過驗證後，可編輯建議、用 `Shift+Enter` 換行，再按 `Enter` 或點擊 **套用潤飾** 寫回原輸入框。按 `Esc` 保留原稿。
 
 切換到其他應用程式會取消目前的潤飾。修改原草稿後，可再次按快速鍵取得新建議。若要自訂快速鍵，或設定登入 Windows 時啟動，請開啟 **設定 → 一般**。

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use synumi_refinement::{
     api_provider, endpoint, valid_key, validate_base_url, BaseUrlError, Settings, SettingsFile,
+    DEFAULT_CHATGPT_MODEL,
 };
 use uuid::Uuid;
 
@@ -130,7 +131,12 @@ impl ModelSettings {
             .as_str()
             .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .ok_or(INVALID)?;
-        let mut view = json!({"settings":settings,"revision":revision,"has_api_key":has_key});
+        let mut view = json!({
+            "settings": settings,
+            "revision": revision,
+            "has_api_key": has_key,
+            "default_chatgpt_model": DEFAULT_CHATGPT_MODEL,
+        });
         if read["provider_removed"] == true {
             view["provider_removed"] = json!(true);
         }
@@ -341,6 +347,7 @@ mod tests {
             .public_view(json!({"revision":"0".repeat(64), "settings":request}))
             .unwrap();
         assert_eq!(view["has_api_key"], true);
+        assert_eq!(view["default_chatgpt_model"], DEFAULT_CHATGPT_MODEL);
         assert!(!view.to_string().contains("synthetic-private-key"));
         request["base_url"] = json!("https://other.example.invalid/v1");
         assert!(settings

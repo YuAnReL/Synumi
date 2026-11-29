@@ -16,6 +16,7 @@ use std::{
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use synumi_refinement::DEFAULT_CHATGPT_MODEL;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -178,10 +179,7 @@ impl Account {
         let io = SystemAccountIo;
         match action {
             "account_status" => Ok(self.vault()?.data.status()),
-            "account_models" => {
-                let (_, models) = self.model_catalog(&io).await?;
-                Ok(json!(models))
-            }
+            "account_models" => Ok(json!(self.model_catalog(&io).await?)),
             "account_signin" => {
                 self.sign_in(value.as_str().filter(|id| !id.is_empty()), &io)
                     .await
@@ -335,14 +333,23 @@ impl Account {
     }
 
     async fn authorize(&self, model: &str, io: &impl AccountIo) -> Result<String> {
-        let (access, models) = self.model_catalog(io).await?;
-        if !models.iter().any(|id| id == model) {
+        let access = self.access_token(io).await?;
+        // The built-in default can be requested when the catalog is down.
+        // The provider still enforces this token's model access on refinement.
+        if model != DEFAULT_CHATGPT_MODEL
+            && !listed_models(io, &access).await?.iter().any(|id| id == model)
+        {
             return Err("The selected ChatGPT model is unavailable to this connection.");
         }
         Ok(access)
     }
 
-    async fn model_catalog(&self, io: &impl AccountIo) -> Result<(String, Vec<String>)> {
+    async fn model_catalog(&self, io: &impl AccountIo) -> Result<Vec<String>> {
+        let access = self.access_token(io).await?;
+        listed_models(io, &access).await
+    }
+
+    async fn access_token(&self, io: &impl AccountIo) -> Result<String> {
         let mut vault = self.vault()?;
         let index = vault
             .data
@@ -380,29 +387,7 @@ impl Account {
         if !profile.sharing() {
             return Err(AUTH_ERROR);
         }
-        let access = profile.access_token.as_ref().ok_or(AUTH_ERROR)?;
-        let catalog = io
-            .request(
-                address("https://api.openai.com/v1/models"),
-                Request::Bearer(access.clone()),
-            )
-            .await?;
-        let mut seen = HashSet::new();
-        let models = catalog["models"]
-            .as_array()
-            .ok_or(AUTH_ERROR)?
-            .iter()
-            .filter(|entry| entry["visibility"] == "list")
-            .filter_map(|entry| entry["slug"].as_str())
-            .filter(|id| {
-                !id.is_empty()
-                    && id.len() <= 256
-                    && !id.chars().any(|c| c.is_whitespace() || c.is_control())
-                    && seen.insert(*id)
-            })
-            .map(str::to_owned)
-            .collect();
-        Ok((access.clone(), models))
+        profile.access_token.clone().ok_or(AUTH_ERROR)
     }
 
     async fn sign_out(&self, io: &impl AccountIo) -> Result<Value> {
@@ -434,6 +419,30 @@ impl Account {
         status["revoked"] = json!(revoked);
         Ok(status)
     }
+}
+
+async fn listed_models(io: &impl AccountIo, access: &str) -> Result<Vec<String>> {
+    let catalog = io
+        .request(
+            address("https://api.openai.com/v1/models"),
+            Request::Bearer(access.to_owned()),
+        )
+        .await?;
+    let mut seen = HashSet::new();
+    Ok(catalog["models"]
+        .as_array()
+        .ok_or(AUTH_ERROR)?
+        .iter()
+        .filter(|entry| entry["visibility"] == "list")
+        .filter_map(|entry| entry["slug"].as_str())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 256
+                && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+                && seen.insert(*id)
+        })
+        .map(str::to_owned)
+        .collect())
 }
 
 fn now_millis() -> f64 {
@@ -696,6 +705,7 @@ mod tests {
         login: Mutex<std::collections::HashMap<String, String>>,
         jwks: Mutex<Value>,
         omit_sharing: bool,
+        catalog_unavailable: bool,
     }
 
     impl AccountIo for FakeAccount {
@@ -758,6 +768,9 @@ mod tests {
                 "/keys" => Ok(self.jwks.lock().unwrap().clone()),
                 "/v1/models" => {
                     assert!(matches!(request, Request::Bearer(token) if token == "rotated-access"));
+                    if self.catalog_unavailable {
+                        return Err("Synthetic catalog failure");
+                    }
                     Ok(json!({"models":[
                         {"visibility":"list","slug":"synthetic-model","private":"synthetic-metadata"},
                         {"visibility":"list","slug":"another-model"},
@@ -813,13 +826,26 @@ mod tests {
         let state = account.sign_in(None, &fake).await.unwrap();
         assert_eq!(state["sharing"], true);
         assert!(!state.to_string().contains("synthetic-access"));
-        let (_, models) = account.model_catalog(&fake).await.unwrap();
+        let models = account.model_catalog(&fake).await.unwrap();
         assert_eq!(models, ["synthetic-model", "another-model"]);
         let authorization = account.authorize("synthetic-model", &fake).await.unwrap();
         assert_eq!(authorization, "rotated-access");
         assert!(account.authorize("hidden-model", &fake).await.is_err());
+
+        let catalog_down = FakeAccount {
+            catalog_unavailable: true,
+            ..Default::default()
+        };
+        assert!(account.model_catalog(&catalog_down).await.is_err());
+        assert_eq!(
+            account.authorize(DEFAULT_CHATGPT_MODEL, &catalog_down).await.unwrap(),
+            "rotated-access"
+        );
+        assert!(account.authorize("synthetic-model", &catalog_down).await.is_err());
+
         assert_eq!(account.sign_out(&fake).await.unwrap()["connected"], false);
         assert!(account.model_catalog(&fake).await.is_err());
+        assert!(account.authorize(DEFAULT_CHATGPT_MODEL, &fake).await.is_err());
         #[cfg(windows)]
         assert!(!fs::read(directory.join("chatgpt-accounts.bin"))
             .unwrap()
@@ -835,7 +861,7 @@ mod tests {
             false
         );
         assert!(account
-            .authorize("synthetic-model", &identity_only)
+            .authorize(DEFAULT_CHATGPT_MODEL, &identity_only)
             .await
             .is_err());
         assert!(account.model_catalog(&identity_only).await.is_err());

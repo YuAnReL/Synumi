@@ -507,7 +507,8 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
     ui_theme: savedTheme, platform: macAction ? "macos" : "windows",
     refinement: { translate: false, target_language: "en", style: "preserve" } };
-  let model = savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } };
+  let model = { default_chatgpt_model: "default-model",
+    ...(savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } }) };
   const window = new EventTarget();
   window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
     requests.push({ action, value });
@@ -528,7 +529,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     }
     if (action === "model_save") {
       if (modelSaveError) throw modelSaveError;
-      model = { revision: "saved", settings: value.settings };
+      model = { ...model, revision: "saved", settings: value.settings };
       return model;
     }
     if (action === "model_test") return testConnection(value);
@@ -731,12 +732,15 @@ test("the ChatGPT model picker follows the active connection and saves its selec
 
   byId("account-signin").dispatchEvent(new Event("click"));
   await settle();
-  assert.equal(status.dataset.i18n, "accountModelsFailed");
+  assert.equal(status.dataset.i18n, "accountModelsFailedWithDefault");
+  assert.equal(picker.value, "default-model");
   assert.equal(refresh.disabled, false);
-  assert.equal(save.disabled, true);
+  assert.equal(save.disabled, false);
+  assert.ok(!requests.some(({ action }) => action === "model_save"));
 
   refresh.dispatchEvent(new Event("click"));
   assert.equal(status.dataset.i18n, "accountModelsLoading");
+  assert.equal(picker.value, "default-model");
   await settle();
   assert.deepEqual(options(), ["", "example-model", "alternate-model"]);
   assert.equal(picker.value, "example-model");
@@ -768,6 +772,47 @@ test("the ChatGPT model picker follows the active connection and saves its selec
   assert.deepEqual(options(), [""]);
   assert.equal(picker.disabled, true);
   assert.equal(save.disabled, true);
+});
+
+test("ChatGPT settings can save the built-in default during a catalog outage", async () => {
+  let resolveModels;
+  let rejectModels;
+  const { byId, providerTab, requests, settle, submit } = settingsFixture({
+    savedModel: { revision: "initial", settings: { provider: "openai_api", model: "api-model" } },
+    accountAction(action) {
+      if (action === "account_models") return new Promise((resolve, reject) => {
+        resolveModels = resolve;
+        rejectModels = reject;
+      });
+      return { active: "first", connected: true, sharing: true };
+    },
+  });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const provider = byId("model-provider");
+  provider.value = "openai_chatgpt";
+  provider.dispatchEvent(new Event("change"));
+  const picker = byId("account-model");
+  const save = byId("save-settings");
+  assert.equal(picker.value, "default-model");
+
+  rejectModels("Synthetic catalog failure");
+  await settle();
+  assert.equal(save.disabled, false);
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "model_save");
+  assert.equal(requests.at(-1).value.settings.model, "default-model");
+
+  byId("account-model-refresh").dispatchEvent(new Event("click"));
+  resolveModels(["default-model", "another-model"]);
+  await settle();
+  assert.equal(picker.value, "default-model");
+  picker.value = "another-model";
+  picker.dispatchEvent(new Event("change"));
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).value.settings.model, "another-model");
 });
 
 test("Base URL help follows the selected provider", async () => {

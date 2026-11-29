@@ -21,7 +21,7 @@ const FIELDS: &[&str] = &[
     "response_format",
     "max_output_tokens",
 ];
-const DEFAULT_MODEL: &str = "gpt-6-luna";
+pub const DEFAULT_CHATGPT_MODEL: &str = "gpt-6-luna";
 
 pub fn api_provider(provider: &str) -> bool {
     matches!(
@@ -130,7 +130,8 @@ impl Settings {
         if !account && !api_provider(provider) {
             return None;
         }
-        let model = optional_string(settings, "model", if account { DEFAULT_MODEL } else { "" })?;
+        let default_model = if account { DEFAULT_CHATGPT_MODEL } else { "" };
+        let model = optional_string(settings, "model", default_model)?;
         if model.trim().is_empty() {
             return None;
         }
@@ -269,7 +270,7 @@ impl SettingsFile {
     pub fn view(&self) -> Value {
         if self.retired {
             return json!({"revision": self.revision, "provider_removed": true,
-                "settings": {"provider": "openai_chatgpt", "model": DEFAULT_MODEL, "model_reasoning_effort": "none"}});
+                "settings": {"provider": "openai_chatgpt", "model": DEFAULT_CHATGPT_MODEL, "model_reasoning_effort": "none"}});
         }
         let settings: Map<_, _> = self
             .fields
