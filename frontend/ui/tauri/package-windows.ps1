@@ -30,15 +30,9 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'word-refiner-tauri.exe')
 
 @'
-@echo off
-cd /d "%~dp0"
-start "" "%~dp0word-refiner-tauri.exe" --settings
-'@ | Set-Content -LiteralPath (Join-Path $output 'Settings.cmd') -Encoding Ascii
-
-@'
 Synumi for Windows
 Extract the entire ZIP, then open word-refiner-tauri.exe to see the shortcut guide.
-Open Settings from the tray menu or use Settings.cmd to configure Synumi.
+Right-click the Synumi tray icon and choose Settings to configure Synumi.
 The built-in model worker is ready to use. Select a provider and configure its account or key in Settings.
 The Windows WebView2 Runtime is shared with other apps. If your PC does not have it, use Microsoft's Evergreen Runtime:
 https://developer.microsoft.com/microsoft-edge/webview2/#download-section
