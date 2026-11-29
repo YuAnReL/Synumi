@@ -1,6 +1,16 @@
 # Synumi for Windows
 
-The Windows companion uses WebView2, the Windows focused-input connector, and an embedded Rust refinement engine. Right-click its tray icon to access **Settings**, **How to refine**, and **Quit**. By default **Ctrl+Alt+R** captures a draft and opens a single review box. The review takes keyboard focus when the suggestion is ready. Press **Enter**, press **Ctrl+Enter**, or click **Apply refinement** to apply it. Use **Shift+Enter** to add a line break while editing. Apply checks the same input again, writes the approved text, and leaves it unsent. Press **Esc** with the review focused or switch to another app to cancel the review.
+[Overview](../../../README.md) · [简体中文](../../../README.zh-CN.md#windows-x64) · [繁體中文](../../../README.zh-TW.md#windows-x64)
+
+## Install and run
+
+1. **Get the Windows x64 portable ZIP.** For a published release, choose the ZIP under **Assets**. Extract the entire archive to a folder and run `word-refiner-tauri.exe`. [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
+2. **Check WebView2 if the app cannot open.** Synumi needs the system's WebView2 Evergreen Runtime. If it is missing, install the runtime and launch Synumi again. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+3. **Choose a model provider.** Right-click the Synumi icon in the taskbar notification area and select **Settings → Model provider**. Connect a ChatGPT account and save a model, or enter an API key and model ID and select **Save and test connection**. The tray menu also offers **How to refine** and **Quit**.
+
+## Using the shortcut
+
+Put the cursor in a supported text input or select text, then press **Ctrl+Alt+R**. The suggestion appears beside the input as it is generated. The review takes keyboard focus when the suggestion is ready. Edit it if needed, then press **Enter** or **Ctrl+Enter**, or click **Apply refinement**. Use **Shift+Enter** to add a line break while editing. Apply checks the original field again, writes the approved text, and leaves the draft unsent. Press **Esc** with the review focused or switch to another app to cancel.
 
 Drag the grip at the top center of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
 
@@ -11,6 +21,10 @@ In an app whose focused input cannot be read, copy a draft and press the refinem
 The same focused-input connector serves all supported applications. A field must expose verifiable text and a supported Windows write interface. This includes editable autocomplete controls such as the Google Search field. Fixed-choice dropdowns and fields with embedded content that cannot be preserved are skipped.
 
 For inputs that expose a verified selection or caret, the shortcut refines the selection, the text from the previous successful Apply to the caret, or the current paragraph when there is no valid saved position. Press the shortcut again at the same position to refine the previously applied range. The range is kept in memory for the current Synumi session. When an editable selection is readable but the connector cannot safely write it, the review offers Copy suggestion for manual paste.
+
+In Windows Terminal, select the text, press the shortcut, and choose **Copy suggestion**. For a multiline selection, Synumi preserves line breaks and indentation and trims the trailing spaces introduced by the terminal.
+
+## Settings and model providers
 
 Settings opens on **General**. **App** contains the interface theme, interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
@@ -38,7 +52,9 @@ The default configuration is in `%APPDATA%\com.wordrefiner.tauri-preview`. On fi
 
 Synumi shows the shortcut guide once per configuration folder on a normal launch. It shows the configured shortcut and how to use it at the cursor, with selected text, or with copied text. Drag the Synumi title bar to move the guide. Choose **Got it**, select **×**, or press **Esc** to dismiss it. Existing profiles without a welcome marker see the guide once. Windows sign-in and explicit Settings launches leave the guide for the next normal launch. **How to refine** in the tray menu opens it on demand.
 
-Extract the entire **Windows x64 portable ZIP** and run `word-refiner-tauri.exe` to see the shortcut guide. Right-click the Synumi tray icon and choose **Settings** to configure the app. The executable includes the model provider and refinement engine. It uses the system [WebView2 Evergreen Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which is included in Windows 11. For a machine missing it, use the [Microsoft Evergreen Runtime download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
+## Build and package
+
+The portable executable embeds the refinement engine and the Windows focused-input connector and uses the system WebView2 Runtime. [Microsoft WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
 For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
 
@@ -54,7 +70,9 @@ To assemble the portable package, run the packaging script from the repository r
   -OutputDirectory dist/word-refiner-windows-x64
 ```
 
-For a test without a live model, run `node frontend/ui/tauri/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
+## Verify without a live model
+
+Run `node frontend/ui/tauri/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
 
 ```powershell
 $env:WORD_REFINER_TAURI_SETTINGS = (Resolve-Path data/tauri-preview-settings.json).Path

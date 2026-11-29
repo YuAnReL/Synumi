@@ -2,63 +2,65 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**讓寫給程式設計助理的英文提示詞更清楚。**
+**在原本的應用程式裡潤飾和翻譯草稿。**
 
-Synumi 是一款 桌面工具，用來潤飾正在撰寫的英文提示詞。按下快速鍵，原輸入框旁便會出現建議。你可以編輯並套用建議，再回到原應用程式送出。
+Synumi 是一款桌面工具，可以潤飾英文程式設計提示詞和日常訊息。按下快速鍵，原輸入框旁便會出現建議。你可以繼續編輯，滿意後套用，再回到原本的應用程式送出。
 
 Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會保留草稿中的程式碼、路徑、連結和 Markdown 格式。
 
-## 範例
+[Windows](#windows-x64) · [macOS](#macos-apple-silicon)
 
-**原稿**
+## 功能示範
 
-> Can you check why `loadConfig()` fail when `.env` is not exist? Please only explain the cause for now.
+### 潤飾程式設計提示詞
 
-**潤飾後**
+建議改善了措辭，並保留 `loadConfig()` 和 `.env`。
 
-> Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
+![在 macOS 上，Synumi 為程式設計提示詞提供更清楚的寫法，保留程式碼和檔名。](design/demos/refine-draft.gif)
+
+### 翻譯聊天訊息
+
+在 **設定 → 一般 → 潤飾** 中開啟 **轉換成目標語言**，將目標語言設為 **简体中文**，再點選 **儲存一般設定**。示範中，先複製英文聊天訊息，再按快速鍵翻譯。選擇 **複製建議** 即可使用譯文。
+
+![在 macOS 上，Synumi 將複製的英文聊天訊息翻譯成簡體中文，並提供複製建議。](design/demos/translate-message.gif)
 
 ## 快速開始
 
-以下步驟以 Windows x64 為例。搭載 Apple 晶片的 Mac 可從選單列開啟 Synomi 設定，預設快速鍵為 **⌘⌥R**。 [macOS 使用與建置指南](frontend/ui/tauri/README.macos.md)
+版本發布後，在發布頁面的 **Assets** 下選擇對應平台的安裝套件。 [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
 
-1. **啟動 Synumi。** 解壓縮整個 Windows x64 可攜版 ZIP，執行 `word-refiner-tauri.exe`。首次執行會顯示快速鍵指南，介紹游標、選取範圍和剪貼簿三種用法。之後可在系統匣內選擇 **如何潤飾** 再次查看。
-2. **設定模型。** 以滑鼠右鍵點擊 Windows 系統匣中的 Synumi 圖示，開啟 **設定 → 模型服務**。連結 ChatGPT 帳號並允許使用方案額度後，從目前帳號的可用清單選擇模型。清單暫時無法載入時，可以先儲存預設模型，之後再選擇其他模型。使用 API 供應商時，設定金鑰及模型，再點擊 **儲存並測試連線**。
-3. **潤飾草稿。** 將游標留在輸入框中，按預設快速鍵 `Ctrl+Alt+R`。浮動視窗會隨模型回傳逐步顯示建議。完整建議通過驗證後，可編輯建議、用 `Shift+Enter` 換行，再按 `Enter` 或點擊 **套用潤飾** 寫回原輸入框。按 `Esc` 保留原稿。
+### Windows (x64)
 
-切換到其他應用程式會取消目前的潤飾。修改原草稿後，可再次按快速鍵取得新建議。若要自訂快速鍵，或設定登入 Windows 時啟動，請開啟 **設定 → 一般**。
+1. **啟動可攜版。** 完整解壓縮 Windows x64 ZIP，執行 `word-refiner-tauri.exe`。Synumi 使用系統的 WebView2 Runtime。若系統缺少它，請安裝 Evergreen Runtime。 [Microsoft WebView2 下載](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+2. **設定模型。** 在工作列通知區域中的 Synumi 圖示上按滑鼠右鍵，開啟 **設定 → 模型服務**。同一選單的 **如何潤飾** 會說明如何從游標處、選取範圍或剪貼簿開始潤飾。
+3. **潤飾草稿。** 將游標放在受支援的輸入框內，或選取文字，再按 **Ctrl+Alt+R**。建議就緒後可以繼續編輯，按 **Enter** 或點選 **套用潤飾** 寫回。
 
-按住浮動視窗頂端中央的短橫條就能移動視窗。視窗會依建議的長度自動調整高度，只有文字超出螢幕可用高度時才需要捲動。
+原生文字欄位、VS Code 中相容的 Codex 草稿欄位，以及 Google 搜尋框等可編輯的網頁自動完成欄位支援直接寫回。在 Windows Terminal 中，先選取文字再按快速鍵，然後選擇 **複製建議** 並貼到需要的位置。 [Windows 使用指南（英文）](frontend/ui/tauri/README.md)
 
-輸入框能提供游標位置時，快速鍵優先潤飾選取的文字。沒有選取範圍時，從同一輸入框上次成功套用的位置潤飾到游標。游標仍在該位置時，再按快速鍵會重新潤飾上次套用的範圍。首次使用或舊位置失效時，潤飾目前段落。位置保存在這次 Synumi 工作階段中。只能讀取選取範圍的編輯器可以複製建議後手動貼上。
+### macOS (Apple Silicon)
 
-## 介面語言和主題
+1. **安裝到 macOS 13 或更新版本。** 打開 Apple 晶片版 DMG，將 **Synumi** 拖進 **應用程式**，再從那裡啟動。
+2. **設定模型。** 點選選單列的 Synumi 圖示，開啟 **設定 → 模型服務**。同一選單也可以開啟 **如何潤飾**。
+3. **允許存取目前的輸入欄位。** 在 **設定 → 一般 → 輔助使用** 中點選 **打開系統設定**，進入 **隱私權與安全性 → 輔助使用** 並啟用 Synumi。若清單上沒有 Synumi，從 **應用程式** 加入，再回到 Synumi 點選 **重新檢查**。
+4. **潤飾草稿。** 將游標放在受支援的輸入框內，或選取文字，再按 **⌘⌥R**。受支援的原生文字欄位可以 **套用潤飾**。可讀取的網頁欄位支援 **複製建議**，再用 **⌘V** 貼上。
 
-Synumi 預設跟隨系統語言，系統語言不受支援時改用英文。可在 **設定 → 一般 → 介面語言** 中切換，選擇會立即儲存。介面語言與草稿的目標語言分開設定。
+[macOS 使用指南（英文）](frontend/ui/tauri/README.macos.md)
 
-在 **設定 → 一般 → 介面主題** 中選擇跟隨系統、亮色或暗色。切換會立即儲存並套用到設定、潤飾浮動視窗、快速鍵指南和系統匣選單。預設跟隨 Windows 的應用程式外觀。
+### 選擇模型服務
 
-## 支援範圍與隱私
+- **ChatGPT 帳號。** 連結帳號並允許使用方案額度，從該帳號的清單選擇模型，再點選 **儲存模型服務**。如果清單載入失敗，可以先儲存預設模型，或點選 **重新整理模型清單** 再試一次。
+- **API 供應商。** 填入模型 ID 和 API 金鑰，再點選 **儲存並測試連線**。
 
-Synumi 支援 Windows 上可驗證讀寫的純文字輸入欄位，包括 Google 搜尋框等可編輯的網頁自動完成欄位、原生文字欄位，以及相容的 VS Code Codex 草稿欄位。
+## 處理草稿
 
-在 Windows Terminal 中，拖選要潤飾的文字，再按同一個快速鍵。跨行選取會清除行尾空格，並保留換行與縮排。建議就緒後按 `Enter` 或點擊 **複製建議**，複製成功後浮動視窗會關閉，你可以手動貼上。
+- **選擇潤飾範圍。** 快速鍵優先處理選取的文字。輸入欄位有提供游標位置時，首次使用會處理目前的段落，之後可以從上次通過驗證的套用位置繼續處理。只能讀取整個欄位的輸入框會處理整份草稿。
+- **使用剪貼簿。** Synumi 讀不到目前的輸入欄位時，先複製文字，在 15 秒內按快速鍵。建議可以繼續編輯，選擇 **複製建議** 後手動貼上。macOS 可能會詢問是否允許讀取剪貼簿。
+- **確認後再套用。** 浮動視窗會逐步顯示建議。建議就緒後，按 **Shift+Enter** 換行，按 **Enter** 依提示套用或複製。按 **Esc** 或切換應用程式即可取消。修改原稿後，可以再按快速鍵取得新建議。
 
-快速鍵先讀取目前的輸入欄位。只有讀不到時，才嘗試讀取按鍵前 15 秒內複製的剪貼簿文字。有可用文字就直接開始潤飾，否則提示先複製文字再按快速鍵。
+## 設定和隱私
 
-剪貼簿潤飾的建議可以繼續編輯。按 `Enter` 或點選 **複製建議** 後，可以回到原應用程式貼上。
+在 **設定 → 一般** 中可以切換介面語言和主題、自訂快速鍵，或開啟登入時啟動。在 **潤飾** 中可以選擇寫作風格或翻譯目標語言。關閉語言轉換時，Synumi 只潤飾英文，其他語言維持原樣。
 
-本次處理的文字會送往你設定的模型服務。只能讀取整個欄位的純文字輸入框仍會潤飾整個欄位。在浮動視窗手動編輯的內容留在本機。
-
-## 從原始碼建置
-
-在已滿足 Tauri 開發需求的 Windows 環境中，從存放庫根目錄執行以下命令。
-
-```powershell
-cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
-```
-
-可攜版將潤飾邏輯和 Windows 輸入欄位連接器編入主程式，並使用系統 WebView2 Runtime。以滑鼠右鍵點擊 Synumi 系統匣圖示可開啟設定。 [Windows 建置與測試指南](frontend/ui/tauri/README.md)
+Synumi 會將本次處理的文字傳送給你設定的模型服務。手動編輯建議的內容會留在本機。
 
 ## 專案架構
 
@@ -75,15 +77,6 @@ Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編�
 
 舊版 Codex 提交掛鉤、app-server 配接器和獨立審閱服務已停用。若曾手動註冊掛鉤或將 Codex 執行檔路徑指向舊配接器，請移除舊註冊或將路徑還原成原生 Codex 程式，再使用桌面快速鍵。既有歷史資料庫會留在本機。
 
-## 驗證
+## 從原始碼建置和測試
 
-從存放庫根目錄執行。
-
-```sh
-cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
-node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
-```
-
-測試使用合成草稿、模擬服務、暫存設定和回送服務。Windows 指南說明如何使用本機測試服務和支援的輸入框驗證。
-
-目前的浮動視窗沿用了[分區審閱設計](prototypes/review-card/split-review.html)的版面配置。
+[Windows 建置與測試指南（英文）](frontend/ui/tauri/README.md#build-and-package) · [macOS 建置與測試指南（英文）](frontend/ui/tauri/README.macos.md#build-and-package)

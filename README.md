@@ -2,63 +2,65 @@
 
 [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
 
-**Write clearer English prompts for coding assistants.**
+**Polish and translate drafts where you write.**
 
-Synumi is a desktop companion that polishes English prompts as you write. Press a shortcut to see a suggestion beside the original input, edit it if needed, and apply it. Send the draft from the original app when you're ready.
+Synumi is a desktop app for refining English drafts, from coding prompts to everyday messages. Press a shortcut to see a suggestion beside your input, edit it if needed, and apply it. You send the draft from the original app when you're ready.
 
 Synumi improves grammar and wording while preserving your meaning, tone and requirements. It keeps the code, paths, links and Markdown in your draft.
 
-## Example
+[Windows](#windows-x64) · [macOS](#macos-apple-silicon)
 
-**Original**
+## See Synumi in action
 
-> Can you check why `loadConfig()` fail when `.env` is not exist? Please only explain the cause for now.
+### Refine a coding prompt
 
-**Refined**
+The suggestion improves the wording while keeping `loadConfig()` and `.env` intact.
 
-> Can you check why `loadConfig()` fails when `.env` is missing? Please only explain the cause for now.
+![On macOS, Synumi suggests clearer wording for a coding prompt and keeps its code and file name intact.](design/demos/refine-draft.gif)
+
+### Translate a message
+
+In **Settings → General → Refinement**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Save general settings**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
+
+![On macOS, a copied English chat message is translated into Simplified Chinese and is ready to copy.](design/demos/translate-message.gif)
 
 ## Quick start
 
-The steps below cover Windows x64. On Apple Silicon Macs, use the Synomi menu bar icon and the default **⌘⌥R** shortcut. [macOS build and user guide](frontend/ui/tauri/README.macos.md)
+For a published release, choose your platform's package under **Assets**. [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
 
-1. **Launch Synumi.** Extract the whole Windows x64 portable ZIP and run `word-refiner-tauri.exe`. The shortcut guide opens on first launch and covers the cursor, selection and clipboard. Select **How to refine** in the tray to reopen it.
-2. **Configure a model.** Right-click the Synumi icon in the Windows tray and open **Settings → Model provider**. For ChatGPT, connect your account and allow plan usage, then choose and save a model. If the list fails to load, save the default and choose another model later. For an API provider, configure the key and model, then click **Save and test connection**.
-3. **Refine a draft.** Leave the cursor in the input and press the default `Ctrl+Alt+R` shortcut. The suggestion appears in the popup as the model generates it. After the complete suggestion passes validation, edit it if needed, use `Shift+Enter` for a line break, and press `Enter` or click **Apply refinement** to write it back. Press `Esc` to keep the original.
+### Windows (x64)
 
-Switching apps cancels the current refinement. After editing the original draft, use the shortcut again for a fresh suggestion. Customize the shortcut or enable Windows sign-in startup in **Settings → General**.
+1. **Launch from the portable ZIP.** Extract the entire Windows x64 ZIP and run `word-refiner-tauri.exe`. Synumi uses the system WebView2 Runtime. If it is missing, install the Evergreen Runtime. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Settings → Model provider**. The same menu offers **How to refine**, which explains how to use the shortcut at the cursor, with a selection, or with copied text.
+3. **Refine a draft.** Place the cursor in a supported text field or select text, then press **Ctrl+Alt+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
-Drag the grip at the top center to move the popup. The popup grows or shrinks to fit the suggested text as you edit. It scrolls when the text exceeds the display's available height.
+Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/ui/tauri/README.md)
 
-When the input exposes the caret and selection, the shortcut refines selected text first. With no selection, it refines from the last successful Apply in that input to the caret. Press the shortcut again at that same position to refine the previously applied range. It uses the current paragraph on first use or when it can no longer verify that position. Positions last for the current Synumi session. In editors that only expose a readable selection, copy the suggestion and paste it manually.
+### macOS (Apple Silicon)
 
-## Interface language and theme
+1. **Install on macOS 13 or later.** Open the Apple Silicon DMG, drag **Synumi** into **Applications**, and launch it from there.
+2. **Set up a model.** Click the Synumi menu bar icon and open **Settings → Model provider**. The same menu offers **How to refine**.
+3. **Allow access to focused inputs.** In **Settings → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
+4. **Refine a draft.** Place the cursor in a supported text field or select text, then press **⌘⌥R**. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
 
-Synumi follows the system language by default, with English as the fallback. Choose a language in **Settings → General → Interface language** to save and apply it immediately. The draft language is a separate setting.
+[macOS user guide](frontend/ui/tauri/README.macos.md)
 
-Choose **Follow system**, **Light**, or **Dark** in **Settings → General → Interface theme**. The choice saves immediately and applies to Settings, Review, the shortcut guide, and the tray menu. Synumi follows the Windows app appearance by default.
+### Choose a model provider
 
-## Supported inputs and privacy
+- **ChatGPT account.** Connect your account and allow plan usage. Choose a model from the account's list and select **Save provider**. If the list fails to load, save the default model or select **Refresh models** to try again.
+- **API provider.** Enter the model ID and API key, then choose **Save and test connection**.
 
-Synumi works with Windows inputs that expose verifiable plain-text reads and writes. This includes editable web autocomplete fields such as Google Search, native text fields, and compatible Codex drafts in VS Code.
+## Work with drafts
 
-In Windows Terminal, drag to select the text and use the same shortcut. Multiline selections have their trailing spaces trimmed while preserving line breaks and indentation. When the suggestion is ready, press `Enter` or select **Copy suggestion**. The popup closes after copying so you can paste the result manually.
+- **Choose what to refine.** The shortcut uses selected text first. In fields that expose the caret, it uses the current paragraph on first use and can continue from the last verified Apply position. Fields that expose only their full value use the whole draft.
+- **Use copied text.** When Synumi cannot read the focused input, copy the text and press the shortcut within 15 seconds. Edit the suggestion if needed, choose **Copy suggestion**, and paste it yourself. macOS may prompt for permission to read the clipboard.
+- **Review before applying.** The suggestion appears as it is generated. Once it is ready, use **Shift+Enter** for a line break and **Enter** to apply or copy, as indicated in the popup. Press **Esc** or switch apps to cancel. If you edit the original draft, use the shortcut again for a fresh suggestion.
 
-The shortcut reads the focused input first. If the input cannot be read, the shortcut checks for clipboard text copied in the 15 seconds before the keypress. It starts refining that text immediately when available, or prompts you to copy text and try again.
+## Settings and privacy
 
-You can edit the clipboard suggestion, press `Enter` or choose **Copy suggestion**, and paste it into the original app.
+Under **Settings → General**, change the interface language and theme, customize the shortcut, or enable launch at sign-in. Under **Refinement**, choose a writing style or a translation target. With language conversion off, Synumi refines English and leaves other languages as written.
 
-The text selected for refinement is sent to your configured model provider. Compatible plain-text fields that only expose their full value still use whole-field refinement. Edits you make in the suggestion popup stay on your computer.
-
-## Build from source
-
-On Windows with the Tauri prerequisites installed, run this command from the repository root.
-
-```powershell
-cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
-```
-
-The portable executable includes the refinement engine and the Windows input connector. It uses the system WebView2 Runtime. Right-click the Synumi tray icon and choose **Settings**. [Windows build and test guide](frontend/ui/tauri/README.md)
+Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 
 ## Architecture
 
@@ -75,15 +77,6 @@ Tauri handles refinement in the main executable. Each model request contains the
 
 The Codex submission hook, app-server adapter and standalone review service have been retired. If you registered a hook manually or pointed Codex to the adapter, remove the old hook registration or restore the native Codex executable path, then use the desktop shortcut. Existing history databases stay on disk.
 
-## Validation
+## Build and test from source
 
-Run from the repository root.
-
-```sh
-cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
-node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
-```
-
-Tests use synthetic drafts, fake providers, temporary settings and loopback services. The Windows guide describes validation with a local test provider and a supported input.
-
-The current popup follows the layout of the [split Review design](prototypes/review-card/split-review.html).
+[Windows build and test guide](frontend/ui/tauri/README.md#build-and-package) · [macOS build and test guide](frontend/ui/tauri/README.macos.md#build-and-package)
