@@ -73,10 +73,6 @@ Synumi sends the text it is refining to your configured model provider. Edits yo
 
 Tauri handles refinement in the main executable. Each model request contains the current draft and editing instructions. The app verifies code, inline literals, URLs, paths and Markdown structure before accepting a suggestion. The model preserves the draft's meaning, constraints and certainty.
 
-## Migrating from older versions
-
-The Codex submission hook, app-server adapter and standalone review service have been retired. If you registered a hook manually or pointed Codex to the adapter, remove the old hook registration or restore the native Codex executable path, then use the desktop shortcut. Existing history databases stay on disk.
-
 ## Build and test from source
 
 [Windows build and test guide](frontend/ui/tauri/README.md#build-and-package) · [macOS build and test guide](frontend/ui/tauri/README.macos.md#build-and-package)

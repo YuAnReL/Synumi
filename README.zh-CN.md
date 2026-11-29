@@ -73,10 +73,6 @@ Synumi 会将本次处理的文字发送给你配置的模型服务。在建议�
 
 Tauri 在主程序中处理润色请求。模型只收到本次草稿和编辑指令。建议通过代码、行内字面量、URL、路径和 Markdown 结构校验后才会被接受。模型必须保留原意、约束和确定程度。
 
-## 从旧版迁移
-
-旧版 Codex 提交钩子、app-server 适配器和独立审阅服务已退役。曾手动注册这些入口的用户，需要移除旧钩子注册或将 Codex 可执行路径恢复为原生程序，然后使用桌面快捷键。既有历史数据库保留在本地。
-
 ## 从源码构建和测试
 
 [Windows 构建与测试指南（英文）](frontend/ui/tauri/README.md#build-and-package) · [macOS 构建与测试指南（英文）](frontend/ui/tauri/README.macos.md#build-and-package)

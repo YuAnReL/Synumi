@@ -73,10 +73,6 @@ Synumi 會將本次處理的文字傳送給你設定的模型服務。手動編�
 
 Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編輯指示。接受建議前會驗證程式碼、行內常值、URL、路徑和 Markdown 結構。模型必須保留原意、限制和確定程度。
 
-## 從舊版移轉
-
-舊版 Codex 提交掛鉤、app-server 配接器和獨立審閱服務已停用。若曾手動註冊掛鉤或將 Codex 執行檔路徑指向舊配接器，請移除舊註冊或將路徑還原成原生 Codex 程式，再使用桌面快速鍵。既有歷史資料庫會留在本機。
-
 ## 從原始碼建置和測試
 
 [Windows 建置與測試指南（英文）](frontend/ui/tauri/README.md#build-and-package) · [macOS 建置與測試指南（英文）](frontend/ui/tauri/README.macos.md#build-and-package)
