@@ -2,6 +2,8 @@
 
 Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later. Click or right-click its icon to open the macOS menu for **Settings**, **How to refine**, and **Quit**.
 
+The [local macOS deployment record](../../../docs/2026-11-29-macos-deployment.md) lists the current test package and the signing, installation, and rollback steps.
+
 1. Choose a provider in **Settings → Model provider**. Connect a ChatGPT account and allow plan usage to choose one of that account's available models. If the list fails to load, save the default and choose another model later. For API providers, enter the model ID and configure the key. Saved API keys and account tokens use the macOS Keychain.
 2. Press **⌘⌥R** in a supported input. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. To enable focused input, open **Settings → General → Accessibility** and grant Synumi access under **System Settings → Privacy & Security → Accessibility**.
 3. When a field is unreadable, copy the draft with **⌘C** and press **⌘⌥R** within 15 seconds. The first programmatic read may prompt for permission to access the system clipboard. The shortcut accepts a clipboard change observed since this launch. A readable empty field takes precedence over the clipboard.
