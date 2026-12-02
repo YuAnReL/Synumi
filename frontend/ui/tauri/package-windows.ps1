@@ -28,6 +28,8 @@ try {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [void][IO.Directory]::CreateDirectory($output)
 Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'word-refiner-tauri.exe')
+$repoRoot = Join-Path $PSScriptRoot '..\..\..'
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE'), (Join-Path $repoRoot 'NOTICE') -Destination $output
 
 @'
 Synumi for Windows

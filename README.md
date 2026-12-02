@@ -76,3 +76,7 @@ Tauri handles refinement in the main executable. Each model request contains the
 ## Build and test from source
 
 [Windows build and test guide](frontend/ui/tauri/README.md#build-and-package) · [macOS build and test guide](frontend/ui/tauri/README.macos.md#build-and-package)
+
+## License
+
+Synumi is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

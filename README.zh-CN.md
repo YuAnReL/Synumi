@@ -76,3 +76,7 @@ Tauri 在主程序中处理润色请求。模型只收到本次草稿和编辑�
 ## 从源码构建和测试
 
 [Windows 构建与测试指南（英文）](frontend/ui/tauri/README.md#build-and-package) · [macOS 构建与测试指南（英文）](frontend/ui/tauri/README.macos.md#build-and-package)
+
+## 许可证
+
+Synumi 采用 [Apache License 2.0](LICENSE)，署名信息见 [NOTICE](NOTICE)。

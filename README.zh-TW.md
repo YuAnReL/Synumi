@@ -76,3 +76,7 @@ Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編�
 ## 從原始碼建置和測試
 
 [Windows 建置與測試指南（英文）](frontend/ui/tauri/README.md#build-and-package) · [macOS 建置與測試指南（英文）](frontend/ui/tauri/README.macos.md#build-and-package)
+
+## 授權條款
+
+Synumi 採用 [Apache License 2.0](LICENSE)，署名資訊請見 [NOTICE](NOTICE)。

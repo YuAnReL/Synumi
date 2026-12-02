@@ -23,6 +23,7 @@ minimum=$(/usr/bin/plutil -extract bundle.macOS.minimumSystemVersion raw "$confi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$executable" "$app/Contents/MacOS/word-refiner-tauri"
 cp "$config/icons/icon.icns" "$app/Contents/Resources/icon.icns"
+cp "$renderer_dir/../../../LICENSE" "$renderer_dir/../../../NOTICE" "$app/Contents/Resources/"
 plist="$app/Contents/Info.plist"
 cp "$config/Info.plist" "$plist"
 /usr/bin/plutil -insert CFBundleDisplayName -string Synumi "$plist"
