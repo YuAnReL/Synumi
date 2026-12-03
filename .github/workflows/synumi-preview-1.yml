@@ -1,0 +1,158 @@
+name: Build Synumi preview 1
+'on':
+  push:
+    branches: [codex/synumi-preview-1-build]
+
+permissions:
+  contents: read
+
+env:
+  TAG: v0.1.0-preview.1
+  REVISION: 99f6caef98617156b2a5539adf946539c54e8083
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: windows-x64
+            extension: zip
+          - runner: macos-15
+            platform: macos-arm64
+            extension: dmg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.1.0-preview.1
+          persist-credentials: false
+      - name: Verify the source revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$REVISION"
+      - name: Install Rust
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test the renderer
+        run: node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
+      - name: Test the refinement library
+        run: cargo +1.95.0 test --manifest-path backend/Cargo.toml
+      - name: Test the platform connector
+        if: runner.os == 'Windows'
+        run: cargo +1.95.0 test --manifest-path frontend/platforms/windows/Cargo.toml
+      - name: Test the platform connector
+        if: runner.os == 'macOS'
+        run: cargo +1.95.0 test --manifest-path frontend/platforms/macos/Cargo.toml
+      - name: Test the locked desktop host
+        run: cargo +1.95.0 test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+      - name: Check and build Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo +1.95.0 check --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+      - name: Build Apple Silicon macOS
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: cargo +1.95.0 build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+      - name: Package and verify Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $output = "dist/Synumi-$env:TAG-windows-x64"
+          & frontend/ui/tauri/package-windows.ps1 -Executable frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe -OutputDirectory $output
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "$output.zip").Path)
+          try {
+            foreach ($name in 'LICENSE','NOTICE','Read me.txt','word-refiner-tauri.exe') {
+              if (!$archive.GetEntry($name)) { throw "Windows ZIP is missing $name." }
+            }
+          } finally {
+            $archive.Dispose()
+          }
+          Get-FileHash "$output.zip" | Format-List
+      - name: Package and verify macOS DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          unset SYNOMI_MACOS_SIGN_IDENTITY
+          mkdir -p dist
+          bash frontend/ui/tauri/package-macos.sh frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri dist/mac-package
+          codesign --verify --strict dist/mac-package/Synumi.app
+          cmp LICENSE dist/mac-package/Synumi.app/Contents/Resources/LICENSE
+          cmp NOTICE dist/mac-package/Synumi.app/Contents/Resources/NOTICE
+          hdiutil verify dist/mac-package/Synumi.dmg
+          mv dist/mac-package/Synumi.dmg "dist/Synumi-$TAG-macos-arm64.dmg"
+          shasum -a 256 "dist/Synumi-$TAG-macos-arm64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/Synumi-${{ env.TAG }}-${{ matrix.platform }}.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 7
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Upload packages to the existing prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          release=$(gh api "repos/$repo/releases/tags/$TAG")
+          jq -e --arg tag "$TAG" '.id == 467221225 and .tag_name == $tag and .prerelease and (.draft | not)' <<< "$release"
+          test "$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$REVISION"
+
+          for name in "Synumi-$TAG-windows-x64.zip" "Synumi-$TAG-macos-arm64.dmg"; do
+            file="packages/$name"
+            test -s "$file"
+            hash=$(sha256sum "$file" | cut -d ' ' -f 1)
+            asset=$(jq -c --arg name "$name" '.assets[] | select(.name == $name)' <<< "$release")
+            if [[ -n "$asset" ]]; then
+              if jq -e --arg hash "sha256:$hash" '.state == "uploaded" and .digest == $hash' <<< "$asset" >/dev/null; then
+                continue
+              fi
+              asset_id=$(jq -er 'select(.state == "starter" and .size == 0) | .id' <<< "$asset")
+              gh api -X DELETE "repos/$repo/releases/assets/$asset_id"
+            fi
+            gh release upload "$TAG" "$file" --repo "$repo"
+          done
+
+          gh api "repos/$repo/releases/tags/$TAG" > published.json
+          for name in "Synumi-$TAG-windows-x64.zip" "Synumi-$TAG-macos-arm64.dmg"; do
+            hash=$(sha256sum "packages/$name" | cut -d ' ' -f 1)
+            jq -e --arg name "$name" --arg digest "sha256:$hash" '.assets[] | select(.name == $name and .state == "uploaded" and .digest == $digest) | {name,size,digest}' published.json
+          done
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          original = (
+              "The macOS DMG was built from `99f6cae`. The Windows ZIP was repackaged using "
+              "the executable built from `1129a10`, which has the same Windows runtime source as this tag."
+          )
+          replacement = "Both packages were built from `99f6cae` on GitHub Actions."
+          notes = json.loads(Path("published.json").read_text())["body"]
+          updated = notes.replace(original, replacement)
+          if updated != notes:
+              Path("release-notes.md").write_text(updated)
+          PY
+          if [[ -f release-notes.md ]]; then
+            gh release edit "$TAG" --repo "$repo" --notes-file release-notes.md
+          fi
