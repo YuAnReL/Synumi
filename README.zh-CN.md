@@ -26,7 +26,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 ## 快速开始
 
-版本发布后，在发布页面的 **Assets** 下选择对应平台的安装包。 [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
+**下载 Synumi 0.1.0 预览版 1** · [Windows x64 ZIP](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-windows-x64.zip) · [macOS Apple Silicon DMG](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-macos-arm64.dmg) · [所有版本](https://github.com/YuAnReL/Synumi/releases)
 
 ### Windows (x64)
 
