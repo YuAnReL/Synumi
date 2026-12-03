@@ -26,7 +26,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 ## 快速開始
 
-版本發布後，在發布頁面的 **Assets** 下選擇對應平台的安裝套件。 [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
+**下載 Synumi 0.1.0 預覽版 1** · [Windows x64 ZIP](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-windows-x64.zip) · [macOS Apple Silicon DMG](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-macos-arm64.dmg) · [所有版本](https://github.com/YuAnReL/Synumi/releases)
 
 ### Windows (x64)
 

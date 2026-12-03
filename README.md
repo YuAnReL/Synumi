@@ -26,7 +26,7 @@ In **Settings → General → Refinement**, turn on **Convert to a target langua
 
 ## Quick start
 
-For a published release, choose your platform's package under **Assets**. [GitHub Releases](https://github.com/YuAnReL/Synumi/releases)
+**Download Synumi 0.1.0 Preview 1** · [Windows x64 ZIP](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-windows-x64.zip) · [macOS Apple Silicon DMG](https://github.com/YuAnReL/Synumi/releases/download/v0.1.0-preview.1/Synumi-v0.1.0-preview.1-macos-arm64.dmg) · [All releases](https://github.com/YuAnReL/Synumi/releases)
 
 ### Windows (x64)
 
