@@ -282,7 +282,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 .guide-shortcut-demo {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
-  align-items: center;
+  align-content: center;
   gap: 16px;
   min-height: 320px;
   margin: 0;
@@ -293,6 +293,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 .guide-example {
   display: grid;
+  grid-template-rows: auto 1fr;
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--separator);
@@ -301,6 +302,14 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
   font-size: 14px;
 }
 .guide-example-suggestion { border-color: var(--guide-field-border); }
+.guide-example-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.guide-example-heading kbd { color: var(--key-text); }
 .guide-example-field {
   padding: 12px;
   border: 1px solid var(--separator);
@@ -310,8 +319,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 .guide-example-field mark { padding: 1px 3px; border-radius: 3px; color: inherit; background: var(--surface-active); }
 .guide-example-suggestion mark { background: var(--guide-demo-surface); }
-.guide-example-apply { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted-text); }
-.guide-shortcut-demo-keys { display: grid; justify-items: center; gap: 6px; color: var(--key-text); }
+.guide-shortcut-demo-keys { display: grid; align-self: center; justify-items: center; gap: 6px; color: var(--key-text); }
 .guide-shortcut-demo-keys > span { font-size: 28px; line-height: 1; }
 .guide-keys {
   display: flex;
@@ -321,7 +329,7 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
   gap: 4px;
   color: var(--key-text);
 }
-.guide-keys kbd, .guide-example-apply kbd {
+.guide-keys kbd, .guide-example-heading kbd {
   max-width: 100%;
   min-width: 30px;
   padding: 5px 6px;
@@ -342,12 +350,12 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 .guide-secondary:hover { background: var(--surface-hover); }
 @media (max-width: 640px) {
   .guide-setup-grid, .guide-shortcut-demo { grid-template-columns: 1fr; gap: 12px; }
-  .guide-shortcut-demo { min-height: 0; padding: 14px; }
+  .guide-shortcut-demo { grid-template-rows: 1fr auto 1fr; min-height: 0; padding: 14px; }
   .guide-shortcut-demo-keys > span { transform: rotate(90deg); }
 }
 @media (forced-colors: active) {
   #shortcut-guide { background: Canvas; }
-  #guide-close, .guide-primary, .guide-secondary, .guide-example, .guide-keys kbd, .guide-example-apply kbd { border-color: ButtonText; }
+  #guide-close, .guide-primary, .guide-secondary, .guide-example, .guide-keys kbd, .guide-example-heading kbd { border-color: ButtonText; }
 }
 .tray-body { height: 100vh; }
 .tray-panel { height: 100%; padding: 7px; border-radius: 13px; overflow: clip; }
