@@ -59,7 +59,7 @@ test("the renderer can read states and send explicit review decisions through a 
   assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "drag", "edit", "onState", "onWorkArea", "resize", "state"]);
 });
 
-test("the welcome guide shows the configured shortcut, supports dragging, and dismisses from all three controls", async () => {
+test("the welcome guide starts at setup, presents the shortcuts, and supports all dismissal controls", async () => {
   const guideMarkup = rendererSource("index.html").match(/<ul class="guide-workflows"[^>]*>([\s\S]*?)<\/ul>/)[1];
   const workflowLabels = [...guideMarkup.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => key);
   assert.deepEqual(workflowLabels, [
@@ -85,7 +85,7 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
     return nodes.get(id);
   };
   document.createElement = () => new Element();
-  const state = { phase: "welcome", shortcut: "Ctrl+Shift+F8" };
+  const state = { phase: "welcome", platform: "windows", shortcut: "Ctrl+Shift+F8" };
   const window = Object.assign(new EventTarget(), { companion: {
     onState: (callback) => { render = callback; },
     state: () => new Promise((resolve) => { renderInitial = resolve; }),
@@ -109,7 +109,32 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   assert.equal(guide.hidden, false);
   assert.equal(nodes.get("review").hidden, true);
   assert.equal(focused, guide);
+  assert.equal(nodes.get("guide-setup").hidden, false);
+  assert.equal(nodes.get("guide-shortcuts").hidden, true);
+  assert.equal(nodes.get("guide-next").hidden, false);
+  assert.equal(nodes.get("guide-back").hidden, true);
+  assert.equal(nodes.get("guide-done").hidden, true);
+  assert.equal(nodes.get("guide-accessibility").hidden, true);
+  assert.equal(nodes.get("guide-progress").textContent, "1 of 2");
+  assert.match(nodes.get("guide-settings-location").textContent, /notification area/);
+
+  nodes.get("guide-next").dispatchEvent(new Event("click"));
+  assert.equal(nodes.get("guide-setup").hidden, true);
+  assert.equal(nodes.get("guide-shortcuts").hidden, false);
+  assert.equal(nodes.get("guide-next").hidden, true);
+  assert.equal(nodes.get("guide-back").hidden, false);
+  assert.equal(nodes.get("guide-done").hidden, false);
+  assert.equal(nodes.get("guide-progress").textContent, "2 of 2");
+  assert.equal(focused, nodes.get("shortcut-title"));
   assert.equal(nodes.get("shortcut-keys").textContent, "Ctrl + Shift + F8");
+  render({ ...state, ui_language: "zh-CN" });
+  assert.equal(nodes.get("guide-shortcuts").hidden, false);
+  assert.equal(nodes.get("guide-progress").textContent, "第 2 页 / 共 2 页");
+
+  nodes.get("guide-back").dispatchEvent(new Event("click"));
+  assert.equal(nodes.get("guide-setup").hidden, false);
+  assert.equal(nodes.get("guide-shortcuts").hidden, true);
+  assert.equal(focused, nodes.get("guide-setup-title"));
 
   const titleBar = nodes.get("guide-drag");
   const drag = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
@@ -118,10 +143,16 @@ test("the welcome guide shows the configured shortcut, supports dragging, and di
   nodes.get("guide-close").dispatchEvent(new Event("click"));
   assert.equal(guide.hidden, true);
   titleBar.dispatchEvent(drag);
-  render(state);
+  render({ ...state, platform: "macos", shortcut: "Super+Alt+R" });
+  assert.equal(nodes.get("guide-setup").hidden, false);
+  assert.equal(nodes.get("guide-accessibility").hidden, false);
+  assert.match(nodes.get("guide-settings-location").textContent, /menu bar/);
+  nodes.get("guide-next").dispatchEvent(new Event("click"));
+  assert.equal(nodes.get("shortcut-keys").textContent, "⌘ + ⌥ + R");
   nodes.get("guide-done").dispatchEvent(new Event("click"));
   assert.equal(guide.hidden, true);
   render(state);
+  assert.equal(nodes.get("guide-setup").hidden, false);
   const escape = new Event("keydown", { cancelable: true });
   escape.key = "Escape";
   document.dispatchEvent(escape);

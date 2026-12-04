@@ -10,6 +10,8 @@ const clipboardAction = byId("clipboard-action");
 const review = byId("review");
 const reviewDrag = byId("review-drag");
 const shortcutGuide = byId("shortcut-guide");
+const guideSetup = byId("guide-setup"), guideShortcuts = byId("guide-shortcuts");
+const guideNext = byId("guide-next"), guideBack = byId("guide-back"), guideDone = byId("guide-done");
 let acceptedText = "", editedSinceRender = false;
 let enterReviewId;
 
@@ -53,6 +55,18 @@ editor.addEventListener("input", () => {
   void api.edit(state.id, acceptedText).catch(() => {});
 });
 
+function showGuidePage(setup, focusHeading = false) {
+  guideSetup.hidden = !setup;
+  guideShortcuts.hidden = setup;
+  guideNext.hidden = !setup;
+  guideBack.hidden = setup;
+  guideDone.hidden = setup;
+  byId("guide-progress").textContent = text(setup ? "guideSetupStep" : "guideShortcutsStep");
+  const heading = setup ? "guide-setup-title" : "shortcut-title";
+  shortcutGuide.setAttribute("aria-labelledby", heading);
+  if (focusHeading) byId(heading).focus({ preventScroll: true });
+}
+
 function render(value) {
   useLanguage(value.ui_language ?? "system");
   if (state.phase === "refining" && value.phase === "refining" &&
@@ -86,10 +100,14 @@ function render(value) {
   review.style.maxHeight = showText ? `${state.max_height}px` : "";
   shortcutGuide.hidden = !guide;
   if (guide) {
+    const mac = state.platform === "macos";
+    byId("guide-settings-location").textContent = text(mac ? "guideSettingsMac" : "guideSettingsWindows");
+    byId("guide-accessibility").hidden = !mac;
+    showGuidePage(enteringGuide || !guideSetup.hidden);
     const keys = (state.shortcut || "Ctrl+Alt+R").split("+");
     byId("shortcut-keys").replaceChildren(...keys.flatMap((key, index) => {
       const cap = document.createElement("kbd");
-      cap.textContent = state.platform === "macos" ? ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key) : key;
+      cap.textContent = mac ? ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key) : key;
       if (!index) return [cap];
       const separator = document.createElement("span");
       separator.textContent = "+";
@@ -161,7 +179,9 @@ byId("guide-drag").addEventListener("mousedown", (event) => {
   void api.drag().catch(() => {});
 });
 byId("guide-close").addEventListener("click", () => void api.dismiss());
-byId("guide-done").addEventListener("click", () => void api.dismiss());
+guideNext.addEventListener("click", () => showGuidePage(false, true));
+guideBack.addEventListener("click", () => showGuidePage(true, true));
+guideDone.addEventListener("click", () => void api.dismiss());
 window.addEventListener("blur", () => { enterReviewId = undefined; });
 document.addEventListener("keydown", (event) => {
   if (event.isComposing || event.keyCode === 229) return;

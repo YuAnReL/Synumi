@@ -12,7 +12,7 @@ Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later.
 
 ## Using the shortcut
 
-Press **⌘⌥R** in a supported text field. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar to see the three shortcut workflows.
+Press **⌘⌥R** in a supported text field. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar for the guide. The first page covers model setup, modes and Accessibility. Select **Next** to see the three shortcut workflows.
 
 The suggestion streams into the popup while the source app keeps focus. The complete suggestion can be edited after validation. Press **Shift+Enter** for a newline, **Enter** or **Apply refinement** to confirm, or **Esc** to cancel. For a clipboard draft or a field that only supports safe reads, **Enter** copies the suggestion and closes the popup. Use **⌘V** to paste in the original app.
 
@@ -47,7 +47,7 @@ macOS can require a new permission grant after installing another ad hoc build. 
 
 Preferences default to `~/Library/Application Support/com.wordrefiner.synumi`. Configurations on the same Mac keep separate Keychain entries. Use an absolute scratch directory for `WORD_REFINER_TAURI_DATA` to isolate a test launch.
 
-From an installed app, choose **How to refine** in the menu bar and check that the guide shows the cursor, selection, and clipboard workflows. With the guide open, choose **Settings** from the same menu and check that Settings comes to the front and displays the **Accessibility** row in **General**.
+From an installed app, choose **How to refine** in the menu bar and check that setup explains model providers, refinement and translation, and Accessibility. Select **Next** and check the cursor, selection, and clipboard workflows. Select **Back** to return to setup. With the guide open, choose **Settings** from the same menu and check that Settings comes to the front and displays the **Accessibility** row in **General**.
 
 Run `open -n -a Synumi --args --debug-guide` to preview the guide on each launch. If Synumi is already running and no draft review is active, the command reopens the guide in that instance. The preview leaves the first-run marker untouched.
 

@@ -10,14 +10,40 @@
 </head>
 <body>
   <main class="card">
-    <section id="shortcut-guide" class="glass-frame" aria-labelledby="shortcut-title" tabindex="-1" hidden>
+    <section id="shortcut-guide" class="glass-frame" aria-labelledby="guide-setup-title" tabindex="-1" hidden>
       <header class="guide-header">
         <div id="guide-drag" class="brand"><img class="brand-icon" src="synumi.png" alt="" width="32" height="32"> Synumi</div>
         <button id="guide-close" type="button" aria-label="Close guide" data-i18n-aria-label="guideClose" title="Close guide" data-i18n-title="guideClose">×</button>
       </header>
-      <div class="guide-content">
+      <div id="guide-setup" class="guide-page">
+        <h1 id="guide-setup-title" tabindex="-1" data-i18n="guideSetupTitle">Set up Synumi</h1>
+        <p id="guide-settings-location" class="guide-note"></p>
+        <div class="guide-setup-grid">
+          <section class="guide-setup-card">
+            <h2 data-i18n="modelProvider">Model provider</h2>
+            <dl>
+              <dt data-i18n="chatgptAccount">ChatGPT account</dt>
+              <dd data-i18n="guideAccount">Connect your account and allow plan usage. Choose a model, then select Save provider.</dd>
+              <dt data-i18n="guideApiTitle">API provider</dt>
+              <dd data-i18n="guideApi">Choose a provider. Enter its API key, model ID and any required Base URL. Select Save and test connection.</dd>
+            </dl>
+          </section>
+          <section class="guide-setup-card">
+            <h2 data-i18n="guideModePath">General → Refinement</h2>
+            <dl>
+              <dt data-i18n="guideRefineTitle">Refine English</dt>
+              <dd data-i18n="guideRefine">Keep language conversion off. Choose a refinement style if needed.</dd>
+              <dt data-i18n="guideTranslateTitle">Translate</dt>
+              <dd data-i18n="guideTranslate">Turn on Convert to a target language and choose the target language.</dd>
+            </dl>
+            <p class="guide-note" data-i18n="guideSaveMode">Select Save general settings.</p>
+          </section>
+        </div>
+        <p id="guide-accessibility" class="guide-note" data-i18n="guideAccessibility" hidden>To use Synumi in other apps, go to General → Accessibility → Open System Settings and enable Synumi.</p>
+      </div>
+      <div id="guide-shortcuts" class="guide-page guide-content" hidden>
         <div class="guide-copy">
-          <h1 id="shortcut-title" data-i18n="guideTitle">From draft to refinement</h1>
+          <h1 id="shortcut-title" tabindex="-1" data-i18n="guideTitle">From draft to refinement</h1>
           <ul class="guide-workflows" role="list">
             <li>
               <strong data-i18n="guideDraftTitle">Refine at the cursor</strong>
@@ -39,8 +65,11 @@
         </div>
       </div>
       <footer class="guide-footer">
+        <span id="guide-progress"></span>
         <span data-i18n="guideEscape">Press Esc to close</span>
-        <button id="guide-done" type="button" data-i18n="guideDone">Got it</button>
+        <button id="guide-back" class="guide-secondary" type="button" data-i18n="guideBack" hidden>Back</button>
+        <button id="guide-next" class="guide-primary" type="button" data-i18n="guideNext">Next</button>
+        <button id="guide-done" class="guide-primary" type="button" data-i18n="guideDone" hidden>Got it</button>
       </footer>
     </section>
     <section id="review" aria-label="Review refinement" data-i18n-aria-label="review">

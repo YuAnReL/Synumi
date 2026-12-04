@@ -31,7 +31,7 @@ In **Settings → General → Refinement**, turn on **Convert to a target langua
 ### Windows (x64)
 
 1. **Launch from the portable ZIP.** Extract the entire Windows x64 ZIP and run `word-refiner-tauri.exe`. Synumi uses the system WebView2 Runtime. If it is missing, install the Evergreen Runtime. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
-2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Settings → Model provider**. The same menu offers **How to refine**, which explains how to use the shortcut at the cursor, with a selection, or with copied text.
+2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Settings → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
 3. **Refine a draft.** Place the cursor in a supported text field or select text, then press **Ctrl+Alt+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
 Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/ui/tauri/README.md)
@@ -39,7 +39,7 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 ### macOS (Apple Silicon)
 
 1. **Install on macOS 13 or later.** Open the Apple Silicon DMG, drag **Synumi** into **Applications**, and launch it from there.
-2. **Set up a model.** Click the Synumi menu bar icon and open **Settings → Model provider**. The same menu offers **How to refine**.
+2. **Set up a model.** Click the Synumi menu bar icon and open **Settings → Model provider**. The same menu offers the two-page **How to refine** guide.
 3. **Allow access to focused inputs.** In **Settings → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
 4. **Refine a draft.** Place the cursor in a supported text field or select text, then press **⌘⌥R**. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
 
