@@ -60,6 +60,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 Under **Settings → General**, change the interface language and theme, customize the shortcut, or enable launch at sign-in. Under **Refinement**, choose a writing style or a translation target. With language conversion off, Synumi refines English and leaves other languages as written.
 
+Choose **Workplace friendly** under **Refinement style** and select **Save general settings** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
+
 Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 
 ## Architecture

@@ -211,7 +211,7 @@ fn refinement(options: &Value) -> Option<Value> {
         "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "fr" | "de" | "pt" | "it" | "ru" | "ar"
     ) || !matches!(
         style,
-        "preserve" | "concise" | "professional" | "friendly" | "technical"
+        "preserve" | "concise" | "professional" | "friendly" | "workplace_friendly" | "technical"
     ) {
         return None;
     }
@@ -458,6 +458,14 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workplace_friendly_is_accepted_in_refinement_preferences() {
+        let options = json!({"translate":true,"target_language":"ja","style":"workplace_friendly"});
+        let saved: Value =
+            serde_json::from_slice(&encode(DEFAULT_SHORTCUT, &options, "en", "system")).unwrap();
+        assert_eq!(refinement(&saved["refinement"]), Some(options));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn theme_and_language_saves_preserve_other_preferences() {

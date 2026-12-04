@@ -112,6 +112,14 @@ fn instructions(options: &Value) -> Option<String> {
         "friendly" => Some(
             "Use natural, friendly wording without adding enthusiasm, promises or familiarity.",
         ),
+        "workplace_friendly" => Some(
+            "Use a warm, professional workplace tone. Remove insults, sarcasm, and unnecessary \
+             blame. Rephrase frustration and criticism as constructive feedback in positive, \
+             proactive language. State the issue and its impact clearly, and emphasize requests \
+             or next steps already in the draft. Preserve substantive concerns, accountability, \
+             refusals, deadlines, and urgency. Do not invent praise, apologies, commitments, \
+             or next steps.",
+        ),
         "technical" => Some(
             "Use precise technical wording without inventing terminology, facts or requirements.",
         ),
@@ -273,6 +281,31 @@ impl<'a> Refinement<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workplace_friendly_guidance_applies_to_refinement_and_translation() {
+        let draft = "This is ridiculous. Please send the report by noon.";
+        let default = Refinement::prepare(draft, &Value::Null).unwrap();
+        assert!(default.instructions.contains("tone, questions, requests"));
+        assert!(!default.instructions.contains("Requested style"));
+
+        for (translate, language_rule) in [
+            (false, "Leave non-English prose unchanged."),
+            (true, "Translate all ordinary prose into Simplified Chinese."),
+        ] {
+            let refinement = Refinement::prepare(
+                draft,
+                &json!({"translate":translate,"target_language":"zh-CN","style":"workplace_friendly"}),
+            )
+            .unwrap();
+            assert!(refinement.instructions.contains(language_rule));
+            assert!(refinement
+                .instructions
+                .contains("Requested style: Use a warm, professional workplace tone."));
+            assert!(!refinement.instructions.contains("tone, questions, requests"));
+            assert_eq!(refinement.masked, draft);
+        }
+    }
 
     #[test]
     fn preview_decodes_complete_escapes_and_holds_partial_protected_tokens() {

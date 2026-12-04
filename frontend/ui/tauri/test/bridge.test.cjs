@@ -1036,6 +1036,24 @@ function pressShortcut(button, key, options = {}) {
   return event.defaultPrevented;
 }
 
+test("General offers and saves the workplace-friendly refinement style", async () => {
+  const styles = rendererSource("settings.html").match(/<select id="refine-style">([\s\S]*?)<\/select>/)[1];
+  assert.match(styles, /<option value="workplace_friendly" data-i18n="workplaceFriendly">/);
+  const { byId, requests, settle, submit } = settingsFixture();
+  const style = byId("refine-style");
+  await settle();
+  assert.equal(style.value, "preserve");
+
+  style.value = "workplace_friendly";
+  submit();
+  await settle();
+  assert.equal(requests.at(-1).action, "general_save");
+  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1).value.refinement)), {
+    translate: false, target_language: "en", style: "workplace_friendly",
+  });
+  assert.equal(style.value, "workplace_friendly");
+});
+
 test("setting the interface language saves immediately without applying pending refinement or shortcut changes", async () => {
   const { byId, requests, window, document, settle, submit } = settingsFixture();
   const language = byId("interface-language");
