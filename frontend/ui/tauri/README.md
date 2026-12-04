@@ -52,6 +52,8 @@ The default configuration is in `%APPDATA%\com.wordrefiner.tauri-preview`. On fi
 
 Synumi shows the shortcut guide once per configuration folder on a normal launch. It shows the configured shortcut and how to use it at the cursor, with selected text, or with copied text. Drag the Synumi title bar to move the guide. Choose **Got it**, select **×**, or press **Esc** to dismiss it. Existing profiles without a welcome marker see the guide once. Windows sign-in and explicit Settings launches leave the guide for the next normal launch. **How to refine** in the tray menu opens it on demand.
 
+To preview the guide every time you open Synumi, add `--debug-guide` to a Windows shortcut's target after the executable path, or run `& .\word-refiner-tauri.exe --debug-guide` from its folder in PowerShell. Launching again with that flag reopens the guide in the running instance when no draft review is active. The preview leaves the first-run marker untouched. Remove the flag to return to normal startup.
+
 ## Build and package
 
 The portable executable embeds the refinement engine and the Windows focused-input connector and uses the system WebView2 Runtime. [Microsoft WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
@@ -92,4 +94,4 @@ The Rust host tests cover range selection, verified checkpoints and the review g
 
 For clipboard review, run the mock provider and copy `I has a question.`. Press the shortcut in a supported text field with a different draft and verify that the field's draft is used. Cancel the review, focus an unsupported input and press the shortcut within 15 seconds of copying. Check that the card streams `I have a question.` and offers **Copy suggestion**. After 15 seconds, the same unsupported input should prompt you to copy text again. Open **How to refine** from the tray to check the cursor, selection, and clipboard instructions.
 
-Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check the guide across a normal launch, restart, second-instance launch, Settings launch, and Windows sign-in launch.
+Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check normal, debug, second-instance, Settings, and Windows sign-in launches.

@@ -49,6 +49,8 @@ Preferences default to `~/Library/Application Support/com.wordrefiner.synumi`. C
 
 From an installed app, choose **How to refine** in the menu bar and check that the guide shows the cursor, selection, and clipboard workflows. With the guide open, choose **Settings** from the same menu and check that Settings comes to the front and displays the **Accessibility** row in **General**.
 
+Run `open -n -a Synumi --args --debug-guide` to preview the guide on each launch. If Synumi is already running and no draft review is active, the command reopens the guide in that instance. The preview leaves the first-run marker untouched.
+
 Run `node frontend/ui/tauri/test/mock-provider.cjs` and configure an isolated profile with its printed provider settings and the synthetic key `synthetic-preview-key` in `WORD_REFINER_API_KEY`. Open the packaged app using `open -n -a` with `--env` to set `WORD_REFINER_TAURI_DATA` and `WORD_REFINER_TAURI_SETTINGS` to absolute paths for the launched app, or launch its executable directly for a local debug check.
 
 Use a synthetic draft such as `I has a question.` in a native text field. Confirm that the streaming preview leaves focus in the source app, **Enter** applies `I have a question.`, **⌘Z** restores the original, and switching apps closes the review. Repeat with copied text in an unsupported field. The clipboard review should offer **Copy suggestion** and close after copying. Test again after 15 seconds, and with a copied suggestion, to check that neither starts another review.

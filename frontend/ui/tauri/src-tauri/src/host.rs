@@ -24,6 +24,7 @@ use tauri_plugin_global_shortcut::ShortcutState;
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
+const DEBUG_GUIDE_FLAG: &str = "--debug-guide";
 const REVIEW_WIDTH: f64 = 624.0;
 const REVIEW_HEIGHT: f64 = 88.0;
 const PROBLEM_HEIGHT: f64 = 64.0;
@@ -1078,7 +1079,11 @@ async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<b
 pub fn run() {
     let application = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
-            if arguments.iter().any(|argument| argument == "--settings") { request_settings(app); }
+            if arguments.iter().any(|argument| argument == "--settings") {
+                request_settings(app);
+            } else if arguments.iter().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
+                welcome(app, false);
+            }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
             if event.state() == ShortcutState::Pressed && app.state::<Settings>().active(binding.id()) { shortcut(app); }
@@ -1136,6 +1141,8 @@ pub fn run() {
             }
             if std::env::args_os().any(|argument| argument == "--settings") {
                 request_settings(app.handle());
+            } else if std::env::args_os().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
+                welcome(app.handle(), false);
             } else if !startup && registered && app.state::<Host>().workers.is_ok() && settings.needs_welcome() {
                 welcome(app.handle(), true);
             }

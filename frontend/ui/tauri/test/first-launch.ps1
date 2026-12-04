@@ -70,6 +70,12 @@ try {
     if (Test-Path -LiteralPath $marker) { throw 'Settings launch consumed the guide.' }
 } finally { Stop-Synumi $instance }
 
+$instance = Start-Synumi '--debug-guide'
+try {
+    Assert-Window $instance 'Synumi'
+} finally { Stop-Synumi $instance }
+if (Test-Path -LiteralPath $marker) { throw 'Debug launch consumed the first-run guide.' }
+
 $instance = Start-Synumi
 try {
     Assert-Window $instance 'Synumi'
@@ -80,6 +86,11 @@ try {
     if (!(Test-Path -LiteralPath $marker)) { throw 'First normal launch did not record the guide.' }
 } finally { Stop-Synumi $instance }
 
+$instance = Start-Synumi '--debug-guide'
+try {
+    Assert-Window $instance 'Synumi'
+} finally { Stop-Synumi $instance }
+
 $instance = Start-Synumi
 try {
     Assert-Silent $instance
@@ -88,6 +99,12 @@ try {
         if (!$duplicate.WaitForExit(5000)) { throw 'Second instance did not exit.' }
         Assert-Silent $instance
     } finally { Stop-Synumi $duplicate }
+
+    $duplicate = Start-Synumi '--debug-guide'
+    try {
+        if (!$duplicate.WaitForExit(5000)) { throw 'Second debug instance did not exit.' }
+        Assert-Window $instance 'Synumi'
+    } finally { Stop-Synumi $duplicate }
 } finally { Stop-Synumi $instance }
 
-Write-Output 'First normal launch showed the guide. Settings, sign-in and later launches behaved as expected.'
+Write-Output 'Verified the guide on first launch, in debug mode, and when reopening it in a running instance.'
