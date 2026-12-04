@@ -12,8 +12,7 @@ const reviewDrag = byId("review-drag");
 const shortcutGuide = byId("shortcut-guide");
 const guideSetup = byId("guide-setup"), guideShortcuts = byId("guide-shortcuts");
 const guideNext = byId("guide-next"), guideBack = byId("guide-back"), guideDone = byId("guide-done");
-const guideRecording = byId("guide-recording"), guideRecordingToggle = byId("guide-recording-toggle");
-let recordingPlaying = false;
+const guideRecording = byId("guide-recording"), guideRecordingMotion = byId("guide-recording-motion");
 let acceptedText = "", editedSinceRender = false;
 let enterReviewId;
 
@@ -57,11 +56,17 @@ editor.addEventListener("input", () => {
   void api.edit(state.id, acceptedText).catch(() => {});
 });
 
-function showGuideRecording(play) {
-  recordingPlaying = play;
-  const filename = `guide-setup-${document.documentElement.lang}.${play ? "gif" : "webp"}`;
-  if (guideRecording.getAttribute("src") !== filename) guideRecording.setAttribute("src", filename);
-  guideRecordingToggle.textContent = text(play ? "guideRecordingStop" : "guideRecordingPlay");
+function showGuideRecording(visible) {
+  if (!visible) {
+    guideRecording.removeAttribute("src");
+    guideRecordingMotion.removeAttribute("srcset");
+    return;
+  }
+  const filename = `guide-setup-${document.documentElement.lang}`;
+  const animation = `${filename}.gif`;
+  if (guideRecordingMotion.getAttribute("srcset") === animation) return;
+  guideRecordingMotion.setAttribute("srcset", animation);
+  guideRecording.setAttribute("src", `${filename}.webp`);
 }
 
 function showGuidePage(setup, focusHeading = false) {
@@ -70,7 +75,7 @@ function showGuidePage(setup, focusHeading = false) {
   guideNext.hidden = !setup;
   guideBack.hidden = setup;
   guideDone.hidden = setup;
-  showGuideRecording(setup && recordingPlaying);
+  showGuideRecording(setup);
   byId("guide-progress").textContent = text(setup ? "guideSetupStep" : "guideShortcutsStep");
   const heading = setup ? "guide-setup-title" : "shortcut-title";
   shortcutGuide.setAttribute("aria-labelledby", heading);
@@ -95,7 +100,8 @@ function render(value) {
     review.style.maxHeight = `${state.max_height}px`;
     return;
   }
-  const enteringGuide = value.phase === "welcome" && state.phase !== "welcome";
+  const wasGuide = state.phase === "welcome";
+  const enteringGuide = value.phase === "welcome" && !wasGuide;
   if (value.id !== state.id || value.phase !== state.phase) enterReviewId = undefined;
   state = value; pending = false;
   const guide = state.phase === "welcome";
@@ -125,7 +131,7 @@ function render(value) {
       return [separator, cap];
     }));
     if (enteringGuide) shortcutGuide.focus({ preventScroll: true });
-  } else if (recordingPlaying) {
+  } else if (wasGuide) {
     showGuideRecording(false);
   }
   editor.hidden = !showText;
@@ -191,7 +197,6 @@ byId("guide-drag").addEventListener("mousedown", (event) => {
   void api.drag().catch(() => {});
 });
 byId("guide-close").addEventListener("click", () => void api.dismiss());
-guideRecordingToggle.addEventListener("click", () => showGuideRecording(!recordingPlaying));
 guideNext.addEventListener("click", () => showGuidePage(false, true));
 guideBack.addEventListener("click", () => showGuidePage(true, true));
 guideDone.addEventListener("click", () => void api.dismiss());

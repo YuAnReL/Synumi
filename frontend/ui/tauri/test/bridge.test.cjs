@@ -59,18 +59,16 @@ test("the renderer can read states and send explicit review decisions through a 
   assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "drag", "edit", "onState", "onWorkArea", "resize", "state"]);
 });
 
-test("the setup recordings are encoded for a single play", () => {
+test("the setup recordings are encoded to loop in all three languages", () => {
+  const infiniteLoop = Buffer.from("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00", "latin1");
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
     const gif = fs.readFileSync(path.join(__dirname, "../renderer", `guide-setup-${locale}.gif`));
     assert.equal(gif.toString("ascii", 0, 6), "GIF89a");
-    for (const loopingExtension of ["NETSCAPE2.0", "ANIMEXTS1.0"]) {
-      const applicationBlock = Buffer.from(`\x21\xff\x0b${loopingExtension}`, "latin1");
-      assert.equal(gif.includes(applicationBlock), false, `${locale} recording must stop after one play`);
-    }
+    assert.ok(gif.includes(infiniteLoop), `${locale} recording must loop`);
   }
 });
 
-test("the guide plays its localized recording on demand and stops it when leaving setup", async () => {
+test("the guide selects the localized recording on entry and unloads it when leaving setup", async () => {
   const guideMarkup = rendererSource("index.html").match(/<ul class="guide-workflows"[^>]*>([\s\S]*?)<\/ul>/)[1];
   const workflowLabels = [...guideMarkup.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => key);
   assert.deepEqual(workflowLabels, [
@@ -84,6 +82,7 @@ test("the guide plays its localized recording on demand and stops it when leavin
     style = {};
     setAttribute(name, value) { this.attributes.set(name, value); }
     getAttribute(name) { return this.attributes.get(name) ?? null; }
+    removeAttribute(name) { this.attributes.delete(name); }
     focus() { focused = this; }
     replaceChildren(...children) {
       this.textContent = children.map((child) => child.textContent).join(" ");
@@ -131,15 +130,13 @@ test("the guide plays its localized recording on demand and stops it when leavin
   assert.equal(nodes.get("guide-progress").textContent, "1 of 2");
   assert.match(nodes.get("guide-settings-location").textContent, /notification area/);
   const recording = nodes.get("guide-recording");
-  const recordingToggle = nodes.get("guide-recording-toggle");
+  const motion = nodes.get("guide-recording-motion");
   assert.equal(recording.getAttribute("src"), "guide-setup-en.webp");
-  assert.equal(recordingToggle.textContent, "Play demo");
-  recordingToggle.dispatchEvent(new Event("click"));
-  assert.equal(recording.getAttribute("src"), "guide-setup-en.gif");
-  assert.equal(recordingToggle.textContent, "Back to preview");
+  assert.equal(motion.getAttribute("srcset"), "guide-setup-en.gif");
 
   nodes.get("guide-next").dispatchEvent(new Event("click"));
-  assert.equal(recording.getAttribute("src"), "guide-setup-en.webp");
+  assert.equal(recording.getAttribute("src"), null);
+  assert.equal(motion.getAttribute("srcset"), null);
   assert.equal(nodes.get("guide-setup").hidden, true);
   assert.equal(nodes.get("guide-shortcuts").hidden, false);
   assert.equal(nodes.get("guide-next").hidden, true);
@@ -157,19 +154,19 @@ test("the guide plays its localized recording on demand and stops it when leavin
   assert.equal(nodes.get("guide-shortcuts").hidden, true);
   assert.equal(focused, nodes.get("guide-setup-title"));
   assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
-  recordingToggle.dispatchEvent(new Event("click"));
-  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.gif");
-  recordingToggle.dispatchEvent(new Event("click"));
-  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
+  assert.equal(motion.getAttribute("srcset"), "guide-setup-zh-CN.gif");
+  render({ ...state, ui_language: "zh-TW" });
+  assert.equal(recording.getAttribute("src"), "guide-setup-zh-TW.webp");
+  assert.equal(motion.getAttribute("srcset"), "guide-setup-zh-TW.gif");
 
   const titleBar = nodes.get("guide-drag");
   const drag = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
   titleBar.dispatchEvent(drag);
   assert.equal(drag.defaultPrevented, true);
-  recordingToggle.dispatchEvent(new Event("click"));
   nodes.get("guide-close").dispatchEvent(new Event("click"));
   assert.equal(guide.hidden, true);
-  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
+  assert.equal(recording.getAttribute("src"), null);
+  assert.equal(motion.getAttribute("srcset"), null);
   titleBar.dispatchEvent(drag);
   render({ ...state, platform: "macos", shortcut: "Super+Alt+R" });
   assert.equal(nodes.get("guide-setup").hidden, false);

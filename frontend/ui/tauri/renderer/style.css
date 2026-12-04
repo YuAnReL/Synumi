@@ -246,14 +246,6 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
   aspect-ratio: 864 / 420;
   border-radius: 10px;
 }
-.guide-recording-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--muted-text);
-}
 .guide-setup-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
