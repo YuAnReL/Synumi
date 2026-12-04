@@ -12,7 +12,7 @@ Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later.
 
 ## Using the shortcut
 
-Press **⌘⌥R** in a supported text field. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar for the guide. The first page has a playable example of API setup and translation, with written instructions for model setup, modes and Accessibility. Select **Next** for the before-and-after example and the three shortcut workflows.
+Press **⌘⌥R** in a supported text field. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar for the guide. The first page has a playable API setup example that starts with the full Settings window, zooms in on the fields, and ends with the connection result. The instructions below cover model setup, modes and Accessibility. Select **Next** for the before-and-after example and the three shortcut workflows.
 
 The suggestion streams into the popup while the source app keeps focus. The complete suggestion can be edited after validation. Press **Shift+Enter** for a newline, **Enter** or **Apply refinement** to confirm, or **Esc** to cancel. For a clipboard draft or a field that only supports safe reads, **Enter** copies the suggestion and closes the popup. Use **⌘V** to paste in the original app.
 

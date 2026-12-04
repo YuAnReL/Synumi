@@ -59,6 +59,17 @@ test("the renderer can read states and send explicit review decisions through a 
   assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "drag", "edit", "onState", "onWorkArea", "resize", "state"]);
 });
 
+test("the setup recordings are encoded for a single play", () => {
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const gif = fs.readFileSync(path.join(__dirname, "../renderer", `guide-setup-${locale}.gif`));
+    assert.equal(gif.toString("ascii", 0, 6), "GIF89a");
+    for (const loopingExtension of ["NETSCAPE2.0", "ANIMEXTS1.0"]) {
+      const applicationBlock = Buffer.from(`\x21\xff\x0b${loopingExtension}`, "latin1");
+      assert.equal(gif.includes(applicationBlock), false, `${locale} recording must stop after one play`);
+    }
+  }
+});
+
 test("the guide plays its localized recording on demand and stops it when leaving setup", async () => {
   const guideMarkup = rendererSource("index.html").match(/<ul class="guide-workflows"[^>]*>([\s\S]*?)<\/ul>/)[1];
   const workflowLabels = [...guideMarkup.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => key);
@@ -125,7 +136,7 @@ test("the guide plays its localized recording on demand and stops it when leavin
   assert.equal(recordingToggle.textContent, "Play demo");
   recordingToggle.dispatchEvent(new Event("click"));
   assert.equal(recording.getAttribute("src"), "guide-setup-en.gif");
-  assert.equal(recordingToggle.textContent, "Stop demo");
+  assert.equal(recordingToggle.textContent, "Back to preview");
 
   nodes.get("guide-next").dispatchEvent(new Event("click"));
   assert.equal(recording.getAttribute("src"), "guide-setup-en.webp");

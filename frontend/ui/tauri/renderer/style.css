@@ -241,9 +241,9 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 }
 #guide-recording {
   display: block;
-  width: min(100%, 690px);
+  width: min(100%, 724px);
   height: auto;
-  aspect-ratio: 736 / 320;
+  aspect-ratio: 864 / 420;
   border-radius: 10px;
 }
 .guide-recording-caption {
