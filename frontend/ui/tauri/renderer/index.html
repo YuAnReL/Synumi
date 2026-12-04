@@ -17,6 +17,15 @@
       </header>
       <div id="guide-setup" class="guide-page">
         <h1 id="guide-setup-title" tabindex="-1" data-i18n="guideSetupTitle">Set up Synumi</h1>
+        <figure class="guide-recording">
+          <div class="guide-recording-frame">
+            <img id="guide-recording" width="736" height="320" alt="Example of Synumi’s model provider and translation settings" data-i18n-alt="guideRecordingAlt">
+          </div>
+          <figcaption class="guide-recording-caption">
+            <span data-i18n="guideRecordingCaption">API setup and translation settings</span>
+            <button id="guide-recording-toggle" class="guide-secondary" type="button" aria-controls="guide-recording">Play demo</button>
+          </figcaption>
+        </figure>
         <p id="guide-settings-location" class="guide-note"></p>
         <div class="guide-setup-grid">
           <section class="guide-setup-card">
@@ -41,28 +50,40 @@
         </div>
         <p id="guide-accessibility" class="guide-note" data-i18n="guideAccessibility" hidden>To use Synumi in other apps, go to General → Accessibility → Open System Settings and enable Synumi.</p>
       </div>
-      <div id="guide-shortcuts" class="guide-page guide-content" hidden>
-        <div class="guide-copy">
-          <h1 id="shortcut-title" tabindex="-1" data-i18n="guideTitle">From draft to refinement</h1>
-          <ul class="guide-workflows" role="list">
-            <li>
-              <strong data-i18n="guideDraftTitle">Refine at the cursor</strong>
-              <span data-i18n="guideDraft">Focus the input and press the shortcut. Review the suggestion, then press Enter to apply.</span>
-            </li>
-            <li>
-              <strong data-i18n="guideSelectionTitle">Refine selected text</strong>
-              <span data-i18n="guideSelection">Select the text and press the shortcut. Press Enter to apply or copy, as shown in the popup.</span>
-            </li>
-            <li>
-              <strong data-i18n="guideClipboardTitle">Refine copied text</strong>
-              <span data-i18n="guideClipboard">If the input can’t be read, copy the text and press the shortcut within 15 seconds. Press Enter to copy the suggestion, then paste it.</span>
-            </li>
-          </ul>
-        </div>
-        <div class="guide-demo">
-          <div class="guide-field" aria-hidden="true"></div>
-          <div id="shortcut-keys" dir="ltr" class="guide-keys" role="group" aria-label="Refinement shortcut" data-i18n-aria-label="shortcut"></div>
-        </div>
+      <div id="guide-shortcuts" class="guide-page" hidden>
+        <h1 id="shortcut-title" tabindex="-1" data-i18n="guideTitle">From draft to refinement</h1>
+        <figure class="guide-shortcut-demo">
+          <div class="guide-example">
+            <strong data-i18n="guideExampleDraft">Draft</strong>
+            <div class="guide-example-field" lang="en">I <mark>has</mark> a question.</div>
+          </div>
+          <div class="guide-shortcut-demo-keys">
+            <div id="shortcut-keys" dir="ltr" class="guide-keys" role="group" aria-label="Refinement shortcut" data-i18n-aria-label="shortcut"></div>
+            <span aria-hidden="true">→</span>
+          </div>
+          <div class="guide-example guide-example-suggestion">
+            <strong data-i18n="guideExampleSuggestion">Suggestion</strong>
+            <div class="guide-example-field" lang="en">I <mark>have</mark> a question.</div>
+            <div class="guide-example-apply">
+              <span data-i18n="apply">Apply refinement</span>
+              <kbd>Enter</kbd>
+            </div>
+          </div>
+        </figure>
+        <ul class="guide-workflows" role="list">
+          <li>
+            <strong data-i18n="guideDraftTitle">Refine at the cursor</strong>
+            <span data-i18n="guideDraft">Focus the input and press the shortcut. Review the suggestion, then press Enter to apply.</span>
+          </li>
+          <li>
+            <strong data-i18n="guideSelectionTitle">Refine selected text</strong>
+            <span data-i18n="guideSelection">Select the text and press the shortcut. Press Enter to apply or copy, as shown in the popup.</span>
+          </li>
+          <li>
+            <strong data-i18n="guideClipboardTitle">Refine copied text</strong>
+            <span data-i18n="guideClipboard">If the input can’t be read, copy the text and press the shortcut within 15 seconds. Press Enter to copy the suggestion, then paste it.</span>
+          </li>
+        </ul>
       </div>
       <footer class="guide-footer">
         <span id="guide-progress"></span>

@@ -31,7 +31,7 @@
     for (const element of document.querySelectorAll("[data-i18n]")) {
       element.textContent = text(element.dataset.i18n);
     }
-    for (const attribute of ["aria-label", "title", "placeholder"]) {
+    for (const attribute of ["aria-label", "title", "placeholder", "alt"]) {
       const marker = `data-i18n-${attribute}`;
       for (const element of document.querySelectorAll(`[${marker}]`)) {
         element.setAttribute(attribute, text(element.getAttribute(marker)));

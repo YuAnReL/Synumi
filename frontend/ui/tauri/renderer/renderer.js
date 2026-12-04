@@ -12,6 +12,8 @@ const reviewDrag = byId("review-drag");
 const shortcutGuide = byId("shortcut-guide");
 const guideSetup = byId("guide-setup"), guideShortcuts = byId("guide-shortcuts");
 const guideNext = byId("guide-next"), guideBack = byId("guide-back"), guideDone = byId("guide-done");
+const guideRecording = byId("guide-recording"), guideRecordingToggle = byId("guide-recording-toggle");
+let recordingPlaying = false;
 let acceptedText = "", editedSinceRender = false;
 let enterReviewId;
 
@@ -55,12 +57,20 @@ editor.addEventListener("input", () => {
   void api.edit(state.id, acceptedText).catch(() => {});
 });
 
+function showGuideRecording(play) {
+  recordingPlaying = play;
+  const filename = `guide-setup-${document.documentElement.lang}.${play ? "gif" : "webp"}`;
+  if (guideRecording.getAttribute("src") !== filename) guideRecording.setAttribute("src", filename);
+  guideRecordingToggle.textContent = text(play ? "guideRecordingStop" : "guideRecordingPlay");
+}
+
 function showGuidePage(setup, focusHeading = false) {
   guideSetup.hidden = !setup;
   guideShortcuts.hidden = setup;
   guideNext.hidden = !setup;
   guideBack.hidden = setup;
   guideDone.hidden = setup;
+  showGuideRecording(setup && recordingPlaying);
   byId("guide-progress").textContent = text(setup ? "guideSetupStep" : "guideShortcutsStep");
   const heading = setup ? "guide-setup-title" : "shortcut-title";
   shortcutGuide.setAttribute("aria-labelledby", heading);
@@ -115,6 +125,8 @@ function render(value) {
       return [separator, cap];
     }));
     if (enteringGuide) shortcutGuide.focus({ preventScroll: true });
+  } else if (recordingPlaying) {
+    showGuideRecording(false);
   }
   editor.hidden = !showText;
   editor.value = ready ? state.refined || "" : streaming ? state.preview : "";
@@ -179,6 +191,7 @@ byId("guide-drag").addEventListener("mousedown", (event) => {
   void api.drag().catch(() => {});
 });
 byId("guide-close").addEventListener("click", () => void api.dismiss());
+guideRecordingToggle.addEventListener("click", () => showGuideRecording(!recordingPlaying));
 guideNext.addEventListener("click", () => showGuidePage(false, true));
 guideBack.addEventListener("click", () => showGuidePage(true, true));
 guideDone.addEventListener("click", () => void api.dismiss());

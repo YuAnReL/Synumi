@@ -59,7 +59,7 @@ test("the renderer can read states and send explicit review decisions through a 
   assert.deepEqual(Object.keys(window.companion).sort(), ["decide", "dismiss", "drag", "edit", "onState", "onWorkArea", "resize", "state"]);
 });
 
-test("the welcome guide starts at setup, presents the shortcuts, and supports all dismissal controls", async () => {
+test("the guide plays its localized recording on demand and stops it when leaving setup", async () => {
   const guideMarkup = rendererSource("index.html").match(/<ul class="guide-workflows"[^>]*>([\s\S]*?)<\/ul>/)[1];
   const workflowLabels = [...guideMarkup.matchAll(/data-i18n="([^"]+)"/g)].map(([, key]) => key);
   assert.deepEqual(workflowLabels, [
@@ -69,8 +69,10 @@ test("the welcome guide starts at setup, presents the shortcuts, and supports al
   const nodes = new Map();
   let render, renderInitial, focused;
   class Element extends EventTarget {
+    attributes = new Map();
     style = {};
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
     focus() { focused = this; }
     replaceChildren(...children) {
       this.textContent = children.map((child) => child.textContent).join(" ");
@@ -93,7 +95,7 @@ test("the welcome guide starts at setup, presents the shortcuts, and supports al
     drag: async (id) => { assert.equal(id, undefined); requests.push("drag"); },
     dismiss: () => {
       requests.push("dismiss");
-      render({ phase: "paused" });
+      render({ phase: "paused", ui_language: document.documentElement.lang });
     },
   } });
   loadLocale(window, document);
@@ -117,8 +119,16 @@ test("the welcome guide starts at setup, presents the shortcuts, and supports al
   assert.equal(nodes.get("guide-accessibility").hidden, true);
   assert.equal(nodes.get("guide-progress").textContent, "1 of 2");
   assert.match(nodes.get("guide-settings-location").textContent, /notification area/);
+  const recording = nodes.get("guide-recording");
+  const recordingToggle = nodes.get("guide-recording-toggle");
+  assert.equal(recording.getAttribute("src"), "guide-setup-en.webp");
+  assert.equal(recordingToggle.textContent, "Play demo");
+  recordingToggle.dispatchEvent(new Event("click"));
+  assert.equal(recording.getAttribute("src"), "guide-setup-en.gif");
+  assert.equal(recordingToggle.textContent, "Stop demo");
 
   nodes.get("guide-next").dispatchEvent(new Event("click"));
+  assert.equal(recording.getAttribute("src"), "guide-setup-en.webp");
   assert.equal(nodes.get("guide-setup").hidden, true);
   assert.equal(nodes.get("guide-shortcuts").hidden, false);
   assert.equal(nodes.get("guide-next").hidden, true);
@@ -135,13 +145,20 @@ test("the welcome guide starts at setup, presents the shortcuts, and supports al
   assert.equal(nodes.get("guide-setup").hidden, false);
   assert.equal(nodes.get("guide-shortcuts").hidden, true);
   assert.equal(focused, nodes.get("guide-setup-title"));
+  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
+  recordingToggle.dispatchEvent(new Event("click"));
+  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.gif");
+  recordingToggle.dispatchEvent(new Event("click"));
+  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
 
   const titleBar = nodes.get("guide-drag");
   const drag = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
   titleBar.dispatchEvent(drag);
   assert.equal(drag.defaultPrevented, true);
+  recordingToggle.dispatchEvent(new Event("click"));
   nodes.get("guide-close").dispatchEvent(new Event("click"));
   assert.equal(guide.hidden, true);
+  assert.equal(recording.getAttribute("src"), "guide-setup-zh-CN.webp");
   titleBar.dispatchEvent(drag);
   render({ ...state, platform: "macos", shortcut: "Super+Alt+R" });
   assert.equal(nodes.get("guide-setup").hidden, false);
