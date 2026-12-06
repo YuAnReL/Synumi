@@ -24,6 +24,8 @@ When Synumi cannot read the focused input, copy the text with **⌘C** after lau
 
 The interface language, appearance, and shortcut can be changed in **General**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
+Under **General → Refinement → Refinement style**, select **Custom style**, enter instructions for wording and tone, then select **Save general settings**. Synumi keeps your saved instructions when you switch to a preset. The instructions accompany refinement requests while the custom style is active and also guide translation when enabled.
+
 The Accessibility row has separate **Open System Settings** and **Check again** actions and refreshes while Settings is open. Add the current Synumi from **Applications** if it is missing from the system list. If the system switch is on and Synumi still needs permission after an ad hoc update, remove the old entry and add the current app.
 
 If login startup is waiting for approval, choose **Open Login Items**, allow Synumi, then return to Settings to check the updated status.

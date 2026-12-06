@@ -28,6 +28,8 @@ In Windows Terminal, select the text, press the shortcut, and choose **Copy sugg
 
 Settings opens on **General**. **App** contains the interface theme, interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
+Under **Refinement style**, select **Custom style**, enter instructions for wording and tone, then select **Save general settings**. Your saved instructions are available when you select **Custom style** again after using a preset. The instructions accompany refinement requests while the custom style is active and also guide translation when enabled.
+
 Choose **Follow system**, **Light**, or **Dark** under **Interface theme**. Synumi saves the setting immediately and applies it to Settings, the tray menu, the shortcut guide and Review. **Follow system** updates the interface when the Windows app appearance changes. Existing profiles without a saved theme follow the system.
 
 Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.

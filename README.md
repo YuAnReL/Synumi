@@ -62,7 +62,9 @@ Under **Settings → General**, change the interface language and theme, customi
 
 Choose **Workplace friendly** under **Refinement style** and select **Save general settings** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 
-Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
+Choose **Custom style** under **Refinement style**, describe the wording and tone you want, then select **Save general settings**. For example, enter “Use short sentences and a calm, direct tone.” The instructions also guide the wording when language conversion is on. Synumi remembers the saved instructions when you switch styles.
+
+Synumi sends the text it is refining to your configured model provider, along with your style instructions when **Custom style** is selected. Edits you make in the suggestion popup stay on your computer.
 
 ## Architecture
 

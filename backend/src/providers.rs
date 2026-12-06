@@ -168,7 +168,11 @@ fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
     let model = &settings.model;
     let maximum = settings.max_tokens;
     let instructions = &draft.instructions;
-    let user = json!({"role":"user", "content": json!({"draft": draft.masked}).to_string()});
+    let mut content = json!({"draft": draft.masked});
+    if let Some(style) = &draft.custom_style {
+        content["custom_style"] = json!(style);
+    }
+    let user = json!({"role":"user", "content": content.to_string()});
     let schema = json!({"name":"word_refiner", "strict":true,"schema":refinement::schema()});
     let (path, mut payload) = match settings.provider.as_str() {
         "openai_chatgpt" | "openai_api" => {
@@ -854,6 +858,7 @@ mod tests {
                 serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
             assert_eq!(message["role"], "user");
             assert_eq!(wrapped["draft"], draft.masked);
+            assert!(wrapped.get("custom_style").is_none());
             assert!(!payload.to_string().contains("file.txt"));
             assert!(payload.get("tools").is_none());
             if path == "/responses" {
@@ -877,6 +882,44 @@ mod tests {
                     .as_deref(),
                 Some("I have \x60file.txt\x60.")
             );
+        }
+    }
+
+    #[test]
+    fn custom_style_is_sent_as_guidance_only_when_selected() {
+        let settings = Settings::parse(&json!({"provider":"openai_api","model":"synthetic"})).unwrap();
+        let source = "Please check `file.txt`.";
+        let style = "Use short sentences.\nUse a \"warm\" tone. 请保持直接。";
+        for selected in ["custom", "concise"] {
+            let draft = Refinement::prepare(
+                source,
+                &json!({
+                    "translate": true,
+                    "target_language": "zh-TW",
+                    "style": selected,
+                    "custom_style": style,
+                }),
+            )
+            .unwrap();
+            let (_, payload) = request(&settings, &draft);
+            let instructions = payload["instructions"].as_str().unwrap();
+            let content = payload["input"][0]["content"].as_str().unwrap();
+            let user: Value = serde_json::from_str(content).unwrap();
+            assert!(instructions.contains("Translate all ordinary prose into Traditional Chinese."));
+            assert!(!instructions.contains(style));
+            assert_eq!(user["draft"], draft.masked);
+            assert!(!content.contains("file.txt"));
+            if selected == "custom" {
+                assert!(instructions.contains("guidance for wording and tone only"));
+                assert_eq!(user["custom_style"], style);
+                assert!(draft.finish(json!({"refined_text":"請確認檔案。"})).is_none());
+                assert_eq!(
+                    draft.finish(json!({"refined_text":draft.masked})).as_deref(),
+                    Some(source)
+                );
+            } else {
+                assert!(user.get("custom_style").is_none());
+            }
         }
     }
 

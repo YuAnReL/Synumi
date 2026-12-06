@@ -5,6 +5,9 @@ const invoke = (action, value = null) => window.__TAURI__.core.invoke("settings_
 const { use: useLanguage, text, languages } = window.synumiLocale;
 const languagePicker = byId("interface-language");
 const themePicker = byId("interface-theme");
+const refinementStyle = byId("refine-style");
+const customStyle = byId("refine-custom-style");
+const invalidCustomStyle = "Enter a custom style of 1–1,000 characters.";
 for (const [code, name] of Object.entries(languages)) {
   const option = new Option(name, code);
   option.lang = code;
@@ -31,6 +34,7 @@ const errorKeys = new Map([
   ["This shortcut is unavailable. Choose another combination.", "shortcutUnavailable"],
   ["Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.", "shortcutInvalid"],
   ["Invalid refinement preferences.", "refinementInvalid"],
+  [invalidCustomStyle, "customStyleInvalid"],
   ["Sign-in cancelled.", "signInCancelled"],
   ["The selected ChatGPT model is unavailable to this connection.", "accountModelUnavailable"],
   ["Could not read or change Windows startup settings.", "startupFailed"],
@@ -421,6 +425,14 @@ shortcutButton.addEventListener("keydown", (event) => {
   recordShortcut([...modifiers, key].join("+"));
 });
 
+function renderCustomStyle() {
+  const active = refinementStyle.value === "custom";
+  byId("custom-style-row").hidden = !active;
+  customStyle.disabled = !active;
+}
+
+refinementStyle.addEventListener("change", renderCustomStyle);
+
 function renderGeneral(value) {
   general = value;
   shortcutDraft = value.shortcut;
@@ -430,7 +442,9 @@ function renderGeneral(value) {
   byId("refine-translate").checked = value.refinement.translate;
   byId("refine-language").value = value.refinement.target_language;
   byId("refine-language").disabled = !value.refinement.translate;
-  byId("refine-style").value = value.refinement.style;
+  refinementStyle.value = value.refinement.style;
+  customStyle.value = value.refinement.custom_style ?? "";
+  renderCustomStyle();
   setMessage("config-status", value.registered ? "" : "shortcutUnavailable");
 }
 
@@ -586,12 +600,23 @@ form.addEventListener("submit", async (event) => {
   try {
     if (onModel) await saveProvider();
     else {
-      renderGeneral(await invoke("general_save", { shortcut: shortcutDraft,
-        refinement: { translate: byId("refine-translate").checked, target_language: byId("refine-language").value,
-          style: byId("refine-style").value } }));
+      const refinement = {
+        translate: byId("refine-translate").checked,
+        target_language: byId("refine-language").value,
+        style: refinementStyle.value,
+      };
+      if (refinement.style === "custom") refinement.custom_style = customStyle.value;
+      else if (general.refinement.custom_style) refinement.custom_style = general.refinement.custom_style;
+      renderGeneral(await invoke("general_save", { shortcut: shortcutDraft, refinement }));
       setMessage(status, "generalSaved");
     }
-  } catch (error) { setError(status, error); }
+  } catch (error) {
+    setError(status, error);
+    if (error === invalidCustomStyle) {
+      panel.inert = false;
+      customStyle.focus();
+    }
+  }
   finally { saving = false; panel.inert = false; showTab(tab); }
 });
 

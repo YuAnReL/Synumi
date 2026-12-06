@@ -58,7 +58,7 @@
 :root[data-maximized] .settings-card { border-radius: 0; }
 .muted { color: var(--muted-text); font-size: 12px; line-height: 1.45; margin: 4px 0 0; overflow-wrap: anywhere; }
 input, select { font: inherit; }
-input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-outline); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-outline); outline-offset: 2px; }
 .quiet { color: var(--muted-text); background: transparent; }
 .quiet:enabled:hover { background: var(--quiet-hover); }
 .secondary { color: var(--settings-accent); background: var(--secondary-surface); border-color: var(--secondary-border); font-weight: 600; }
@@ -74,7 +74,7 @@ input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px 
   font-weight: 650;
 }
 .primary:enabled:hover { background: var(--primary-hover); }
-input:not([type="checkbox"], [type="radio"]), select, #refinement-shortcut {
+input:not([type="checkbox"], [type="radio"]), select, textarea, #refinement-shortcut {
   min-width: 0;
   width: 100%;
   min-height: 34px;
@@ -85,7 +85,8 @@ input:not([type="checkbox"], [type="radio"]), select, #refinement-shortcut {
   padding: 6px 9px;
 }
 input[readonly], select:disabled { color: var(--muted-text); background: var(--readonly-surface); }
-input::placeholder { color: var(--muted-text); }
+input::placeholder, textarea::placeholder { color: var(--muted-text); }
+#refine-custom-style { display: block; resize: vertical; }
 #configuration { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .settings-tabs, #settings-content, .settings-footer { padding-inline: var(--settings-inset); }
 .settings-tabs {

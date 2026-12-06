@@ -517,7 +517,7 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, savedRefinement, accountAction, macAction } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -562,7 +562,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
 
   let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
     ui_theme: savedTheme, platform: macAction ? "macos" : "windows",
-    refinement: { translate: false, target_language: "en", style: "preserve" } };
+    refinement: savedRefinement ?? { translate: false, target_language: "en", style: "preserve" } };
   let model = { default_chatgpt_model: "default-model",
     ...(savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } }) };
   const window = new EventTarget();
@@ -570,6 +570,9 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     requests.push({ action, value });
     if (action === "general_save") {
       if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
+      if (value.refinement.style === "custom" && !value.refinement.custom_style?.trim()) {
+        throw "Enter a custom style of 1–1,000 characters.";
+      }
       general = { ...general, ...value };
       return general;
     }
@@ -1052,6 +1055,58 @@ test("General offers and saves the workplace-friendly refinement style", async (
     translate: false, target_language: "en", style: "workplace_friendly",
   });
   assert.equal(style.value, "workplace_friendly");
+});
+
+test("General saves custom style instructions and restores them after using a preset", async () => {
+  const html = rendererSource("settings.html");
+  assert.match(html, /<option value="custom" data-i18n="customStyle">/);
+  assert.match(html, /<textarea id="refine-custom-style"[^>]*data-i18n-placeholder="customStyleExample"/);
+  const { byId, requests, focused, settle, submit } = settingsFixture();
+  const style = byId("refine-style");
+  const row = byId("custom-style-row");
+  const instructions = byId("refine-custom-style");
+  const select = (value) => {
+    style.value = value;
+    style.dispatchEvent(new Event("change"));
+  };
+  await settle();
+  assert.equal(row.hidden, true);
+  assert.equal(instructions.disabled, true);
+
+  select("custom");
+  assert.equal(row.hidden, false);
+  assert.equal(instructions.disabled, false);
+  submit();
+  await settle();
+  assert.equal(byId("config-status").dataset.i18n, "customStyleInvalid");
+  assert.equal(focused(), instructions);
+
+  const guidance = "Use short sentences.\n语气平和直接。";
+  instructions.value = guidance;
+  byId("refine-translate").checked = true;
+  byId("refine-language").value = "zh-TW";
+  submit();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1).value.refinement)), {
+    translate: true, target_language: "zh-TW", style: "custom", custom_style: guidance,
+  });
+  assert.equal(byId("config-status").dataset.i18n, "generalSaved");
+
+  select("friendly");
+  assert.equal(row.hidden, true);
+  submit();
+  await settle();
+  const savedRefinement = requests.at(-1).value.refinement;
+  assert.equal(savedRefinement.style, "friendly");
+  assert.equal(savedRefinement.custom_style, guidance);
+
+  const reopened = settingsFixture({ savedRefinement });
+  await reopened.settle();
+  assert.equal(reopened.byId("custom-style-row").hidden, true);
+  reopened.byId("refine-style").value = "custom";
+  reopened.byId("refine-style").dispatchEvent(new Event("change"));
+  assert.equal(reopened.byId("custom-style-row").hidden, false);
+  assert.equal(reopened.byId("refine-custom-style").value, guidance);
 });
 
 test("setting the interface language saves immediately without applying pending refinement or shortcut changes", async () => {

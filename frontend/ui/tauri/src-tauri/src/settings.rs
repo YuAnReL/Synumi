@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use synumi_refinement::normalize_custom_style;
 use tauri::{AppHandle, Manager, Theme, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tokio::sync::Notify;
@@ -55,7 +56,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
         .map(|(_, label)| label)
         .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
-    let refinement = refinement(&existing["refinement"]).unwrap_or_else(|| {
+    let refinement = refinement(&existing["refinement"]).unwrap_or_else(|_| {
         json!({
             "translate":false,"target_language":"en","style":"preserve"
         })
@@ -202,20 +203,36 @@ fn shortcut(value: &str) -> Option<(Shortcut, String)> {
     Some((parsed, label))
 }
 
-fn refinement(options: &Value) -> Option<Value> {
-    let translate = options["translate"].as_bool()?;
-    let language = options["target_language"].as_str()?;
-    let style = options["style"].as_str()?;
+fn refinement(options: &Value) -> Result<Value, &'static str> {
+    const INVALID: &str = "Invalid refinement preferences.";
+    const INVALID_CUSTOM: &str = "Enter a custom style of 1–1,000 characters.";
+    let translate = options["translate"].as_bool().ok_or(INVALID)?;
+    let language = options["target_language"].as_str().ok_or(INVALID)?;
+    let style = options["style"].as_str().ok_or(INVALID)?;
     if !matches!(
         language,
         "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "fr" | "de" | "pt" | "it" | "ru" | "ar"
     ) || !matches!(
         style,
-        "preserve" | "concise" | "professional" | "friendly" | "workplace_friendly" | "technical"
+        "preserve" | "concise" | "professional" | "friendly" | "workplace_friendly" | "technical" | "custom"
     ) {
-        return None;
+        return Err(INVALID);
     }
-    Some(json!({"translate":translate,"target_language":language,"style":style}))
+    let custom_style = match options.get("custom_style") {
+        Some(value) => value
+            .as_str()
+            .and_then(normalize_custom_style)
+            .ok_or(INVALID_CUSTOM)?,
+        None => "",
+    };
+    if style == "custom" && custom_style.is_empty() {
+        return Err(INVALID_CUSTOM);
+    }
+    let mut options = json!({"translate":translate,"target_language":language,"style":style});
+    if !custom_style.is_empty() {
+        options["custom_style"] = json!(custom_style);
+    }
+    Ok(options)
 }
 
 impl Settings {
@@ -326,7 +343,7 @@ impl Settings {
             .as_str()
             .and_then(shortcut)
             .ok_or("Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.")?;
-        let options = refinement(&value["refinement"]).ok_or("Invalid refinement preferences.")?;
+        let options = refinement(&value["refinement"])?;
         let (old, language, theme) = {
             let preferences = self.preferences.lock().unwrap();
             (
@@ -464,7 +481,27 @@ mod tests {
         let options = json!({"translate":true,"target_language":"ja","style":"workplace_friendly"});
         let saved: Value =
             serde_json::from_slice(&encode(DEFAULT_SHORTCUT, &options, "en", "system")).unwrap();
-        assert_eq!(refinement(&saved["refinement"]), Some(options));
+        assert_eq!(refinement(&saved["refinement"]), Ok(options));
+    }
+
+    #[test]
+    fn custom_style_preferences_round_trip_when_active_or_inactive() {
+        let mut options = json!({
+            "translate":true,"target_language":"ja","style":"custom",
+            "custom_style":"  Use short sentences.\nKeep the wording direct.\n"
+        });
+        let normalized = refinement(&options).unwrap();
+        assert_eq!(normalized["custom_style"], "Use short sentences.\nKeep the wording direct.");
+        options = normalized;
+        for style in ["custom", "friendly"] {
+            options["style"] = json!(style);
+            let saved: Value =
+                serde_json::from_slice(&encode(DEFAULT_SHORTCUT, &options, "en", "system")).unwrap();
+            assert_eq!(refinement(&saved["refinement"]), Ok(options.clone()));
+        }
+        options["style"] = json!("custom");
+        options["custom_style"] = json!(" \n ");
+        assert_eq!(refinement(&options), Err("Enter a custom style of 1–1,000 characters."));
     }
 
     #[tokio::test(flavor = "current_thread")]
