@@ -83,4 +83,4 @@ Tauri 在主程式中處理潤飾請求。模型只會收到本次草稿和編�
 
 ## 授權條款
 
-Synumi 採用 [Apache License 2.0](LICENSE)，署名資訊請見 [NOTICE](NOTICE)。
+Synumi 原始碼採用 [Apache License 2.0](LICENSE)。圖示和其他美術資源的著作權及 fork 建置時的替換要求請見[英文版權聲明](NOTICE)。

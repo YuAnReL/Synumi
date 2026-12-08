@@ -58,6 +58,8 @@ To preview the guide every time you open Synumi, add `--debug-guide` to a Window
 
 ## Build and package
 
+Before building a fork, follow the [artwork replacement instructions](renderer/ARTWORK.md). The build uses `renderer/synumi.png` to generate the Windows executable icon and display the Synumi icon in the tray and app windows.
+
 The portable executable embeds the refinement engine and the Windows focused-input connector and uses the system WebView2 Runtime. [Microsoft WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
 For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:

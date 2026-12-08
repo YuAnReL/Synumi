@@ -32,6 +32,8 @@ If login startup is waiting for approval, choose **Open Login Items**, allow Syn
 
 ## Build and package
 
+Before building a fork, follow the [artwork replacement instructions](renderer/ARTWORK.md). The build uses `renderer/synumi.png` to generate the macOS app icon and display the Synumi icon in the menu bar and app windows.
+
 The local deployment record covers the development-signed test package, installation, and rollback. [macOS deployment record](../../../docs/2026-11-29-macos-deployment.md)
 
 Run on an Apple Silicon Mac with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#macos). From the repository root:

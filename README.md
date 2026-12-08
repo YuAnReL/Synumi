@@ -79,8 +79,10 @@ Tauri handles refinement in the main executable. Each model request contains the
 
 ## Build and test from source
 
+Before building a fork, follow the [artwork replacement instructions](frontend/ui/tauri/renderer/ARTWORK.md).
+
 [Windows build and test guide](frontend/ui/tauri/README.md#build-and-package) · [macOS build and test guide](frontend/ui/tauri/README.macos.md#build-and-package)
 
 ## License
 
-Synumi is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+The Synumi source code is licensed under the [Apache License 2.0](LICENSE). The Synumi icons and other artwork are copyright 2026 YuAnReL. All rights reserved. See the [artwork copyright notice](NOTICE).

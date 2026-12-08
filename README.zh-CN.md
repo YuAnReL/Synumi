@@ -83,4 +83,4 @@ Tauri 在主程序中处理润色请求。模型只收到本次草稿和编辑�
 
 ## 许可证
 
-Synumi 采用 [Apache License 2.0](LICENSE)，署名信息见 [NOTICE](NOTICE)。
+Synumi 源代码采用 [Apache License 2.0](LICENSE)。图标和其他美术资源的版权及 fork 构建时的替换要求见[英文版权声明](NOTICE)。
