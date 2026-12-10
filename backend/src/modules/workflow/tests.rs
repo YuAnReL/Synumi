@@ -1,4 +1,5 @@
 use super::*;
+use crate::Settings;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -275,6 +276,100 @@ async fn preview_can_use_workspace_and_blocks_network_until_real_execution() {
     assert_eq!(result.unwrap().text.as_deref(), Some("ok"));
     assert_eq!(actions[0].status, "executed");
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn program_file_access_stays_in_workspace_in_both_modes() {
+    let fixture = Workspace::new();
+    let workspace = fixture.0.join("run");
+    fs::create_dir(&workspace).unwrap();
+    let adjacent = fixture.0.join("adjacent.txt");
+    fs::write(&adjacent, "original").unwrap();
+    fs::hard_link(&adjacent, workspace.join("linked.txt")).unwrap();
+    let outside = adjacent.to_str().unwrap();
+
+    for real_actions in [false, true] {
+        let script = r#"
+            function run(input) {
+                synumi.writeText("notes.txt", "inside");
+                synumi.writeBase64("bytes.txt", "Ynl0ZXM=");
+                return {text: synumi.readText(input.text) + ":" + synumi.readBase64("bytes.txt")};
+            }
+        "#;
+        let (result, actions) = program::run(
+            script.into(),
+            Data::text(workspace.join("notes.txt").to_str().unwrap().into()),
+            Default::default(),
+            workspace.clone(),
+            real_actions,
+        )
+        .await;
+        assert_eq!(result.unwrap().text.as_deref(), Some("inside:Ynl0ZXM="));
+        assert!(actions.iter().all(|action| action.status == "executed"));
+
+        for path in [outside, "../adjacent.txt", "linked.txt"] {
+            for operation in ["readText", "readBase64", "writeText", "writeBase64"] {
+                let script = format!(
+                    "function run(input) {{ synumi.{operation}(input.text, 'YQ=='); return {{text: 'done'}}; }}"
+                );
+                let (result, actions) = program::run(
+                    script,
+                    Data::text(path.into()),
+                    Default::default(),
+                    workspace.clone(),
+                    real_actions,
+                )
+                .await;
+                assert!(result.is_err(), "{operation} on {path}");
+                assert_eq!(actions[0].status, "failed");
+            }
+        }
+        assert_eq!(fs::read_to_string(&adjacent).unwrap(), "original");
+    }
+}
+
+#[test]
+fn model_media_must_be_in_the_run_workspace() {
+    let fixture = Workspace::new();
+    let workspace = fixture.0.join("run");
+    fs::create_dir(&workspace).unwrap();
+    let png = b"\x89PNG\r\n\x1a\n";
+    let adjacent = fixture.0.join("adjacent.png");
+    fs::write(&adjacent, png).unwrap();
+    fs::write(workspace.join("input.png"), png).unwrap();
+
+    let modalities = [Modality::Image];
+    let media = |path: &str| Data {
+        vision: Some(Media { path: path.into() }),
+        ..Data::default()
+    };
+    assert!(matches!(
+        super::media::for_model(
+            &workspace,
+            &media(adjacent.to_str().unwrap()),
+            &modalities,
+            &modalities
+        ),
+        Err("workflowInvalidMedia")
+    ));
+    let (_, attachments) =
+        super::media::for_model(&workspace, &media("input.png"), &modalities, &modalities).unwrap();
+    assert_eq!(attachments.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_file_operations_reject_an_external_symbolic_link() {
+    let fixture = Workspace::new();
+    let workspace = fixture.0.join("run");
+    fs::create_dir(&workspace).unwrap();
+    let adjacent = fixture.0.join("adjacent.txt");
+    fs::write(&adjacent, "original").unwrap();
+    std::os::unix::fs::symlink(&adjacent, workspace.join("linked.txt")).unwrap();
+    let workspace = super::workspace::Workspace::open(&workspace).unwrap();
+    assert!(workspace.read("linked.txt", 1024).is_err());
+    assert!(workspace.write("linked.txt", b"changed").is_err());
+    assert_eq!(fs::read_to_string(adjacent).unwrap(), "original");
 }
 
 #[test]

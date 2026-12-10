@@ -1,0 +1,16 @@
+---
+name: synumi-workflow
+description: Create or revise importable Synumi .synumi workflows from a user's request. Use when authoring Synumi v0.2.0 workflow graphs, JavaScript steps, branches, adjustable parameters, or a revision of an exported Synumi workflow.
+---
+
+# Author a Synumi workflow
+
+Read [the Synumi workflow format](references/workflow-format.md) before writing the graph. Use the user's language for names, prompts, parameter labels, and delivery notes.
+
+1. Establish where each run gets its input, which fixed steps it follows, and how the result reaches the user. Ask about an ambiguity only when an assumption would change the workflow materially. Default to the selected or focused text and a visible result when the request leaves those choices open.
+2. Put deterministic work such as filtering, data conversion, and formatting in JavaScript. Use an LLM for interpretation or writing. Put decisions in Branch nodes with explicit conditions and a default path. Expose values the user will vary between runs as workflow parameters. When revising, preserve unaffected node IDs, scripts, and parameter values.
+3. Write UTF-8 `workflow.json` and each referenced `scripts/<name>.js` into a draft directory. For an existing `.synumi` export, inspect its graph, scripts, and dependency lock before revising. [The checklist example](assets/checklist/workflow.json) uses standalone JavaScript. [The statistics example](assets/statistics/workflow.json) uses a locked npm ES-module package.
+4. Build the importable package with `python scripts/package_workflow.py <draft-dir> <output.synumi>` from the skill folder. Use `python3` if that is the Python command on the host. The helper checks the bundle and referenced files without running them. If you cannot create the archive, provide the named source files and the packaging command.
+5. When Synumi is available, import the draft and prepare its dependencies, then test with representative input and a sample for each relevant branch. Check that the selected model accepts the declared modalities before trying a media workflow. Describe any checks that still need the app, a model, or a real input.
+
+Deliver the `.synumi` file with a brief description of its inputs, editable parameters, and output. In Synumi, open **Settings → Workflows → Import**, choose the package, and use **Test draft**. The user chooses the shortcut and clicks **Freeze workflow** when satisfied. A package carries the graph, scripts, and parameter values. Configure the provider, shortcut, and any local input file in Synumi.

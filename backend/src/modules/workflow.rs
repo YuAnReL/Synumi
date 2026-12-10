@@ -1,18 +1,25 @@
 pub mod bundle;
 mod definition;
+mod dependencies;
 mod executor;
 mod media;
+mod module_loader;
 mod parameters;
 mod polish;
 mod program;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 pub use definition::*;
-pub use executor::{check_model, execute, Model, Report, Run};
+pub use dependencies::{
+    prepare_dependencies, prepared_dependencies, Dependencies, PreparedDependencies,
+};
+pub use executor::{check_model, execute, execute_prepared, Model, Report, Run};
 pub use media::{capabilities, file as file_input, read_bounded, sample as sample_input, Sample};
 pub use parameters::{Parameter, Parameters};
 pub use polish::default_polish;
+pub use workspace::read_workspace_file;
 
 use crate::{providers::StructuredRequest, Client, Error, Settings};
 use serde::{Deserialize, Serialize};

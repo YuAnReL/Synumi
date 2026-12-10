@@ -6,11 +6,16 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
+cap-fs-ext = "4.0.3"
+cap-std = "4.0.3"
+flate2 = "1"
+node-semver = "2.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "native-tls", "system-proxy"] }
-rquickjs = "0.12"
+rquickjs = { version = "0.12", features = ["loader"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+tar = { version = "0.4.46", default-features = false }
 tokio = { version = "1", features = ["rt", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

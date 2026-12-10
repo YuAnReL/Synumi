@@ -1,0 +1,6 @@
+{
+  "name": "synumi-statistics",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {"d3-array":"3.2.4"}
+}

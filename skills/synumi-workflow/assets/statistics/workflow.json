@@ -1,0 +1,11 @@
+{
+  "version": 4,
+  "name": "Summarize numbers",
+  "nodes": [
+    {"id":"input","name":"Read numbers","type":"input","source":"focused_text","modalities":["text"]},
+    {"id":"stats","name":"Calculate statistics","type":"program","script":"scripts/statistics.js"},
+    {"id":"output","name":"Show statistics","type":"output","action":"show"}
+  ],
+  "routes": [{"from":"input","to":"stats"},{"from":"stats","to":"output"}],
+  "wires": [{"from":"input","to":"stats","field":"text"},{"from":"stats","to":"output","field":"text"}]
+}

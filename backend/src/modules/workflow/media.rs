@@ -2,16 +2,12 @@ use super::{Data, Media, Modality};
 use crate::{providers::MediaPart, Settings};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
-use std::{
-    fs,
-    io::{self, Read},
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
 
 const MAX_MEDIA: usize = 16 * 1024 * 1024;
 const MAX_TEXT: usize = super::MAX_TEXT;
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sample {
     pub text: Option<String>,
@@ -19,21 +15,12 @@ pub struct Sample {
     pub vision: Option<String>,
 }
 
-pub fn resolve(workspace: &Path, path: &str) -> PathBuf {
-    workspace.join(path)
-}
-
 pub fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("expected a regular file"));
     }
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Err(io::Error::other("file exceeds the size limit"));
-    }
-    Ok(bytes)
+    super::workspace::read_limited(file, limit)
 }
 
 fn media_type(bytes: &[u8]) -> Option<(Modality, &'static str, &'static str)> {
@@ -214,11 +201,9 @@ pub(crate) fn for_model(
         if !requested.iter().any(|kind| kind.field() == field) {
             continue;
         }
-        let path = resolve(
-            workspace,
-            &file.as_ref().ok_or("workflowMissingField")?.path,
-        );
-        let bytes = read_bounded(&path, MAX_MEDIA).map_err(|_| "workflowInvalidMedia")?;
+        let path = &file.as_ref().ok_or("workflowMissingField")?.path;
+        let bytes = super::read_workspace_file(workspace, path, MAX_MEDIA)
+            .map_err(|_| "workflowInvalidMedia")?;
         let (kind, mime, _) = media_type(&bytes).ok_or("workflowInvalidMedia")?;
         if kind.field() != field || !requested.contains(&kind) || !supported.contains(&kind) {
             return Err("workflowModelModality");

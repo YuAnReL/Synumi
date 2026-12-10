@@ -104,12 +104,35 @@ pub async fn execute(
     model: Option<Model<'_>>,
     real_actions: bool,
 ) -> Run {
+    execute_prepared(workflow, input, workspace, model, real_actions, None).await
+}
+
+pub async fn execute_prepared(
+    workflow: &Workflow,
+    input: Data,
+    workspace: &Path,
+    model: Option<Model<'_>>,
+    real_actions: bool,
+    prepared: Option<super::PreparedDependencies>,
+) -> Run {
     if let Err(error) = workflow.validate() {
         return Run::input_error(workflow, error);
     }
     if !input.validate() {
         return Run::input_error(workflow, "workflowSampleRequired");
     }
+    let modules = match (&workflow.dependencies, prepared) {
+        (None, None) => None,
+        (Some(dependencies), Some(prepared))
+            if dependencies.lock.as_ref() == Some(&prepared.lock) =>
+        {
+            Some(super::module_loader::ModuleSources::new(
+                workflow.scripts.clone(),
+                prepared,
+            ))
+        }
+        _ => return Run::input_error(workflow, "workflowDependenciesNotPrepared"),
+    };
     let Some(mut node) = workflow
         .nodes
         .iter()
@@ -153,12 +176,19 @@ pub async fn execute(
                         .scripts
                         .get(script)
                         .ok_or("workflowInvalidScript")?;
-                    let (result, actions) = program::run(
+                    let entry = modules.as_ref().map(|modules| {
+                        (
+                            modules.clone(),
+                            super::module_loader::ModuleSources::entry(script),
+                        )
+                    });
+                    let (result, actions) = program::run_script(
                         source.clone(),
                         incoming,
                         parameters.clone(),
                         workspace.to_path_buf(),
                         real_actions,
+                        entry,
                     )
                     .await;
                     step.actions = actions;

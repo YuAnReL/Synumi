@@ -1,11 +1,10 @@
-use super::{media, Data};
+use super::{module_loader::ModuleSources, workspace::Workspace, Data};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rquickjs::{function::Func, Context, Ctx, Exception, Object, Runtime};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -40,7 +39,7 @@ impl Default for Request {
 
 #[derive(Clone)]
 struct Host {
-    workspace: PathBuf,
+    workspace: Rc<Workspace>,
     real_actions: bool,
     deadline: Instant,
     actions: Rc<RefCell<Vec<Action>>>,
@@ -71,8 +70,10 @@ impl Host {
 
     fn read(&self, operation: &'static str, path: &str) -> Result<Vec<u8>, String> {
         self.remaining()?;
-        let resolved = media::resolve(&self.workspace, path);
-        let result = media::read_bounded(&resolved, FILE_LIMIT).map_err(|error| error.to_string());
+        let result = self
+            .workspace
+            .read(path, FILE_LIMIT)
+            .map_err(|error| error.to_string());
         self.record(
             operation,
             path,
@@ -83,15 +84,13 @@ impl Host {
 
     fn write(&self, operation: &'static str, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.remaining()?;
-        let resolved = media::resolve(&self.workspace, path);
-        if !self.real_actions && !within_workspace(&self.workspace, &resolved) {
-            self.record(operation, path, "preview");
-            return Err("Writing outside the workspace requires real actions in this trial".into());
-        }
         if bytes.len() > FILE_LIMIT {
             return Err("File exceeds the size limit".into());
         }
-        let result = fs::write(&resolved, bytes).map_err(|error| error.to_string());
+        let result = self
+            .workspace
+            .write(path, bytes)
+            .map_err(|error| error.to_string());
         self.record(
             operation,
             path,
@@ -156,30 +155,26 @@ impl Host {
     }
 }
 
-fn within_workspace(workspace: &Path, path: &Path) -> bool {
-    let Ok(root) = workspace.canonicalize() else {
-        return false;
-    };
-    match path.canonicalize() {
-        Ok(existing) => existing.starts_with(&root),
-        Err(_) => {
-            path.symlink_metadata().is_err()
-                && path
-                    .parent()
-                    .and_then(|parent| parent.canonicalize().ok())
-                    .is_some_and(|parent| parent.starts_with(root))
-        }
-    }
-}
-
 type ProgramResult = (Result<Data, String>, Vec<Action>);
 
+#[cfg(test)]
 pub async fn run(
     source: String,
     input: Data,
     parameters: super::parameters::ParameterValues,
     workspace: PathBuf,
     real_actions: bool,
+) -> ProgramResult {
+    run_script(source, input, parameters, workspace, real_actions, None).await
+}
+
+pub(super) async fn run_script(
+    source: String,
+    input: Data,
+    parameters: super::parameters::ParameterValues,
+    workspace: PathBuf,
+    real_actions: bool,
+    module: Option<(ModuleSources, String)>,
 ) -> ProgramResult {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
@@ -194,6 +189,15 @@ pub async fn run(
     let stop = Stop(Arc::new(AtomicBool::new(false)));
     let cancelled = stop.0.clone();
     tokio::task::spawn_blocking(move || {
+        let workspace = match Workspace::open(&workspace) {
+            Ok(workspace) => Rc::new(workspace),
+            Err(error) => {
+                return (
+                    Err(format!("Could not open the run workspace: {error}")),
+                    Vec::new(),
+                )
+            }
+        };
         let actions = Rc::new(RefCell::new(Vec::new()));
         let host = Host {
             workspace,
@@ -202,7 +206,7 @@ pub async fn run(
             cancelled,
             deadline: Instant::now() + Duration::from_secs(15),
         };
-        let output = execute(&source, &input, &parameters, host);
+        let output = execute(&source, &input, &parameters, host, module);
         let actions = actions.take();
         (output, actions)
     })
@@ -215,10 +219,15 @@ fn execute(
     input: &Data,
     parameters: &super::parameters::ParameterValues,
     host: Host,
+    module: Option<(ModuleSources, String)>,
 ) -> Result<Data, String> {
     let runtime = Runtime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
+    let entry = module.map(|(sources, entry)| {
+        runtime.set_loader(sources.clone(), sources);
+        entry
+    });
     let deadline = host.deadline;
     let cancelled = host.cancelled.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || {
@@ -234,8 +243,28 @@ fn execute(
                 .set("__synumiInput", ctx.json_parse(input.as_bytes())?)?;
             ctx.globals()
                 .set("__synumiParameters", ctx.json_parse(parameters.as_bytes())?)?;
-            ctx.eval::<(), _>(source)?;
-            ctx.eval::<String, _>("JSON.stringify(run(__synumiInput, __synumiParameters))")
+            if let Some(entry) = &entry {
+                use rquickjs::{Function, Module, Value};
+                let module = Module::declare(ctx.clone(), entry.as_str(), source)?;
+                let (module, evaluated) = module.eval()?;
+                evaluated.result::<()>().ok_or_else(|| {
+                    rquickjs::Error::new_loading_message(
+                        entry,
+                        "Async module initialization is unsupported",
+                    )
+                })??;
+                let run: Function = module.get("run")?;
+                let data: Value = ctx.globals().get("__synumiInput")?;
+                let parameters: Value = ctx.globals().get("__synumiParameters")?;
+                let result: Value = run.call((data, parameters))?;
+                let encode: Function = ctx.eval(
+                    "value => { if (typeof value?.then === 'function') throw new TypeError('run must return synchronously'); return JSON.stringify(value); }",
+                )?;
+                encode.call((result,))
+            } else {
+                ctx.eval::<(), _>(source)?;
+                ctx.eval::<String, _>("JSON.stringify(run(__synumiInput, __synumiParameters))")
+            }
         };
         let json = invoke().map_err(|error| {
             if error.is_exception() {
@@ -259,7 +288,10 @@ fn execute(
 
 fn install<'js>(ctx: &Ctx<'js>, host: Host) -> rquickjs::Result<()> {
     let api = Object::new(ctx.clone())?;
-    api.set("workspace", host.workspace.to_string_lossy().to_string())?;
+    api.set(
+        "workspace",
+        host.workspace.path().to_string_lossy().to_string(),
+    )?;
     let read = host.clone();
     api.set(
         "readText",

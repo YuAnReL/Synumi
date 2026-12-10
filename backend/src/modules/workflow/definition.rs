@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const VERSION: u8 = 3;
+pub const DEPENDENCY_VERSION: u8 = 4;
 pub const MAX_TEXT: usize = 128 * 1024;
 pub const MAX_SCRIPT: usize = 64 * 1024;
 pub const MAX_NODES: usize = 64;
@@ -228,6 +229,8 @@ pub struct Workflow {
     pub parameters: Parameters,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scripts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<super::Dependencies>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +252,8 @@ struct Graph {
     scripts: BTreeMap<String, String>,
     #[serde(default)]
     parameters: Parameters,
+    #[serde(default)]
+    dependencies: Option<super::Dependencies>,
 }
 
 #[derive(Deserialize)]
@@ -295,7 +300,9 @@ impl TryFrom<ReadableWorkflow> for Workflow {
 
     fn try_from(value: ReadableWorkflow) -> Result<Self, Self::Error> {
         match value {
-            ReadableWorkflow::Graph(graph) if graph.version == VERSION => {
+            ReadableWorkflow::Graph(graph)
+                if matches!(graph.version, VERSION | DEPENDENCY_VERSION) =>
+            {
                 let mut workflow = Self {
                     version: graph.version,
                     name: graph.name,
@@ -304,6 +311,7 @@ impl TryFrom<ReadableWorkflow> for Workflow {
                     wires: graph.wires,
                     scripts: graph.scripts,
                     parameters: graph.parameters,
+                    dependencies: graph.dependencies,
                 };
                 let mut legacy = Vec::new();
                 for node in graph.nodes {
@@ -313,6 +321,9 @@ impl TryFrom<ReadableWorkflow> for Workflow {
                     }
                 }
                 let expose = legacy.len() == 1 && workflow.parameters.is_empty();
+                if workflow.version == DEPENDENCY_VERSION && !legacy.is_empty() {
+                    return Err("workflowInvalidVersion");
+                }
                 for node in legacy {
                     let LegacyNodeKind::TextEditing { options } = node.kind;
                     super::polish::upgrade_step(
@@ -335,7 +346,9 @@ impl Workflow {
     pub(super) fn read_definition(bytes: &[u8]) -> Result<Self, &'static str> {
         let definition: ReadableWorkflow =
             serde_json::from_slice(bytes).map_err(|_| "workflowReadFailed")?;
-        if matches!(&definition, ReadableWorkflow::Graph(graph) if !graph.scripts.is_empty()) {
+        if matches!(&definition, ReadableWorkflow::Graph(graph)
+            if !graph.scripts.is_empty() || graph.dependencies.is_some())
+        {
             return Err("workflowReadFailed");
         }
         definition.try_into()
@@ -419,6 +432,7 @@ impl Workflow {
             wires,
             parameters: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            dependencies: None,
         })
     }
 
@@ -443,16 +457,36 @@ impl Workflow {
         })
     }
 
-    pub fn without_scripts(&self) -> Self {
+    pub(super) fn without_assets(&self) -> Self {
         Self {
             scripts: BTreeMap::new(),
+            dependencies: None,
             ..self.clone()
         }
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
         self.validate_graph()?;
+        match (&self.dependencies, self.version) {
+            (None, VERSION) => {}
+            (Some(dependencies), DEPENDENCY_VERSION) if self.script_paths().next().is_some() => {
+                dependencies
+                    .check()
+                    .map_err(|_| "workflowDependenciesInvalid")?;
+            }
+            _ => return Err("workflowDependenciesInvalid"),
+        }
         let paths: HashSet<_> = self.script_paths().collect();
+        if self.version == DEPENDENCY_VERSION
+            && paths
+                .iter()
+                .map(|path| path.to_ascii_lowercase())
+                .collect::<HashSet<_>>()
+                .len()
+                != paths.len()
+        {
+            return Err("workflowInvalidScript");
+        }
         if paths.len() != self.scripts.len()
             || paths.iter().any(|path| {
                 self.scripts
@@ -466,7 +500,7 @@ impl Workflow {
     }
 
     pub fn validate_graph(&self) -> Result<(), &'static str> {
-        if self.version != VERSION {
+        if !matches!(self.version, VERSION | DEPENDENCY_VERSION) {
             return Err("workflowInvalidVersion");
         }
         if !valid_name(&self.name) {

@@ -1,0 +1,47 @@
+{
+  "version": 3,
+  "name": "Format a checklist",
+  "parameters": {
+    "format": {
+      "type": "choice",
+      "label": "List style",
+      "default": "bullets",
+      "choices": [
+        {"value": "bullets", "label": "Bulleted"},
+        {"value": "numbered", "label": "Numbered"}
+      ]
+    },
+    "max_items": {
+      "type": "number",
+      "label": "Maximum items",
+      "description": "Use a whole number from 1 to 50.",
+      "default": 5
+    }
+  },
+  "nodes": [
+    {"id": "input", "name": "Read text", "type": "input", "source": "focused_text", "modalities": ["text"]},
+    {
+      "id": "check",
+      "name": "Is the text blank?",
+      "type": "branch",
+      "cases": [{"when": {"op": "empty_text"}, "exit": "blank"}],
+      "default": "format"
+    },
+    {"id": "format", "name": "Format list", "type": "program", "script": "scripts/format.js"},
+    {"id": "empty", "name": "Explain empty input", "type": "program", "script": "scripts/empty.js"},
+    {"id": "output", "name": "Show list", "type": "output", "action": "show"}
+  ],
+  "routes": [
+    {"from": "input", "to": "check"},
+    {"from": "check", "to": "empty", "exit": "blank"},
+    {"from": "check", "to": "format", "exit": "format"},
+    {"from": "empty", "to": "output"},
+    {"from": "format", "to": "output"}
+  ],
+  "wires": [
+    {"from": "input", "to": "check", "field": "text"},
+    {"from": "check", "to": "format", "field": "text"},
+    {"from": "empty", "to": "output", "field": "text"},
+    {"from": "format", "to": "output", "field": "text"}
+  ]
+}
