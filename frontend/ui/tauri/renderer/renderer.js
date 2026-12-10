@@ -32,8 +32,8 @@ function showsText(value) {
 
 function updateEditor() {
   const ready = state.phase === "ready";
-  apply.disabled = !canDecide(state.phase) || pending || !editor.value.trim();
-  editor.readOnly = !ready || pending;
+  apply.disabled = !canDecide(state.phase) || state.display_only || pending || !editor.value.trim();
+  editor.readOnly = !ready || state.display_only || pending;
 }
 
 new ResizeObserver(() => {
@@ -43,7 +43,7 @@ new ResizeObserver(() => {
 }).observe(review);
 
 editor.addEventListener("input", () => {
-  if (state.phase !== "ready" || pending) return;
+  if (state.phase !== "ready" || state.display_only || pending) return;
   if (new TextEncoder().encode(editor.value).length > maxBytes) {
     editor.value = acceptedText;
     byId("edit-status").textContent = text("editTooLarge");
@@ -136,18 +136,18 @@ function render(value) {
   }
   editor.hidden = !showText;
   editor.value = ready ? state.refined || "" : streaming ? state.preview : "";
-  editor.setAttribute("aria-label", text(streaming ? "streamingPreview" : "editRefinement"));
+  editor.setAttribute("aria-label", text(streaming ? "streamingPreview" : state.display_only ? "workflowResult" : "editRefinement"));
   editor.setAttribute("placeholder", streaming || state.copy_only ? "" : text("enterText"));
   acceptedText = editor.value; editedSinceRender = false;
-  const help = text(streaming ? "refining" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
+  const help = text(streaming ? "refining" : state.display_only ? "workflowResultHelp" : state.copy_only ? "copyOnlyHelp" : "reviewHelp");
   byId("edit-status").textContent = streaming || (ready && state.copy_only) ? help : "";
   byId("review-help").textContent = help;
   const actionLabel = text(state.copy_only ? "copySuggestion" : "apply");
-  clipboardAction.hidden = !state.clipboard;
+  clipboardAction.hidden = !state.clipboard || state.display_only;
   clipboardAction.textContent = state.clipboard ? actionLabel : "";
   apply.setAttribute("aria-label", actionLabel);
   apply.setAttribute("title", `${actionLabel} (Enter)`);
-  apply.hidden = !showText && (state.clipboard || !["refining", "failed", "applying"].includes(state.phase));
+  apply.hidden = Boolean(state.display_only) || (!showText && (state.clipboard || !["refining", "failed", "applying"].includes(state.phase)));
   const phaseMessages = { refining: "refining", failed: "refinementFailed", applying: "applying" };
   const status = byId("review-status");
   status.hidden = showText;
@@ -157,7 +157,7 @@ function render(value) {
 }
 
 async function finishReview() {
-  if (pending || !canDecide(state.phase) || !state.id || !editor.value.trim()) return;
+  if (pending || state.display_only || !canDecide(state.phase) || !state.id || !editor.value.trim()) return;
   const id = state.id;
   pending = true; updateEditor();
   try {

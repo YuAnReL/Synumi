@@ -1,14 +1,13 @@
-use crate::{refinement, valid_key, Refinement, Settings};
+use crate::{valid_key, Settings};
 use reqwest::{header::CONTENT_TYPE, Response};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     env,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const LIMIT: usize = 2 * 1024 * 1024;
-const PREVIEW_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -20,11 +19,23 @@ pub enum Error {
     RateLimited,
     ServiceUnavailable,
     Timeout,
+    ResponseTimeout,
     Request,
     Output,
 }
 
 pub struct Client(reqwest::Client);
+
+pub(crate) struct StructuredRequest<'a> {
+    pub instructions: &'a str,
+    pub input: String,
+    pub schema: Value,
+}
+
+pub(crate) struct MediaPart {
+    pub mime: &'static str,
+    pub encoded: String,
+}
 
 impl Client {
     pub fn new() -> Result<Self, Error> {
@@ -40,26 +51,24 @@ impl Client {
             .retry(reqwest::retry::never())
     }
 
-    pub async fn refine(
+    pub(crate) async fn generate_structured(
         &self,
         settings: &Settings,
         secret: Option<&str>,
-        draft: &str,
-        options: &Value,
-    ) -> Result<String, Error> {
-        self.refine_streaming(settings, secret, draft, options, |_| {})
-            .await
+        prompt: StructuredRequest<'_>,
+        on_text: impl FnMut(&str) + Send,
+    ) -> Result<Value, Error> {
+        self.generate_with_media(settings, secret, prompt, &[], on_text).await
     }
 
-    pub async fn refine_streaming(
+    pub(crate) async fn generate_with_media(
         &self,
         settings: &Settings,
         secret: Option<&str>,
-        draft: &str,
-        options: &Value,
-        mut on_preview: impl FnMut(String) + Send,
-    ) -> Result<String, Error> {
-        let draft = Refinement::prepare(draft, options).ok_or(Error::InvalidDraft)?;
+        prompt: StructuredRequest<'_>,
+        media: &[MediaPart],
+        mut on_text: impl FnMut(&str) + Send,
+    ) -> Result<Value, Error> {
         let account = settings.provider == "openai_chatgpt";
         let environment_key = if !account && settings.credential_id.is_empty() && secret.is_none() {
             env::var(&settings.key_env).ok()
@@ -70,42 +79,33 @@ impl Client {
             .or(environment_key.as_deref())
             .filter(|key| valid_key(key))
             .ok_or(Error::Authorization)?;
-        let budget = Duration::from_secs(settings.timeout);
-        let mut partial = String::new();
-        let mut shown = String::new();
-        let mut last_update: Option<Instant> = None;
-        let mut on_text = |delta: &str| {
-            if delta.is_empty() {
-                return;
-            }
-            partial.push_str(delta);
-            let now = Instant::now();
-            if last_update.is_some_and(|last| now - last < PREVIEW_INTERVAL) {
-                return;
-            }
-            let preview = draft.preview(&partial);
-            if preview.is_some() || partial.len() > 256 {
-                last_update = Some(now);
-            }
-            if let Some(preview) = preview.filter(|preview| *preview != shown) {
-                shown.clone_from(&preview);
-                on_preview(preview);
-            }
-        };
-        tokio::time::timeout(budget, self.send(settings, key, &draft, &mut on_text))
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(settings.timeout);
+        let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media))
             .await
-            .map_err(|_| Error::Timeout)?
-            .and_then(|value| draft.finish(value).ok_or(Error::Output))
+            .map_err(|_| Error::Timeout)??;
+        tokio::time::timeout_at(
+            deadline,
+            read_provider_response(response, &settings.provider, &mut on_text),
+        )
+        .await
+        .map_err(|_| Error::ResponseTimeout)?
+        .map_err(|error| {
+            if error == Error::Timeout {
+                Error::ResponseTimeout
+            } else {
+                error
+            }
+        })
     }
 
     async fn send(
         &self,
         settings: &Settings,
         key: &str,
-        draft: &Refinement<'_>,
-        on_text: &mut impl FnMut(&str),
-    ) -> Result<Value, Error> {
-        let (endpoint, payload) = request(settings, draft);
+        prompt: StructuredRequest<'_>,
+        media: &[MediaPart],
+    ) -> Result<Response, Error> {
+        let (endpoint, payload) = request_with_media(settings, prompt, media);
         let mut request = self
             .0
             .post(endpoint)
@@ -137,7 +137,7 @@ impl Client {
             500..=599 => return Err(Error::ServiceUnavailable),
             _ => return Err(Error::Request),
         }
-        read_provider_response(response, &settings.provider, on_text).await
+        Ok(response)
     }
 }
 
@@ -164,12 +164,24 @@ async fn read_provider_response(
     parse_completion(&result, provider).ok_or(Error::Output)
 }
 
-fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
+#[cfg(test)]
+fn request(settings: &Settings, prompt: StructuredRequest<'_>) -> (String, Value) {
+    request_with_media(settings, prompt, &[])
+}
+
+fn request_with_media(
+    settings: &Settings,
+    prompt: StructuredRequest<'_>,
+    media: &[MediaPart],
+) -> (String, Value) {
     let model = &settings.model;
     let maximum = settings.max_tokens;
-    let instructions = &draft.instructions;
-    let user = json!({"role":"user", "content": json!({"draft": draft.masked}).to_string()});
-    let schema = json!({"name":"word_refiner", "strict":true,"schema":refinement::schema()});
+    let StructuredRequest {
+        instructions,
+        input,
+        schema,
+    } = prompt;
+    let user = json!({"role":"user", "content": model_content(&settings.provider, input, media)});
     let (path, mut payload) = match settings.provider.as_str() {
         "openai_chatgpt" | "openai_api" => {
             let account = settings.provider == "openai_chatgpt";
@@ -218,6 +230,30 @@ fn request(settings: &Settings, draft: &Refinement<'_>) -> (String, Value) {
     };
     payload["stream"] = json!(true);
     (format!("{}{path}", settings.base_url), payload)
+}
+
+fn model_content(provider: &str, text: String, media: &[MediaPart]) -> Value {
+    if media.is_empty() {
+        return json!(text);
+    }
+    let responses = matches!(provider, "openai_api" | "openai_chatgpt");
+    let mut parts = vec![json!({"type": if responses { "input_text" } else { "text" }, "text": text})];
+    for part in media {
+        let url = || format!("data:{};base64,{}", part.mime, part.encoded);
+        let value = match provider {
+            "openai_api" | "openai_chatgpt" => json!({"type":"input_image", "image_url":url()}),
+            "anthropic" => json!({"type":"image","source":{
+                "type":"base64", "media_type":part.mime, "data":part.encoded
+            }}),
+            _ if part.mime.starts_with("audio/") => json!({"type":"input_audio","input_audio":{
+                "data":part.encoded, "format":part.mime.trim_start_matches("audio/"),
+            }}),
+            _ if part.mime.starts_with("video/") => json!({"type":"video_url","video_url":{"url":url()}}),
+            _ => json!({"type":"image_url","image_url":{"url":url()}}),
+        };
+        parts.push(value);
+    }
+    Value::Array(parts)
 }
 
 fn request_error(error: reqwest::Error) -> Error {
@@ -642,6 +678,7 @@ async fn read_event_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Refinement;
     use std::{
         io::{BufRead, BufReader, ErrorKind, Read, Write},
         net::{SocketAddr, TcpListener, TcpStream},
@@ -846,7 +883,7 @@ mod tests {
                 input["response_format"] = json!("json_schema");
             }
             let settings = Settings::parse(&input).unwrap();
-            let (endpoint, payload) = request(&settings, &draft);
+            let (endpoint, payload) = request(&settings, draft.request());
             assert!(endpoint.ends_with(path));
             assert_eq!(payload["stream"], true);
             let message = payload.pointer(user).unwrap();
@@ -1160,26 +1197,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn configured_deadline_bounds_a_stalled_response() {
-        let (release, keep_open) = mpsc::channel();
-        let (base, worker) = mock_server(move |_, mut conn| {
-            let _ = read_request(&mut conn);
-            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{")
-                .unwrap();
-            keep_open.recv_timeout(Duration::from_secs(3)).unwrap();
-        });
+    async fn configured_deadline_distinguishes_waiting_for_headers_and_body() {
         let client = Client(Client::builder().no_proxy().build().unwrap());
-        let result = client
-            .refine(
-                &compatible_settings(&base, 1),
-                Some("synthetic"),
-                "Synthetic draft.",
-                &Value::Null,
-            )
-            .await;
-        release.send(()).unwrap();
-        worker.join().unwrap();
-        assert_eq!(result, Err(Error::Timeout));
+        for (send_headers, expected) in [(false, Error::Timeout), (true, Error::ResponseTimeout)] {
+            let (release, keep_open) = mpsc::channel();
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                if send_headers {
+                    conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{")
+                        .unwrap();
+                }
+                keep_open.recv_timeout(Duration::from_secs(3)).unwrap();
+            });
+            let result = client
+                .refine(
+                    &compatible_settings(&base, 1),
+                    Some("synthetic"),
+                    "Synthetic draft.",
+                    &Value::Null,
+                )
+                .await;
+            release.send(()).unwrap();
+            worker.join().unwrap();
+            assert_eq!(result, Err(expected));
+        }
     }
 
     #[test]

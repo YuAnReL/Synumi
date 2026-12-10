@@ -1,0 +1,566 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const VERSION: u8 = 3;
+pub const MAX_TEXT: usize = 128 * 1024;
+pub const MAX_SCRIPT: usize = 64 * 1024;
+pub const MAX_NODES: usize = 64;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Text,
+    Audio,
+    Vision,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Modality {
+    Text,
+    Audio,
+    Image,
+    Video,
+}
+
+impl Modality {
+    pub fn field(self) -> Field {
+        match self {
+            Self::Text => Field::Text,
+            Self::Audio => Field::Audio,
+            Self::Image | Self::Video => Field::Vision,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Data {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Media>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vision: Option<Media>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Media {
+    pub path: String,
+}
+
+impl Data {
+    pub fn text(text: String) -> Self {
+        Self {
+            text: Some(text),
+            ..Self::default()
+        }
+    }
+
+    pub fn validate(&self) -> bool {
+        self.text
+            .as_ref()
+            .is_none_or(|value| value.len() <= MAX_TEXT && !value.contains('\0'))
+            && [&self.audio, &self.vision]
+                .into_iter()
+                .flatten()
+                .all(|media| {
+                    !media.path.is_empty() && media.path.len() <= 4096 && !media.path.contains('\0')
+                })
+    }
+
+    pub fn present(&self, field: Field) -> bool {
+        match field {
+            Field::Text => self.text.is_some(),
+            Field::Audio => self.audio.is_some(),
+            Field::Vision => self.vision.is_some(),
+        }
+    }
+
+    pub fn assign(&mut self, field: Field, from: &Self) {
+        match field {
+            Field::Text => self.text.clone_from(&from.text),
+            Field::Audio => self.audio.clone_from(&from.audio),
+            Field::Vision => self.vision.clone_from(&from.vision),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Input {
+    FocusedText,
+    Clipboard,
+    File,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Output {
+    Show,
+    Copy,
+    WriteBack,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Node {
+    pub id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: NodeKind,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NodeKind {
+    Input {
+        source: Input,
+        modalities: Vec<Modality>,
+    },
+    Llm {
+        instructions: String,
+        modalities: Vec<Modality>,
+    },
+    Program {
+        script: String,
+    },
+    Branch {
+        cases: Vec<Case>,
+        default: String,
+    },
+    Output {
+        action: Output,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    pub when: Condition,
+    pub exit: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Condition {
+    Present { field: Field },
+    EmptyText,
+    Equals { value: String },
+    Contains { value: String },
+    All { conditions: Vec<Condition> },
+    Any { conditions: Vec<Condition> },
+    Not { condition: Box<Condition> },
+}
+
+impl Condition {
+    fn validate(&self, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match self {
+            Self::Equals { value } | Self::Contains { value } => value.len() <= 8192,
+            Self::All { conditions } | Self::Any { conditions } => {
+                (1..=16).contains(&conditions.len())
+                    && conditions
+                        .iter()
+                        .all(|condition| condition.validate(depth + 1))
+            }
+            Self::Not { condition } => condition.validate(depth + 1),
+            _ => true,
+        }
+    }
+
+    pub fn evaluate(&self, data: &Data) -> bool {
+        match self {
+            Self::Present { field } => data.present(*field),
+            Self::EmptyText => data
+                .text
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty()),
+            Self::Equals { value } => data.text.as_ref().is_some_and(|text| text == value),
+            Self::Contains { value } => data.text.as_ref().is_some_and(|text| text.contains(value)),
+            Self::All { conditions } => conditions.iter().all(|condition| condition.evaluate(data)),
+            Self::Any { conditions } => conditions.iter().any(|condition| condition.evaluate(data)),
+            Self::Not { condition } => !condition.evaluate(data),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wire {
+    pub from: String,
+    pub to: String,
+    pub field: Field,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "ReadableWorkflow")]
+pub struct Workflow {
+    pub version: u8,
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub routes: Vec<Route>,
+    pub wires: Vec<Wire>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scripts: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadableWorkflow {
+    Graph(Graph),
+    Legacy(Legacy),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Graph {
+    version: u8,
+    name: String,
+    nodes: Vec<Node>,
+    routes: Vec<Route>,
+    wires: Vec<Wire>,
+    #[serde(default)]
+    scripts: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Legacy {
+    version: u8,
+    name: String,
+    input: Input,
+    instructions: Option<String>,
+    steps: Option<Vec<Step>>,
+    output: Output,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    name: String,
+    instructions: String,
+}
+
+impl TryFrom<ReadableWorkflow> for Workflow {
+    type Error = &'static str;
+
+    fn try_from(value: ReadableWorkflow) -> Result<Self, Self::Error> {
+        match value {
+            ReadableWorkflow::Graph(graph) if graph.version == VERSION => Ok(Self {
+                version: graph.version,
+                name: graph.name,
+                nodes: graph.nodes,
+                routes: graph.routes,
+                wires: graph.wires,
+                scripts: graph.scripts,
+            }),
+            ReadableWorkflow::Graph(_) => Err("workflowInvalidVersion"),
+            ReadableWorkflow::Legacy(legacy) => Self::migrate(legacy),
+        }
+    }
+}
+
+impl Workflow {
+    fn migrate(legacy: Legacy) -> Result<Self, &'static str> {
+        let steps = match (legacy.version, legacy.instructions, legacy.steps) {
+            (1, Some(instructions), None) => vec![Step {
+                name: legacy.name.clone(),
+                instructions,
+            }],
+            (2, None, Some(steps)) => steps,
+            _ => return Err("workflowInvalidVersion"),
+        };
+        if !(1..=8).contains(&steps.len())
+            || legacy.input == Input::File
+            || legacy.output == Output::WriteBack
+        {
+            return Err("workflowInvalidSteps");
+        }
+        let mut nodes = vec![Node {
+            id: "input".into(),
+            name: "Input".into(),
+            kind: NodeKind::Input {
+                source: legacy.input,
+                modalities: vec![Modality::Text],
+            },
+        }];
+        nodes.extend(steps.into_iter().enumerate().map(|(index, step)| Node {
+            id: format!("step_{}", index + 1),
+            name: step.name,
+            kind: NodeKind::Llm {
+                instructions: step.instructions,
+                modalities: vec![Modality::Text],
+            },
+        }));
+        nodes.push(Node {
+            id: "output".into(),
+            name: "Output".into(),
+            kind: NodeKind::Output {
+                action: legacy.output,
+            },
+        });
+        let routes = nodes
+            .windows(2)
+            .map(|pair| Route {
+                from: pair[0].id.clone(),
+                to: pair[1].id.clone(),
+                exit: None,
+            })
+            .collect();
+        let wires = nodes
+            .windows(2)
+            .map(|pair| Wire {
+                from: pair[0].id.clone(),
+                to: pair[1].id.clone(),
+                field: Field::Text,
+            })
+            .collect();
+        Ok(Self {
+            version: VERSION,
+            name: legacy.name,
+            nodes,
+            routes,
+            wires,
+            scripts: BTreeMap::new(),
+        })
+    }
+
+    pub fn input(&self) -> Option<(Input, &[Modality])> {
+        self.nodes.iter().find_map(|node| match &node.kind {
+            NodeKind::Input { source, modalities } => Some((*source, modalities.as_slice())),
+            _ => None,
+        })
+    }
+
+    pub fn output(&self) -> Option<Output> {
+        self.nodes.iter().find_map(|node| match node.kind {
+            NodeKind::Output { action } => Some(action),
+            _ => None,
+        })
+    }
+
+    pub fn script_paths(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().filter_map(|node| match &node.kind {
+            NodeKind::Program { script } => Some(script.as_str()),
+            _ => None,
+        })
+    }
+
+    pub fn without_scripts(&self) -> Self {
+        Self {
+            scripts: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_graph()?;
+        let paths: HashSet<_> = self.script_paths().collect();
+        if paths.len() != self.scripts.len()
+            || paths.iter().any(|path| {
+                self.scripts
+                    .get(*path)
+                    .is_none_or(|source| !valid_text(source, MAX_SCRIPT))
+            })
+        {
+            return Err("workflowInvalidScript");
+        }
+        Ok(())
+    }
+
+    pub fn validate_graph(&self) -> Result<(), &'static str> {
+        if self.version != VERSION {
+            return Err("workflowInvalidVersion");
+        }
+        if !valid_name(&self.name) {
+            return Err("workflowInvalidName");
+        }
+        if !(2..=MAX_NODES).contains(&self.nodes.len())
+            || self.routes.len() > MAX_NODES * 8
+            || self.wires.len() > MAX_NODES * 8
+        {
+            return Err("workflowInvalidSteps");
+        }
+        let mut nodes = HashMap::new();
+        for node in &self.nodes {
+            if !identifier(&node.id)
+                || !valid_name(&node.name)
+                || nodes.insert(node.id.as_str(), node).is_some()
+            {
+                return Err("workflowInvalidStepName");
+            }
+            match &node.kind {
+                NodeKind::Input { source, modalities } => {
+                    if !valid_modalities(modalities)
+                        || (*source != Input::File && modalities != &[Modality::Text])
+                    {
+                        return Err("workflowInputModalities");
+                    }
+                }
+                NodeKind::Llm {
+                    instructions,
+                    modalities,
+                } => {
+                    if !valid_text(instructions, 8192) || !valid_modalities(modalities) {
+                        return Err("workflowInvalidInstructions");
+                    }
+                }
+                NodeKind::Program { script } if !script_path(script) => {
+                    return Err("workflowInvalidScript")
+                }
+                NodeKind::Branch { cases, default } => {
+                    let mut exits = HashSet::from([default.as_str()]);
+                    if !identifier(default)
+                        || !(1..=8).contains(&cases.len())
+                        || cases.iter().any(|case| {
+                            !identifier(&case.exit)
+                                || !exits.insert(&case.exit)
+                                || !case.when.validate(0)
+                        })
+                    {
+                        return Err("workflowInvalidBranch");
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut inputs = self
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::Input { .. }));
+        let start = inputs.next().ok_or("workflowEndpoints")?;
+        if inputs.next().is_some()
+            || self
+                .nodes
+                .iter()
+                .filter(|node| matches!(node.kind, NodeKind::Output { .. }))
+                .count()
+                != 1
+        {
+            return Err("workflowEndpoints");
+        }
+        if self.output() == Some(Output::WriteBack)
+            && self.input().map(|(source, _)| source) != Some(Input::FocusedText)
+        {
+            return Err("workflowInvalidWriteBack");
+        }
+        let mut routes: HashMap<&str, Vec<&Route>> = HashMap::new();
+        for route in &self.routes {
+            if !nodes.contains_key(route.from.as_str())
+                || !nodes.contains_key(route.to.as_str())
+                || route.to == start.id
+            {
+                return Err("workflowInvalidRoute");
+            }
+            routes.entry(&route.from).or_default().push(route);
+        }
+        for node in &self.nodes {
+            let outgoing = routes
+                .get(node.id.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let valid = match &node.kind {
+                NodeKind::Output { .. } => outgoing.is_empty(),
+                NodeKind::Branch { cases, default } => {
+                    let exits: HashSet<_> = outgoing
+                        .iter()
+                        .filter_map(|route| route.exit.as_deref())
+                        .collect();
+                    outgoing.len() == cases.len() + 1
+                        && exits.len() == outgoing.len()
+                        && exits.contains(default.as_str())
+                        && cases.iter().all(|case| exits.contains(case.exit.as_str()))
+                }
+                _ => matches!(outgoing, [route] if route.exit.is_none()),
+            };
+            if !valid {
+                return Err("workflowInvalidRoute");
+            }
+        }
+        let mut visited = HashSet::new();
+        visit(&start.id, &routes, &mut HashSet::new(), &mut visited)?;
+        if visited.len() != nodes.len() {
+            return Err("workflowInvalidRoute");
+        }
+        let mut wires = HashSet::new();
+        for wire in &self.wires {
+            if !wires.insert((wire.from.as_str(), wire.to.as_str(), wire.field))
+                || !reachable(&wire.from, &wire.to, &routes, &mut HashSet::new())
+            {
+                return Err("workflowInvalidWire");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn visit<'a>(
+    node: &'a str,
+    routes: &HashMap<&str, Vec<&'a Route>>,
+    active: &mut HashSet<&'a str>,
+    visited: &mut HashSet<&'a str>,
+) -> Result<(), &'static str> {
+    if visited.contains(node) {
+        return Ok(());
+    }
+    if !active.insert(node) {
+        return Err("workflowCycle");
+    }
+    for route in routes.get(node).into_iter().flatten() {
+        visit(&route.to, routes, active, visited)?;
+    }
+    active.remove(node);
+    visited.insert(node);
+    Ok(())
+}
+
+fn reachable<'a>(
+    from: &'a str,
+    to: &str,
+    routes: &HashMap<&str, Vec<&'a Route>>,
+    visited: &mut HashSet<&'a str>,
+) -> bool {
+    visited.insert(from)
+        && routes
+            .get(from)
+            .into_iter()
+            .flatten()
+            .any(|route| route.to == to || reachable(&route.to, to, routes, visited))
+}
+
+pub fn script_path(path: &str) -> bool {
+    path.strip_prefix("scripts/")
+        .and_then(|file| file.strip_suffix(".js"))
+        .is_some_and(identifier)
+}
+
+fn identifier(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn valid_modalities(modalities: &[Modality]) -> bool {
+    !modalities.is_empty() && modalities.iter().collect::<HashSet<_>>().len() == modalities.len()
+}
+
+pub(crate) fn valid_text(value: &str, limit: usize) -> bool {
+    value.len() <= limit && !value.trim().is_empty() && !value.contains('\0')
+}
+
+fn valid_name(value: &str) -> bool {
+    valid_text(value, 240) && !value.contains(['\n', '\r'])
+}

@@ -1,4 +1,4 @@
-use crate::worker::Workers;
+use crate::module_host::ModuleHost;
 use serde_json::{json, Value};
 use std::{
     env, fs,
@@ -144,7 +144,7 @@ fn seed(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes)
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = fs::OpenOptions::new()
@@ -187,7 +187,7 @@ fn ui_theme(value: &Value) -> Option<&'static str> {
     }
 }
 
-fn shortcut(value: &str) -> Option<(Shortcut, String)> {
+pub(crate) fn shortcut(value: &str) -> Option<(Shortcut, String)> {
     if value.len() > 100 || !value.is_ascii() {
         return None;
     }
@@ -371,7 +371,7 @@ impl Settings {
     pub async fn invoke(
         &self,
         app: &AppHandle,
-        workers: Result<&Workers, &'static str>,
+        module_host: Result<&ModuleHost, &'static str>,
         action: &str,
         value: Value,
         window: &WebviewWindow,
@@ -400,23 +400,23 @@ impl Settings {
                 });
                 Ok(json!(theme))
             }
-            "startup_get" => workers?.startup(None).await,
+            "startup_get" => module_host?.startup(None).await,
             #[cfg(target_os = "macos")]
             "accessibility_get" => Ok(json!({
-                "trusted": crate::input::system::accessibility_trusted()
+                "trusted": crate::platform_input::system::accessibility_trusted()
             })),
             #[cfg(target_os = "macos")]
-            "accessibility_open" => crate::input::system::open_accessibility_settings()
+            "accessibility_open" => crate::platform_input::system::open_accessibility_settings()
                 .then_some(Value::Null)
                 .ok_or("Could not open Accessibility settings."),
             #[cfg(target_os = "macos")]
             "startup_open" => {
-                crate::input::system::open_login_items();
+                crate::platform_input::system::open_login_items();
                 Ok(Value::Null)
             }
             "startup_set" => {
                 let _guard = self.save.lock().await;
-                workers?
+                module_host?
                     .startup(Some(value.as_bool().ok_or("Invalid startup setting.")?))
                     .await
             }
@@ -426,7 +426,7 @@ impl Settings {
             }
             "account_signin" => {
                 let login = Arc::new(Notify::new());
-                let workers = workers?;
+                let module_host = module_host?;
                 if !window.is_visible().unwrap_or(false) {
                     return Err("Open Settings to sign in.");
                 }
@@ -443,13 +443,13 @@ impl Settings {
                 let result = tokio::select! {
                     biased;
                     _ = login.notified() => Err("Sign-in cancelled."),
-                    reply = workers.desktop_settings(action, value) => reply,
+                    reply = module_host.desktop_settings(action, value) => reply,
                 };
                 self.login.lock().unwrap().take();
                 result
             }
             "model_get" | "model_save" | "model_test" | "account_status" | "account_models" | "account_select"
-            | "account_signout" | "account_usage" => workers?.desktop_settings(action, value).await,
+            | "account_signout" | "account_usage" => module_host?.desktop_settings(action, value).await,
             _ => Err("Invalid Settings action."),
         }
     }

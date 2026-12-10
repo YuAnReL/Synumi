@@ -541,15 +541,19 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     return nodes.get(id);
   };
   const html = fs.readFileSync(path.join(__dirname, "../renderer/settings.html"), "utf8");
+  const { build } = JSON.parse(fs.readFileSync(path.join(__dirname, "../src-tauri/tauri.conf.json"), "utf8"));
+  for (const [, script] of html.matchAll(/<script src="([^"]+)"/g)) {
+    assert.ok(build.frontendDist.includes(`../renderer/${script}`), `Missing embedded Settings script: ${script}`);
+  }
   const tabIds = Array.from(html.matchAll(/<button\b[^>]*\brole="tab"[^>]*>/g), ([button]) => {
     const id = /\bid="([^"]+)"/.exec(button)[1];
     byId(id).setAttribute("aria-controls", /\baria-controls="([^"]+)"/.exec(button)[1]);
     return id;
   });
-  assert.deepEqual(tabIds, ["refine-tab", "model-tab"]);
-  const [generalTab, providerTab] = tabIds.map(byId);
+  assert.deepEqual(tabIds, ["refine-tab", "model-tab", "workflows-tab"]);
+  const [generalTab, providerTab, workflowsTab] = tabIds.map(byId);
   const tabList = new Element();
-  tabList.querySelectorAll = () => [generalTab, providerTab];
+  tabList.querySelectorAll = () => [generalTab, providerTab, workflowsTab];
   const form = byId("configuration");
   form.querySelector = () => tabList;
   const controls = new Element();
@@ -608,7 +612,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   loadLocale(window, document);
   const renderer = rendererSource("settings.js");
   vm.runInNewContext(renderer, {
-    window, document, Option: class extends Element {
+    window, document, Event, Option: class extends Element {
       constructor(label, value) {
         super();
         this.textContent = label;
@@ -734,6 +738,9 @@ test("Settings opens on General and saves the active settings tab", async () => 
 
   const press = (key) => tabList.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
   press("End");
+  assert.equal(focused(), byId("workflows-tab"));
+  assert.equal(byId("settings-footer").hidden, true);
+  press("ArrowLeft");
   assert.equal(focused(), providerTab);
   assert.equal(byId("model-panel").hidden, false);
   assert.equal(content.scrollTop, 0);

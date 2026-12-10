@@ -1,4 +1,4 @@
-use crate::{input::system, review::MAX_DRAFT_BYTES};
+use crate::{platform_input::system, review::MAX_DRAFT_BYTES};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -114,7 +114,7 @@ pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
     Ok(text)
 }
 
-fn ignore_version(version: isize) {
+pub(crate) fn ignore_version(version: isize) {
     if let Ok(mut recent) = RECENT.lock() {
         recent.ignored = Some(version);
     }
@@ -122,14 +122,6 @@ fn ignore_version(version: isize) {
 
 pub fn ignore_copied_suggestion() {
     ignore_version(system::pasteboard_version());
-}
-
-pub fn write_suggestion(text: &str) -> bool {
-    let Some(version) = system::pasteboard_write(text) else {
-        return false;
-    };
-    ignore_version(version);
-    true
 }
 
 #[cfg(test)]

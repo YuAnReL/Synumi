@@ -1,9 +1,14 @@
+use crate::{providers::StructuredRequest, Client, Error, Settings};
 use fancy_regex::Regex;
 use serde_json::{json, Value};
-use std::sync::LazyLock;
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 const LIMIT: usize = 128 * 1024;
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(50);
 const INSTRUCTIONS: &str =
     "You are an English copy editor for people who use English as a second language.
 Improve grammar, spelling, and natural phrasing while preserving the user's meaning,
@@ -25,8 +30,63 @@ static LITERALS: LazyLock<Regex> = LazyLock::new(|| {
     )).unwrap()
 });
 
-pub(crate) fn schema() -> Value {
-    json!({"type":"object","properties":{"refined_text":{"type":"string"}},"required":["refined_text"],"additionalProperties":false})
+pub async fn run(
+    client: &Client,
+    settings: &Settings,
+    secret: Option<&str>,
+    text: &str,
+    options: &Value,
+    mut on_preview: impl FnMut(String) + Send,
+) -> Result<String, Error> {
+    let draft = Refinement::prepare(text, options).ok_or(Error::InvalidDraft)?;
+    let mut partial = String::new();
+    let mut shown = String::new();
+    let mut last_update: Option<Instant> = None;
+    let response = client
+        .generate_structured(settings, secret, draft.request(), |delta| {
+            if delta.is_empty() {
+                return;
+            }
+            partial.push_str(delta);
+            let now = Instant::now();
+            if last_update.is_some_and(|last| now - last < PREVIEW_INTERVAL) {
+                return;
+            }
+            let preview = draft.preview(&partial);
+            if preview.is_some() || partial.len() > 256 {
+                last_update = Some(now);
+            }
+            if let Some(preview) = preview.filter(|preview| *preview != shown) {
+                shown.clone_from(&preview);
+                on_preview(preview);
+            }
+        })
+        .await?;
+    draft.finish(response).ok_or(Error::Output)
+}
+
+impl Client {
+    pub async fn refine(
+        &self,
+        settings: &Settings,
+        secret: Option<&str>,
+        draft: &str,
+        options: &Value,
+    ) -> Result<String, Error> {
+        self.refine_streaming(settings, secret, draft, options, |_| {})
+            .await
+    }
+
+    pub async fn refine_streaming(
+        &self,
+        settings: &Settings,
+        secret: Option<&str>,
+        draft: &str,
+        options: &Value,
+        on_preview: impl FnMut(String) + Send,
+    ) -> Result<String, Error> {
+        run(self, settings, secret, draft, options, on_preview).await
+    }
 }
 
 fn whitespace(c: char) -> bool {
@@ -145,7 +205,7 @@ fn instructions(options: &Value) -> Option<String> {
 }
 
 pub struct Refinement<'a> {
-    pub(crate) instructions: String,
+    instructions: String,
     pub(crate) masked: String,
     leading: &'a str,
     trailing: &'a str,
@@ -154,6 +214,23 @@ pub struct Refinement<'a> {
 }
 
 impl<'a> Refinement<'a> {
+    pub(crate) fn request(&self) -> StructuredRequest<'_> {
+        StructuredRequest {
+            instructions: &self.instructions,
+            input: json!({"draft": self.masked}).to_string(),
+            schema: json!({
+                "name": "word_refiner",
+                "strict": true,
+                "schema": {
+                    "type": "object",
+                    "properties": {"refined_text": {"type": "string"}},
+                    "required": ["refined_text"],
+                    "additionalProperties": false
+                }
+            }),
+        }
+    }
+
     pub fn prepare(text: &'a str, options: &Value) -> Option<Self> {
         if text.len() > LIMIT || text.contains(['\0', '\u{fffc}']) {
             return None;
@@ -213,7 +290,7 @@ impl<'a> Refinement<'a> {
         self.literals.push(value);
     }
 
-    pub(crate) fn preview(&self, json: &str) -> Option<String> {
+    fn preview(&self, json: &str) -> Option<String> {
         const MARKER: &str = "__WR_";
         let revised = partial_refined_text(json)?;
         if revised.contains(['\0', '\u{fffc}']) {

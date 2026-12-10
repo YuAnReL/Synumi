@@ -1,0 +1,401 @@
+"use strict";
+
+(() => {
+  const ui = (name) => document.getElementById("workflow-" + name);
+  const call = (action, value = null) =>
+    window.__TAURI__.core.invoke("settings_action", { action: "workflow_" + action, value });
+  const { text } = window.synumiLocale;
+  const say = (key, fallback = key) => text(key) || fallback;
+  const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
+  const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
+  let busy = false, ready = false, session = null, id = null, draft = null;
+  let messages = [], history = [], trial = null, attachTrial = false, manualSource = false;
+  let agentChanges = new Map();
+  let profiles = { default: [], profiles: [] };
+  let graphModule, graphView, selectedNode;
+  const graph = ui("graph");
+
+  function elem(tag, title) {
+    const node = document.createElement(tag);
+    if (title !== undefined) node.textContent = title;
+    return node;
+  }
+  function button(title, fn) {
+    const item = elem("button", title);
+    item.type = "button";
+    item.className = "secondary";
+    item.addEventListener("click", fn);
+    return item;
+  }
+  function status(key, failed = false) {
+    ui("status").textContent = key ? say(key, say("workflowOperationFailed")) : "";
+    ui("status").toggleAttribute("data-error", failed);
+  }
+  function checked(prefix) {
+    return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
+  }
+  function update() {
+    for (const name of ["new", "import", "back", "profile-save", "history-refresh"]) ui(name).disabled = busy || !ready;
+    ui("generate").disabled = busy || !ui("request").value.trim();
+    ui("freeze").disabled = busy || !draft || !ui("shortcut").value.trim();
+    ui("export").disabled = busy || !id;
+    ui("debug").disabled = busy || !draft || !(ui("sample").value || ui("sample-audio").files.length ||
+      ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
+    ui("attach-trial").disabled = busy || !trial;
+    ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
+    ui("source-label").hidden = ui("source-type").value !== "file";
+    const input = checked("input");
+    ui("sample-audio-label").hidden = !input.includes("audio");
+    ui("sample-vision-label").hidden = !input.some((value) => value === "image" || value === "video");
+  }
+  async function perform(task) {
+    if (busy) return;
+    busy = true;
+    update();
+    try { await task(); } catch (error) { status(String(error), true); }
+    finally { busy = false; update(); }
+  }
+  function closeSession() {
+    if (session) void call("session_close", session).catch(() => {});
+    session = null;
+    graphView?.destroy();
+    graphView = null;
+    selectedNode = null;
+  }
+  async function loadList() {
+    const items = await call("list");
+    ui("empty").hidden = items.length > 0;
+    ui("list").replaceChildren(...items.map((item) => {
+      const row = elem("li");
+      const open = button(item.name, () => void perform(async () => openDraft(await call("read", item.id))));
+      open.className = "workflow-open";
+      row.append(open, elem("kbd", item.shortcut));
+      return row;
+    }));
+  }
+  async function loadProfiles(selected) {
+    profiles = await call("profiles");
+    ui("profile").replaceChildren(new Option(say("providerDefault"), ""),
+      ...profiles.profiles.map((item) => new Option(item.name + " · " + item.model, item.id)));
+    ui("profile").value = selected ?? "";
+  }
+  function fillInput() {
+    const input = draft?.nodes.find((node) => node.type === "input");
+    for (const kind of Object.keys(modes)) ui("input-" + kind).checked = (input?.modalities ?? ["text"]).includes(kind);
+    ui("source-type").value = input?.source ?? "focused_text";
+  }
+  function applyInput() {
+    const input = draft?.nodes.find((node) => node.type === "input");
+    if (!input) return;
+    input.modalities = checked("input");
+    if (manualSource) input.source = ui("source-type").value;
+  }
+  async function openDraft(saved = null, imported = null) {
+    closeSession();
+    session = crypto.randomUUID();
+    id = saved?.id ?? null;
+    draft = saved?.workflow ?? imported;
+    agentChanges.clear();
+    manualSource = Boolean(draft);
+    messages = []; history = []; trial = null; attachTrial = false;
+    for (const name of ["dialogue", "debug-result", "history-detail", "history"]) ui(name).replaceChildren();
+    for (const name of ["request", "sample", "sample-audio", "sample-vision", "profile-name"]) ui(name).value = "";
+    ui("debug-result").hidden = true;
+    ui("include-history").checked = false;
+    ui("real-actions").checked = false;
+    ui("shortcut").value = saved?.shortcut ?? "";
+    ui("source").value = saved?.source ?? "";
+    ui("library").hidden = true;
+    ui("editor").hidden = false;
+    fillInput();
+    await loadProfiles(saved?.profile);
+    draw();
+    if (id) await loadHistory();
+    status(saved && !saved.registered ? "workflowShortcutUnavailable" : "", Boolean(saved && !saved.registered));
+    ui("request").focus();
+  }
+
+  function nodeSignatures(flow) {
+    if (!flow) return new Map();
+    const connections = new Map(flow.nodes.map((node) => [node.id, []]));
+    for (const edge of flow.routes) {
+      const signature = JSON.stringify(["route", edge.from, edge.to, edge.exit ?? null]);
+      connections.get(edge.from).push(signature);
+      connections.get(edge.to).push(signature);
+    }
+    for (const edge of flow.wires) {
+      const signature = JSON.stringify(["wire", edge.from, edge.to, edge.field]);
+      connections.get(edge.from).push(signature);
+      connections.get(edge.to).push(signature);
+    }
+    const sortedKeys = (_, value) => value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value;
+    return new Map(flow.nodes.map((node) => [
+      node.id, JSON.stringify([node, flow.scripts?.[node.script] ?? null, connections.get(node.id).sort()], sortedKeys),
+    ]));
+  }
+  function changesBetween(before, after) {
+    const previous = nodeSignatures(before);
+    const changes = new Map();
+    for (const [id, signature] of nodeSignatures(after)) {
+      if (!previous.has(id)) changes.set(id, "added");
+      else if (previous.get(id) !== signature) changes.set(id, "updated");
+    }
+    return changes;
+  }
+  function changeLabel(node) {
+    const change = agentChanges.get(node.id);
+    if (!change) return "";
+    return say(change === "added" ? "workflowAddedByAgent" : "workflowUpdatedByAgent");
+  }
+  function showNodeDetail() {
+    const node = draft?.nodes.find((item) => item.id === selectedNode);
+    if (!node) {
+      selectedNode = null;
+      ui("node-detail").hidden = true;
+      return;
+    }
+    const caps = profiles.profiles.find((item) => item.id === ui("profile").value)?.capabilities ?? profiles.default;
+    const modeNames = (list) => (list ?? []).map((kind) => say("workflow" + modes[kind], kind)).join(", ");
+    const lines = [node.name + " · " + labels[node.type]];
+    const change = changeLabel(node);
+    if (change) lines.push(change);
+    if (node.type === "input") lines.push(modeNames(node.modalities), node.source);
+    if (node.type === "llm") {
+      lines.push(modeNames(node.modalities), say("workflowModelCapabilities") + " " + modeNames(caps));
+      if (node.modalities.some((kind) => !caps.includes(kind))) lines.push(say("workflowModelModality"));
+      lines.push("", node.instructions);
+    }
+    if (node.type === "program") lines.push(node.script, "", draft.scripts?.[node.script] ?? "");
+    if (node.type === "branch") lines.push(...node.cases.map((entry) => entry.exit + " · " + JSON.stringify(entry.when)), say("providerDefault") + " · " + node.default);
+    if (node.type === "output") lines.push(say({ show: "workflowShow", copy: "workflowCopy", write_back: "workflowWriteBack" }[node.action]));
+    ui("node-detail").textContent = lines.join("\n");
+    ui("node-detail").hidden = false;
+  }
+  function draw() {
+    ui("name").textContent = draft?.name ?? say("workflowNew");
+    ui("no-draft").hidden = Boolean(draft);
+    for (const name of ["graph-tools", "debug-options", "publish"]) ui(name).hidden = !draft;
+    graph.hidden = !draft;
+    for (const name of ["history-options", "export"]) ui(name).hidden = !id;
+    ui("generate").textContent = say(draft ? "workflowRevise" : "workflowGenerate");
+    showNodeDetail();
+    if (draft) void renderGraph();
+  }
+
+  function updateGraph() {
+    graphView.update(draft, { selected: selectedNode, labels, changes: agentChanges, changeLabel });
+  }
+
+  async function renderGraph() {
+    if (graphView) {
+      updateGraph();
+      return;
+    }
+    const owner = session;
+    try {
+      graphModule ??= import("./workflow-graph.js").catch((error) => {
+        graphModule = null;
+        throw error;
+      });
+      const { mountWorkflowGraph } = await graphModule;
+      if (owner !== session || !draft) return;
+      if (!graphView) {
+        graph.replaceChildren();
+        graphView = mountWorkflowGraph(graph, {
+          onPick(node) {
+            selectedNode = node;
+            showNodeDetail();
+            updateGraph();
+          },
+          showLineKeys({ executionOnly, dataOnly }) {
+            ui("execution-only").hidden = !executionOnly;
+            ui("data-only").hidden = !dataOnly;
+          },
+        });
+      }
+      updateGraph();
+    } catch (error) {
+      if (owner === session) {
+        graph.textContent = say("workflowGraphUnavailable");
+        console.error(error);
+      }
+    }
+  }
+
+  function message(role, title) {
+    if (!title) return;
+    const node = elem("li", title);
+    node.dataset.role = role;
+    const dialogue = ui("dialogue");
+    dialogue.append(node);
+    dialogue.scrollTop = dialogue.scrollHeight;
+  }
+  function encode(file, limit) {
+    if (!file) return Promise.resolve(null);
+    if (file.size > limit) return Promise.reject("workflowFileTooLarge");
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject("workflowReadFailed");
+      reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+      reader.readAsDataURL(file);
+    });
+  }
+  function download(name, encoded, type = "application/octet-stream") {
+    const bytes = Uint8Array.from(atob(encoded), (entry) => entry.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const link = elem("a");
+    link.href = url; link.download = name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function sample() {
+    const [audio, vision] = await Promise.all([
+      encode(ui("sample-audio-label").hidden ? null : ui("sample-audio").files[0], 16 * 1024 * 1024),
+      encode(ui("sample-vision-label").hidden ? null : ui("sample-vision").files[0], 16 * 1024 * 1024),
+    ]);
+    const result = { text: checked("input").includes("text") ? ui("sample").value || null : null, audio, vision };
+    return Object.values(result).some(Boolean) ? result : null;
+  }
+  function renderReport(target, record, isTrial) {
+    target.replaceChildren();
+    if (!record) return;
+    const report = record.report;
+    if (!report) { target.append(elem("p", say("workflowState_cancelled"))); return; }
+    if (report.error) target.append(elem("p", say(report.error)));
+    if (report.delivery) target.append(elem("p", say("workflowState_" + report.delivery)));
+    if (record.result) target.append(elem("pre", record.result));
+    const list = elem("ol");
+    list.className = "workflow-steps";
+    for (const step of report.nodes) {
+      const row = elem("li"), detail = elem("details");
+      detail.open = step.status === "failed";
+      const summary = [step.name, say("workflowState_" + step.status, step.status), step.exit, step.elapsed_ms + " ms"];
+      detail.append(elem("summary", summary.filter(Boolean).join(" · ")));
+      const values = {
+        ...(step.input && { [say("workflowInput")]: step.input }),
+        ...(step.output && { [say("workflowOutput")]: step.output }),
+        ...(step.provider && { provider: step.provider, model: step.model }),
+        ...(step.actions && { actions: step.actions }),
+      };
+      if (step.error) detail.append(elem("p", say(step.error) + (step.detail ? " · " + step.detail : "")));
+      if (Object.keys(values).length) detail.append(elem("pre", JSON.stringify(values, null, 2)));
+      row.append(detail); list.append(row);
+    }
+    target.append(list);
+    for (const name of record.artifacts ?? []) target.append(button(name, () => void perform(async () => {
+      download(name, await call("artifact", { id: record.id, name, ...(isTrial ? { session } : { workflow: id }) }));
+    })));
+  }
+  function renderHistory() {
+    const selected = history.find((record) => record.id === ui("history").value);
+    ui("include-history").checked = false;
+    ui("include-history").disabled = !selected;
+    renderReport(ui("history-detail"), selected, false);
+  }
+  async function loadHistory() {
+    if (!id) return;
+    const previous = ui("history").value;
+    history = await call("history", id);
+    ui("history").replaceChildren(...history.map((item) => new Option(
+      new Date(item.started).toLocaleString() + " · " + say("workflowState_" + item.status, item.status), item.id)));
+    if (!history.length) ui("history").append(new Option(say("workflowHistoryEmpty"), ""));
+    if (history.some((record) => record.id === previous)) ui("history").value = previous;
+    renderHistory();
+  }
+
+  window.addEventListener("synumi-workflows-open", () => void perform(async () => { await loadList(); ready = true; }));
+  window.addEventListener("pagehide", closeSession);
+  ui("new").addEventListener("click", () => void perform(() => openDraft()));
+  ui("back").addEventListener("click", () => void perform(async () => {
+    closeSession();
+    ui("editor").hidden = true;
+    ui("library").hidden = false;
+    status(""); await loadList(); ui("new").focus();
+  }));
+  ui("import").addEventListener("click", () => ui("package").click());
+  ui("package").addEventListener("change", () => void perform(async () => {
+    const file = ui("package").files[0];
+    if (!file) return;
+    ui("package").value = "";
+    await openDraft(null, await call("import", await encode(file, 8 * 1024 * 1024)));
+  }));
+  ui("export").addEventListener("click", () => void perform(async () => {
+    const result = await call("export", id);
+    download(result.name.replace(/[<>:"/\\|?*]/g, "_") + ".synumi", result.bytes, "application/zip");
+  }));
+  for (const name of ["request", "shortcut", "sample", "sample-audio", "sample-vision", "source"]) {
+    ui(name).addEventListener("input", update);
+    ui(name).addEventListener("change", update);
+  }
+  for (const name of ["source-type", ...Object.keys(modes).map((kind) => "input-" + kind)]) {
+    ui(name).addEventListener("change", () => {
+      manualSource = true;
+      if (checked("input").some((kind) => kind !== "text")) ui("source-type").value = "file";
+      if (!checked("input").length) ui("input-text").checked = true;
+      applyInput(); draw(); update();
+    });
+  }
+  ui("profile").addEventListener("change", draw);
+  ui("profile-save").addEventListener("click", () => void perform(async () => {
+    await loadProfiles(await call("profile_save", { name: ui("profile-name").value, verified: checked("profile") }));
+    ui("profile-name").value = ""; draw();
+  }));
+  ui("history").addEventListener("change", renderHistory);
+  ui("history-options").addEventListener("toggle", () => {
+    if (ui("history-options").open) void perform(loadHistory);
+  });
+  ui("history-refresh").addEventListener("click", () => void perform(loadHistory));
+  ui("attach-trial").addEventListener("click", () => { attachTrial = !attachTrial; update(); });
+  ui("generate").addEventListener("click", () => void perform(async () => {
+    const request = ui("request").value.trim();
+    if (!request) return;
+    const next = [...messages, request];
+    status("workflowGenerating");
+    const result = await call("generate", {
+      request: { messages: next, draft, input_modalities: checked("input") },
+      session, id, profile: ui("profile").value || null,
+      history: ui("include-history").checked ? ui("history").value : null,
+      include_trial: attachTrial ? trial?.id : null, sample: await sample(),
+    });
+    messages = next;
+    message("user", request); message("agent", result.message);
+    ui("request").value = "";
+    ui("include-history").checked = false;
+    attachTrial = false;
+    if (result.draft) {
+      const previous = draft;
+      draft = result.draft;
+      if (manualSource) applyInput();
+      agentChanges = changesBetween(previous, draft);
+      fillInput(); draw();
+    }
+    status(result.draft ? "workflowDraftReady" : "");
+  }));
+  ui("debug").addEventListener("click", () => void perform(async () => {
+    status("workflowTesting");
+    const data = await sample();
+    trial = await call("debug", {
+      session, workflow: draft, profile: ui("profile").value || null, sample: data ?? {},
+      source: data ? null : ui("source").value.trim() || null, real_actions: ui("real-actions").checked,
+    });
+    attachTrial = false;
+    renderReport(ui("debug-result"), trial, true);
+    ui("debug-result").hidden = false;
+    status(trial.report.error || "workflowTested", Boolean(trial.report.error));
+  }));
+  ui("freeze").addEventListener("click", () => void perform(async () => {
+    const saved = await call("freeze", { id, workflow: draft, shortcut: ui("shortcut").value,
+      profile: ui("profile").value || null, source: ui("source").value.trim() || null });
+    id = saved.id;
+    ui("shortcut").value = saved.shortcut;
+    draw();
+    await loadHistory(); await loadList();
+    status("workflowFrozen");
+  }));
+
+  ui("zoom-in").addEventListener("click", () => graphView?.zoomIn());
+  ui("zoom-out").addEventListener("click", () => graphView?.zoomOut());
+  ui("zoom-reset").addEventListener("click", () => graphView?.fit());
+  update();
+})();

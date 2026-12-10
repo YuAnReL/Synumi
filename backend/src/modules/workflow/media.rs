@@ -1,0 +1,232 @@
+use super::{Data, Media, Modality};
+use crate::{providers::MediaPart, Settings};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+const MAX_MEDIA: usize = 16 * 1024 * 1024;
+const MAX_TEXT: usize = super::MAX_TEXT;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sample {
+    pub text: Option<String>,
+    pub audio: Option<String>,
+    pub vision: Option<String>,
+}
+
+pub fn resolve(workspace: &Path, path: &str) -> PathBuf {
+    workspace.join(path)
+}
+
+pub fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(io::Error::other("file exceeds the size limit"));
+    }
+    Ok(bytes)
+}
+
+fn media_type(bytes: &[u8]) -> Option<(Modality, &'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some((Modality::Image, "image/png", "png"))
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some((Modality::Image, "image/jpeg", "jpg"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some((Modality::Image, "image/gif", "gif"))
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some((Modality::Image, "image/webp", "webp"))
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+        Some((Modality::Audio, "audio/wav", "wav"))
+    } else if bytes.starts_with(b"ID3")
+        || matches!(bytes.get(..2), Some([0xff, second]) if second & 0xe6 == 0xe2)
+    {
+        Some((Modality::Audio, "audio/mp3", "mp3"))
+    } else if bytes.get(4..8) == Some(b"ftyp")
+        && !matches!(bytes.get(8..12), Some(b"M4A " | b"M4B "))
+    {
+        Some((Modality::Video, "video/mp4", "mp4"))
+    } else if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+        && bytes
+            .get(..bytes.len().min(128))
+            .is_some_and(|prefix| prefix.windows(4).any(|window| window == b"webm"))
+    {
+        Some((Modality::Video, "video/webm", "webm"))
+    } else {
+        None
+    }
+}
+
+fn store_media(path: &Path, bytes: &[u8], extension: &str) -> Result<Media, &'static str> {
+    let filename = format!("input.{extension}");
+    fs::write(path.join(&filename), bytes).map_err(|_| "workflowWorkspaceFailed")?;
+    Ok(Media { path: filename })
+}
+
+fn decode(encoded: &str) -> Result<Vec<u8>, &'static str> {
+    if encoded.len() > 4 * MAX_MEDIA.div_ceil(3) {
+        return Err("workflowInvalidMedia");
+    }
+    STANDARD
+        .decode(encoded)
+        .ok()
+        .filter(|bytes| bytes.len() <= MAX_MEDIA)
+        .ok_or("workflowInvalidMedia")
+}
+
+pub fn sample(
+    workspace: &Path,
+    sample: Sample,
+    allowed: &[Modality],
+) -> Result<Data, &'static str> {
+    let mut data = Data {
+        text: sample.text,
+        ..Data::default()
+    };
+    if data.text.is_some() && !allowed.contains(&Modality::Text) {
+        return Err("workflowInputModalities");
+    }
+    for (encoded, field) in [
+        (sample.audio, super::Field::Audio),
+        (sample.vision, super::Field::Vision),
+    ] {
+        if let Some(encoded) = encoded {
+            let bytes = decode(&encoded)?;
+            let (kind, _, extension) = media_type(&bytes).ok_or("workflowInvalidMedia")?;
+            if kind.field() != field || !allowed.contains(&kind) {
+                return Err("workflowInputModalities");
+            }
+            let media = store_media(workspace, &bytes, extension)?;
+            match field {
+                super::Field::Audio => data.audio = Some(media),
+                super::Field::Vision => data.vision = Some(media),
+                super::Field::Text => unreachable!(),
+            }
+        }
+    }
+    if !data.validate() || data == Data::default() {
+        return Err("workflowSampleRequired");
+    }
+    Ok(data)
+}
+
+pub fn file(workspace: &Path, path: &Path, allowed: &[Modality]) -> Result<Data, &'static str> {
+    let bytes = read_bounded(path, MAX_MEDIA).map_err(|_| "workflowInvalidMedia")?;
+    if let Some((kind, _, extension)) = media_type(&bytes) {
+        if !allowed.contains(&kind) {
+            return Err("workflowInputModalities");
+        }
+        let media = store_media(workspace, &bytes, extension)?;
+        return Ok(match kind {
+            Modality::Audio => Data {
+                audio: Some(media),
+                ..Data::default()
+            },
+            _ => Data {
+                vision: Some(media),
+                ..Data::default()
+            },
+        });
+    }
+    if allowed.contains(&Modality::Text) && bytes.len() <= MAX_TEXT {
+        if let Ok(text) = String::from_utf8(bytes) {
+            if !text.contains('\0') {
+                return Ok(Data::text(text));
+            }
+        }
+    }
+    Err("workflowInvalidMedia")
+}
+
+pub fn capabilities(settings: &Settings, verified: &[Modality]) -> Vec<Modality> {
+    if settings.model.trim().is_empty() {
+        return Vec::new();
+    }
+    let model = settings.model.to_ascii_lowercase();
+    let builtin_image = match settings.provider.as_str() {
+        "openai_api" | "openai_chatgpt" => {
+            matches!(
+                model.as_str(),
+                "gpt-4o"
+                    | "gpt-4o-mini"
+                    | "gpt-4.1"
+                    | "gpt-4.1-mini"
+                    | "gpt-4.1-nano"
+                    | "gpt-5"
+                    | "gpt-5-mini"
+                    | "gpt-5-nano"
+            ) || model.starts_with("gpt-4o-20")
+                || model.starts_with("gpt-4.1-20")
+        }
+        "anthropic" => {
+            model.starts_with("claude-3")
+                || model.starts_with("claude-sonnet-4")
+                || model.starts_with("claude-opus-4")
+                || model.starts_with("claude-haiku-4")
+        }
+        _ => false,
+    };
+    let mut supported = vec![Modality::Text];
+    if builtin_image || verified.contains(&Modality::Image) {
+        supported.push(Modality::Image);
+    }
+    if matches!(
+        settings.provider.as_str(),
+        "openai_compatible" | "openrouter"
+    ) && verified.contains(&Modality::Audio)
+    {
+        supported.push(Modality::Audio);
+    }
+    if settings.provider == "openrouter" && verified.contains(&Modality::Video) {
+        supported.push(Modality::Video);
+    }
+    supported
+}
+
+pub(crate) fn for_model(
+    workspace: &Path,
+    input: &Data,
+    requested: &[Modality],
+    supported: &[Modality],
+) -> Result<(Option<String>, Vec<MediaPart>), &'static str> {
+    if requested.iter().any(|kind| !supported.contains(kind)) {
+        return Err("workflowModelModality");
+    }
+    let text = if requested.contains(&Modality::Text) {
+        Some(input.text.clone().ok_or("workflowMissingField")?)
+    } else {
+        None
+    };
+    let mut media = Vec::new();
+    for (field, file) in [
+        (super::Field::Audio, &input.audio),
+        (super::Field::Vision, &input.vision),
+    ] {
+        if !requested.iter().any(|kind| kind.field() == field) {
+            continue;
+        }
+        let path = resolve(
+            workspace,
+            &file.as_ref().ok_or("workflowMissingField")?.path,
+        );
+        let bytes = read_bounded(&path, MAX_MEDIA).map_err(|_| "workflowInvalidMedia")?;
+        let (kind, mime, _) = media_type(&bytes).ok_or("workflowInvalidMedia")?;
+        if kind.field() != field || !requested.contains(&kind) || !supported.contains(&kind) {
+            return Err("workflowModelModality");
+        }
+        media.push(MediaPart {
+            mime,
+            encoded: STANDARD.encode(bytes),
+        });
+    }
+    Ok((text, media))
+}

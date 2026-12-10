@@ -1,0 +1,205 @@
+use super::*;
+use serde_json::json;
+use std::{fs, path::PathBuf};
+
+struct Workspace(PathBuf);
+impl Workspace {
+    fn new() -> Self {
+        let directory = std::env::temp_dir().join(format!("synumi-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        Self(directory)
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn branch_workflow() -> Workflow {
+    serde_json::from_value(json!({
+        "version":3,"name":"Action items",
+        "nodes":[
+            {"id":"source","name":"Input","type":"input","source":"clipboard","modalities":["text"]},
+            {"id":"branch","name":"Filter","type":"branch","cases":[
+                {"when":{"op":"contains","value":"task"},"exit":"match"},
+                {"when":{"op":"contains","value":"task"},"exit":"other"}
+            ],"default":"other_default"},
+            {"id":"format","name":"Format","type":"program","script":"scripts/format.js"},
+            {"id":"output","name":"Output","type":"output","action":"show"}
+        ],
+        "routes":[{"from":"source","to":"branch"},
+            {"from":"branch","to":"format","exit":"match"},
+            {"from":"branch","to":"output","exit":"other"},
+            {"from":"branch","to":"output","exit":"other_default"},
+            {"from":"format","to":"output"}],
+        "wires":[{"from":"source","to":"branch","field":"text"},
+            {"from":"branch","to":"format","field":"text"},
+            {"from":"branch","to":"format","field":"vision"},
+            {"from":"format","to":"output","field":"text"}],
+        "scripts":{"scripts/format.js":"function run(input) { if ('audio' in input || 'vision' in input) throw Error('unexpected'); synumi.writeText('action.txt', input.text); return {text: 'Output: ' + synumi.readText('action.txt')}; }"}
+    })).unwrap()
+}
+
+#[test]
+fn legacy_graphs_preserve_input_prompts_and_output() {
+    for (definition, count) in [
+        (
+            json!({"version":1,"name":"Old","input":"clipboard","instructions":"Translate","output":"copy"}),
+            1,
+        ),
+        (
+            json!({"version":2,"name":"Old","input":"clipboard","steps":[{"name":"First","instructions":"Translate"},
+            {"name":"Second","instructions":"Summarize"}],"output":"copy"}),
+            2,
+        ),
+    ] {
+        let workflow: Workflow = serde_json::from_value(definition).unwrap();
+        workflow.validate().unwrap();
+        assert_eq!(
+            workflow.input(),
+            Some((Input::Clipboard, [Modality::Text].as_slice()))
+        );
+        assert_eq!(workflow.output(), Some(Output::Copy));
+        assert_eq!(workflow.nodes.len(), count + 2);
+        assert!(
+            matches!(&workflow.nodes[1].kind, NodeKind::Llm { instructions, .. } if instructions == "Translate")
+        );
+        let encoded = serde_json::to_value(&workflow).unwrap();
+        assert_eq!(encoded["version"], VERSION);
+        serde_json::from_value::<Workflow>(encoded)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+}
+
+#[test]
+fn validates_endpoints_routes_conditions_and_script_paths() {
+    let mut workflow = branch_workflow();
+    workflow.validate().unwrap();
+    let mut duplicate = workflow.nodes[3].clone();
+    duplicate.id = "duplicate".into();
+    workflow.nodes.push(duplicate);
+    assert_eq!(workflow.validate(), Err("workflowEndpoints"));
+    workflow.nodes.pop();
+    workflow.routes[1].to = "branch".into();
+    assert_eq!(workflow.validate(), Err("workflowCycle"));
+    let mut workflow = branch_workflow();
+    workflow.routes.remove(3);
+    assert_eq!(workflow.validate(), Err("workflowInvalidRoute"));
+    let mut workflow = branch_workflow();
+    workflow.nodes[2].kind = NodeKind::Program {
+        script: "scripts/../outer.js".into(),
+    };
+    assert_eq!(workflow.validate(), Err("workflowInvalidScript"));
+}
+
+#[tokio::test]
+async fn selects_first_matching_branch_and_passes_only_explicit_fields() {
+    let fixture = Workspace::new();
+    let mut workflow = branch_workflow();
+    let input = Data {
+        text: Some("task: review".into()),
+        audio: Some(Media {
+            path: "ignored.wav".into(),
+        }),
+        vision: None,
+    };
+    let result = execute(&workflow, input, &fixture.0, None, false).await;
+    assert_eq!(result.report.error, None);
+    assert_eq!(result.report.nodes[1].exit.as_deref(), Some("match"));
+    assert_eq!(
+        result.data.unwrap().text.as_deref(),
+        Some("Output: task: review")
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("action.txt")).unwrap(),
+        "task: review"
+    );
+
+    workflow.wires.push(Wire {
+        from: "branch".into(),
+        to: "output".into(),
+        field: Field::Text,
+    });
+    let result = execute(
+        &workflow,
+        Data::text("nothing here".into()),
+        &fixture.0,
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(
+        result.report.nodes[1].exit.as_deref(),
+        Some("other_default")
+    );
+    assert_eq!(result.data.unwrap().text.as_deref(), Some("nothing here"));
+    assert_eq!(result.report.nodes.last().unwrap().status, "skipped");
+}
+
+#[tokio::test]
+async fn preview_can_use_workspace_and_blocks_network_until_real_execution() {
+    let fixture = Workspace::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let source =
+        format!("function run(input) {{ return {{text: http('http://{address}').text}}; }}");
+    let (trial, actions) =
+        program::run(source.clone(), Data::default(), fixture.0.clone(), false).await;
+    assert!(trial.is_err());
+    assert_eq!(actions[0].status, "preview");
+    let worker = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = [0; 1024];
+        let _ = stream.read(&mut bytes).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .unwrap();
+    });
+    let (result, actions) = program::run(source, Data::default(), fixture.0.clone(), true).await;
+    assert_eq!(result.unwrap().text.as_deref(), Some("ok"));
+    assert_eq!(actions[0].status, "executed");
+    worker.join().unwrap();
+}
+
+#[test]
+fn packages_keep_separate_scripts_and_reject_mismatched_paths() {
+    let fixture = branch_workflow();
+    let bytes = bundle::export(&fixture).unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(archive.len(), 2);
+    let reopened = bundle::import(&bytes).unwrap();
+    assert_eq!(
+        serde_json::to_value(&fixture).unwrap(),
+        serde_json::to_value(&reopened).unwrap()
+    );
+    let workspace = Workspace::new();
+    let revision = workspace.0.join("revision");
+    bundle::write_directory(&reopened, &revision).unwrap();
+    let manifest = fs::read_to_string(revision.join("workflow.json")).unwrap();
+    assert!(!manifest.contains("function run"));
+    fs::remove_file(revision.join("scripts/format.js")).unwrap();
+    assert!(bundle::read_directory(&revision).is_err());
+}
+
+#[test]
+fn image_capability_is_validated_at_the_model_boundary() {
+    let fixture = Workspace::new();
+    let settings = Settings::parse(&json!({"provider":"openai_api","model":"gpt-4o"})).unwrap();
+    fs::write(fixture.0.join("sample.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let data = Data {
+        vision: Some(Media {
+            path: "sample.png".into(),
+        }),
+        ..Data::default()
+    };
+    let caps = capabilities(&settings, &[]);
+    let (_, media) = super::media::for_model(&fixture.0, &data, &[Modality::Image], &caps).unwrap();
+    assert_eq!(media[0].mime, "image/png");
+    for caps in [&[Modality::Text][..], &[Modality::Video][..]] {
+        assert!(super::media::for_model(&fixture.0, &data, &[Modality::Image], caps).is_err());
+    }
+}

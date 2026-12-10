@@ -35,6 +35,8 @@ The local deployment record covers the development-signed test package, installa
 Run on an Apple Silicon Mac with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#macos). From the repository root:
 
 ```sh
+pnpm --dir frontend/ui/tauri install --frozen-lockfile
+pnpm --dir frontend/ui/tauri build
 MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 bash frontend/ui/tauri/package-macos.sh frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri dist/synumi-macos-arm64
 ```

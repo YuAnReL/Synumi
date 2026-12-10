@@ -1,11 +1,19 @@
 use crate::{
-    clipboard::{self, ReadError, ReadSource},
     desktop,
+    failure::Failure,
+    input::{
+        self,
+        clipboard::{self, ReadSource},
+        draft_after_capture, Draft, Snapshot,
+    },
+    module_host::ModuleHost,
+    output,
     review::{Gate, Phase},
     settings::{self, Settings},
-    worker::{Failure, Snapshot, Workers},
+    workflows::{FormalRun, SavedWorkflow, Workflows},
 };
 use serde_json::{json, Value};
+use synumi_refinement::modules::workflow::{self, Data, Input as WorkflowInput, Output as WorkflowOutput, Run};
 use std::{
     cell::Cell,
     future::{pending, Future},
@@ -60,42 +68,19 @@ impl Notice {
     }
 }
 
-#[derive(Clone)]
-enum Draft {
-    Input(Snapshot),
-    Clipboard { text: String, origin: isize },
-}
-
-impl Draft {
-    fn text(&self) -> &str {
-        match self {
-            Self::Input(snapshot) => &snapshot.text,
-            Self::Clipboard { text, .. } => text,
-        }
-    }
-
-    fn input(&self) -> Option<&Snapshot> {
-        match self {
-            Self::Input(snapshot) => Some(snapshot),
-            Self::Clipboard { .. } => None,
-        }
-    }
-
-    fn origin(&self) -> isize {
-        match self {
-            Self::Input(snapshot) => snapshot.origin,
-            Self::Clipboard { origin, .. } => *origin,
-        }
-    }
-}
-
 struct Review {
     gate: Gate<Draft>,
     notice: Notice,
     dragged_id: Option<u64>,
+    display_only: bool,
+    workflow_delivery: Option<(u64, Result<(), Failure>)>,
 }
 
 impl Review {
+    fn new() -> Self {
+        Self { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None, display_only: false, workflow_delivery: None }
+    }
+
     fn capture(&mut self, id: u64, draft: Draft, now: Instant) -> bool {
         self.gate.captured(id, draft, now + LIFETIME)
     }
@@ -136,7 +121,7 @@ impl Review {
                     Draft::Clipboard { text, .. } => (text, true, true),
                 };
                 return json!({"id":job.id, "phase":phase, "original":original, "refined":job.proposal, "preview":job.preview,
-                    "clipboard":clipboard, "copy_only":copy_only,
+                    "clipboard":clipboard, "copy_only":copy_only, "display_only":self.display_only,
                     "unchanged":job.proposal.as_deref() == Some(original.as_str())});
             }
         }
@@ -159,7 +144,8 @@ struct Host {
     origin_epoch: AtomicU64,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
-    workers: Result<Workers, Failure>,
+    module_host: Result<ModuleHost, Failure>,
+    workflows: Result<Workflows, &'static str>,
     clipboard_listener: Option<clipboard::Listener>,
 }
 
@@ -469,7 +455,12 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
         "minimize" => window.minimize(),
         "maximize" if window.is_maximized().map_err(failed)? => window.unmaximize(),
         "maximize" => window.maximize(),
-        "close" => window.close(),
+        "close" => {
+            if let Some(host) = window.try_state::<Host>() {
+                if let Ok(workflows) = &host.workflows { workflows.close_trials(); }
+            }
+            window.close()
+        }
         _ => return Err("Invalid window action."),
     }
     .map_err(failed)?;
@@ -479,8 +470,24 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
 #[tauri::command]
 async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, value: Option<Value>) -> Result<Value, &'static str> {
     let host = app.state::<Host>();
-    app.state::<Settings>().invoke(&app, host.workers.as_ref().map_err(|error| error.message()),
-        &action, value.unwrap_or(Value::Null), &window).await
+    let value = value.unwrap_or(Value::Null);
+    if action.starts_with("workflow_") {
+        if window.label() != settings::WINDOW {
+            return Err("Settings window required.");
+        }
+        return host.workflows.as_ref().map_err(|error| *error)?.invoke(
+            &app, host.module_host.as_ref().map_err(|error| error.message_key()), &action, value,
+        ).await;
+    }
+    app.state::<Settings>()
+        .invoke(
+            &app,
+            host.module_host.as_ref().map_err(|error| error.message()),
+            &action,
+            value,
+            &window,
+        )
+        .await
 }
 
 fn refresh(app: &AppHandle) {
@@ -698,47 +705,38 @@ fn publish_preview(app: &AppHandle, id: u64, target: isize, text: String) {
     }
 }
 
-async fn read_clipboard(source: ReadSource) -> Result<String, ReadError> {
-    match tokio::time::timeout(
-        Duration::from_secs(2),
-        tauri::async_runtime::spawn_blocking(move || clipboard::read_text(source)),
-    ).await {
-        Ok(Ok(result)) => result,
-        _ => Err(ReadError::Unavailable),
-    }
-}
-
-async fn draft_after_capture(
-    captured: Result<Option<Snapshot>, Failure>,
-    original: isize,
-    clipboard: impl Future<Output = Option<Result<String, ReadError>>>,
-) -> Result<Option<Draft>, Failure> {
-    match captured {
-        Ok(snapshot) => Ok(snapshot.map(Draft::Input)),
-        Err(Failure::Capture) => match clipboard.await {
-            Some(Ok(text)) => Ok(Some(Draft::Clipboard { text, origin: original })),
-            Some(Err(_)) => Err(Failure::Capture),
-            None => Ok(None),
-        },
-        Err(error) => Err(error),
-    }
-}
-
-async fn capture_and_refine(
+async fn run_shortcut(
     app: &AppHandle,
     id: u64,
     original: isize,
     clipboard_source: ReadSource,
+    workflow: Option<&SavedWorkflow>,
+    formal: &mut Option<FormalRun<'_>>,
 ) -> Result<(), Failure> {
     let host = app.state::<Host>();
-    let workers = host.workers.as_ref().map_err(|error| *error)?;
-    let Some(captured) = while_live(app, id, original, workers.capture(original)).await else {
-        return Ok(());
-    };
-    let clipboard = while_live(app, id, original, read_clipboard(clipboard_source));
-    let Some(draft) = draft_after_capture(captured, original, clipboard).await? else {
-        cancel(app, Some(id), Notice::Hidden);
-        return Ok(());
+    let module_host = host.module_host.as_ref().map_err(|error| *error)?;
+    let text_input = &module_host.input;
+    let source = workflow.and_then(|item| item.workflow.input()).map(|(source, _)| source);
+    let draft = if source == Some(WorkflowInput::File) {
+        Draft::Clipboard {
+            text: workflow.and_then(|item| item.source.clone()).unwrap_or_default(),
+            origin: original,
+        }
+    } else {
+        let captured = if source == Some(WorkflowInput::Clipboard) {
+            Err(Failure::Capture)
+        } else {
+            let Some(captured) = while_live(app, id, original, text_input.capture(original)).await else {
+                return Ok(());
+            };
+            captured
+        };
+        let clipboard = while_live(app, id, original, input::read_clipboard(clipboard_source));
+        let Some(draft) = draft_after_capture(captured, original, clipboard).await? else {
+            cancel(app, Some(id), Notice::Hidden);
+            return Ok(());
+        };
+        draft
     };
     if !live(app, id, original)
         || !host.review.lock().unwrap().capture(id, draft.clone(), Instant::now())
@@ -746,20 +744,51 @@ async fn capture_and_refine(
         return Ok(());
     }
     refresh(app);
-    let options = app.state::<Settings>().options();
-    let refinement = workers.refine(draft.text(), options, |preview| {
-        publish_preview(app, id, original, preview);
-    });
-    let Some(proposal) = while_live(app, id, original, refinement).await else {
-        return Ok(());
+    let proposal = if let (Some(item), Some(record)) = (workflow, formal.as_mut()) {
+        let input = match item.workflow.input() {
+            Some((WorkflowInput::File, allowed)) => item.source.as_deref()
+                .ok_or("workflowFileSourceRequired")
+                .and_then(|path| workflow::file_input(&record.directory, std::path::Path::new(path), allowed)),
+            _ => Ok(Data::text(draft.text().to_owned())),
+        };
+        let processing = async {
+            match input {
+                Ok(input) => module_host.run_workflow(
+                    &item.workflow, input, &record.directory, item.profile.as_deref(), true,
+                ).await,
+                Err(error) => Run::input_error(&item.workflow, error),
+            }
+        };
+        let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
+        record.mark(result.report);
+        result.data.and_then(|data| data.text).ok_or(Failure::Model)?
+    } else {
+        let processing = module_host.edit_text(draft.text(), app.state::<Settings>().options(), |preview| {
+                publish_preview(app, id, original, preview);
+        });
+        let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
+        result?
     };
-    let proposal = proposal?;
     if let Some(snapshot) = draft.input() {
-        let Some(verified) = while_live(app, id, original, workers.verify(snapshot, companion(app))).await
+        let Some(verified) =
+            while_live(app, id, original, text_input.verify(snapshot, companion(app))).await
         else {
             return Ok(());
         };
         verified?;
+    }
+    let action = workflow.and_then(|item| item.workflow.output());
+    if action == Some(WorkflowOutput::Copy) {
+        let result = copy_workflow_result(app, id, original, proposal).await;
+        if let Some(record) = formal.as_mut() {
+            record.delivered(match result { Ok(true) => "executed", Ok(false) => "cancelled", Err(_) => "failed" });
+        }
+        return result.map(|_| ());
+    }
+    if action == Some(WorkflowOutput::WriteBack)
+        && draft.input().is_none_or(|snapshot| snapshot.copy_only)
+    {
+        return Err(Failure::Verify);
     }
     let ready = host
         .review
@@ -772,25 +801,70 @@ async fn capture_and_refine(
         return Ok(());
     }
     refresh(app);
+    if let Some(record) = formal.as_mut() {
+        record.delivered(if action == Some(WorkflowOutput::WriteBack) { "pending_confirmation" } else { "displayed" });
+    }
     if let Some(snapshot) = draft.input() {
         while let Some(verified) = while_live(app, id, original, async {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            workers.verify(snapshot, companion(app)).await
+            text_input.verify(snapshot, companion(app)).await
         }).await {
             verified?;
         }
     } else {
         while_live(app, id, original, pending::<()>()).await;
     }
+    if action == Some(WorkflowOutput::WriteBack) {
+        let mut review = host.review.lock().unwrap();
+        let delivery = review.workflow_delivery.take_if(|(job, _)| *job == id);
+        if let Some(record) = formal.as_mut() {
+            let status = match delivery {
+                Some((_, Ok(()))) => "executed",
+                Some((_, Err(error))) => {
+                    if let Some(item) = workflow { record.failed(&item.workflow, error.message_key()); }
+                    "failed"
+                }
+                None => "cancelled",
+            };
+            record.delivered(status);
+        }
+    }
     Ok(())
 }
 
-fn shortcut(app: &AppHandle) {
+pub(crate) fn copy_workflow_sample(app: &AppHandle, text: &str) -> bool {
+    let host = app.state::<Host>();
+    output::copy_workflow(text, host.clipboard_listener.as_ref())
+}
+
+async fn copy_workflow_result(app: &AppHandle, id: u64, origin: isize, proposal: String) -> Result<bool, Failure> {
+    let (reply, result) = tokio::sync::oneshot::channel();
+    let app_handle = app.clone();
+    app.run_on_main_thread(move || {
+        let copied = if live(&app_handle, id, origin) {
+            let host = app_handle.state::<Host>();
+            if output::copy_workflow(&proposal, host.clipboard_listener.as_ref()) {
+                cancel(&app_handle, Some(id), Notice::Hidden);
+                Ok(true)
+            } else {
+                Err(Failure::Copy)
+            }
+        } else {
+            Ok(false)
+        };
+        let _ = reply.send(copied);
+    }).map_err(|_| Failure::Copy)?;
+    result.await.map_err(|_| Failure::Copy)?
+}
+
+fn shortcut(app: &AppHandle, workflow: Option<SavedWorkflow>) {
     if let Some(window) = app.get_webview_window(settings::WINDOW)
         .filter(|window| window.is_focused().unwrap_or(false))
     {
         // Windows delivers the registered chord to the host before WebView2 can see it.
-        let _ = window.eval("window.dispatchEvent(new Event('synumi-registered-shortcut'))");
+        if workflow.is_none() {
+            let _ = window.eval("window.dispatchEvent(new Event('synumi-registered-shortcut'))");
+        }
         return;
     }
     if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
@@ -813,6 +887,8 @@ fn shortcut(app: &AppHandle) {
         let Some(id) = review.gate.start() else {
             return;
         };
+        review.display_only = workflow.as_ref()
+            .is_some_and(|item| item.workflow.output() != Some(WorkflowOutput::WriteBack));
         host.origin_epoch.store(epoch, Ordering::Release);
         let had_notice = !matches!(review.notice, Notice::Hidden);
         review.notice = Notice::Hidden;
@@ -823,7 +899,21 @@ fn shortcut(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = capture_and_refine(&app, id, original, clipboard_source).await {
+        let state = app.state::<Host>();
+        let mut formal = match (&state.workflows, &workflow) {
+            (Ok(store), Some(item)) => match store.start(item) {
+                Ok(run) => Some(run),
+                Err(_) => {
+                    cancel(&app, Some(id), Notice::Problem(Failure::Setup));
+                    return;
+                }
+            },
+            _ => None,
+        };
+        if let Err(error) = run_shortcut(&app, id, original, clipboard_source, workflow.as_ref(), &mut formal).await {
+            if let (Some(record), Some(item)) = (&mut formal, &workflow) {
+                record.failed(&item.workflow, error.message_key());
+            }
             let notice = {
                 let host = app.state::<Host>();
                 let review = host.review.lock().unwrap();
@@ -847,7 +937,7 @@ fn welcome(app: &AppHandle, first_launch: bool) {
     };
     let mut review = host.review.lock().unwrap();
     if review.gate.job().is_none() {
-        review.notice = match &host.workers {
+        review.notice = match &host.module_host {
             Ok(_) => Notice::Welcome { first_launch },
             Err(error) => Notice::Problem(*error),
         };
@@ -928,13 +1018,9 @@ fn review_edit(
     text: String,
 ) -> Result<bool, &'static str> {
     authorize(&window)?;
-    Ok(app
-        .state::<Host>()
-        .review
-        .lock()
-        .unwrap()
-        .gate
-        .edit(id, text, Instant::now()))
+    let host = app.state::<Host>();
+    let mut review = host.review.lock().unwrap();
+    Ok(!review.display_only && review.gate.edit(id, text, Instant::now()))
 }
 
 #[tauri::command]
@@ -975,6 +1061,9 @@ async fn review_decision(
     text: Option<String>,
 ) -> Result<bool, &'static str> {
     authorize(&window)?;
+    if action != "cancel" && app.state::<Host>().review.lock().unwrap().display_only {
+        return Ok(false);
+    }
     match action.as_str() {
         #[cfg(target_os = "macos")]
         "copy" => return copy_review(&app, id, text).await,
@@ -1011,7 +1100,7 @@ async fn review_decision(
         cancel(&app, Some(id), Notice::Hidden);
         return Ok(false);
     }
-    let Ok(workers) = &host.workers else {
+    let Ok(module_host) = &host.module_host else {
         return Ok(false);
     };
     let claim = host
@@ -1025,10 +1114,8 @@ async fn review_decision(
     };
     refresh(&app);
     let result = async {
-        workers.verify(&snapshot, companion(&app)).await?;
-        workers
-            .apply(&snapshot, &replacement, companion(&app))
-            .await
+        module_host.input.verify(&snapshot, companion(&app)).await?;
+        output::write_back(&module_host.input, &snapshot, &replacement, companion(&app)).await
     }
     .await;
     let notice = match &result {
@@ -1037,6 +1124,7 @@ async fn review_decision(
     };
     let completed = {
         let mut review = host.review.lock().unwrap();
+        review.workflow_delivery = Some((id, result));
         let completed = review.gate.complete(id);
         if completed {
             review.notice = notice;
@@ -1067,7 +1155,7 @@ async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<b
             }) else { return false; };
             let Some(text) = text.as_deref().or(job.proposal.as_deref()).filter(|text| crate::review::valid_draft(text))
             else { return false; };
-            if !clipboard::write_suggestion(text) { return false; }
+            if !output::copy_suggestion(text) { return false; }
             review.gate.cancel(Some(id))
         });
         if copied { refresh(&handle); }
@@ -1086,7 +1174,13 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
-            if event.state() == ShortcutState::Pressed && app.state::<Settings>().active(binding.id()) { shortcut(app); }
+            if event.state() != ShortcutState::Pressed { return; }
+            if app.state::<Settings>().active(binding.id()) {
+                shortcut(app, None);
+            } else if let Some(workflow) = app.state::<Host>().workflows.as_ref().ok()
+                .and_then(|workflows| workflows.for_shortcut(binding.id())) {
+                shortcut(app, Some(workflow));
+            }
         }).build())
         .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, popup_drag, tray_action, settings_action, settings_window])
         .on_page_load(|webview, payload| {
@@ -1102,14 +1196,16 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-                crate::input::system::track_activations();
+                crate::platform_input::system::track_activations();
             }
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
             app.manage(Host {
-                review: Mutex::new(Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None }),
+                review: Mutex::new(Review::new()),
                 origin_epoch: AtomicU64::new(0),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
-                tray: tokio::sync::Mutex::new(()), workers: Workers::new(directory, legacy),
+                tray: tokio::sync::Mutex::new(()),
+                workflows: Workflows::load(&directory),
+                module_host: ModuleHost::new(directory, legacy),
                 clipboard_listener: clipboard::Listener::start(),
             });
             app.manage(settings);
@@ -1136,6 +1232,9 @@ pub fn run() {
             let startup = std::env::args_os().any(|argument| argument == "--startup");
             let settings = app.state::<Settings>();
             let registered = settings.register(app.handle());
+            if let Ok(workflows) = &app.state::<Host>().workflows {
+                workflows.register(app.handle());
+            }
             if !registered && !startup {
                 cancel(app.handle(), None, Notice::ShortcutUnavailable);
             }
@@ -1143,7 +1242,11 @@ pub fn run() {
                 request_settings(app.handle());
             } else if std::env::args_os().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
                 welcome(app.handle(), false);
-            } else if !startup && registered && app.state::<Host>().workers.is_ok() && settings.needs_welcome() {
+            } else if !startup
+                && registered
+                && app.state::<Host>().module_host.is_ok()
+                && settings.needs_welcome()
+            {
                 welcome(app.handle(), true);
             }
             Ok(())
@@ -1188,6 +1291,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::clipboard::ReadError;
 
     #[test]
     fn review_accepts_both_platforms_homepage_urls() {
@@ -1216,7 +1320,7 @@ mod tests {
         assert_eq!(draft.origin(), 1);
         assert!(draft.input().is_none());
 
-        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
+        let mut review = Review::new();
         let id = review.gate.start().unwrap();
         let now = Instant::now();
         assert!(review.capture(id, draft, now));
@@ -1258,7 +1362,7 @@ mod tests {
 
     #[test]
     fn capture_failure_shows_a_dismissible_notice_without_an_applicable_review() {
-        let mut review = Review { gate: Gate::new(), notice: Notice::Hidden, dragged_id: None };
+        let mut review = Review::new();
         let id = review.gate.start().unwrap();
         let snapshot = review.gate.job().unwrap().snapshot.as_ref().and_then(Draft::input);
         let notice = Notice::for_failure(id, Failure::Capture, 1, snapshot);
@@ -1278,14 +1382,13 @@ mod tests {
     #[test]
     fn a_draft_problem_timeout_only_dismisses_its_own_notice() {
         let mut review = Review {
-            gate: Gate::new(),
-            dragged_id: None,
             notice: Notice::DraftProblem {
                 id: 2,
                 error: Failure::Model,
                 original: 1,
                 bounds: Some((20.0, 200.0, 500.0)),
             },
+            ..Review::new()
         };
         assert!(!review.dismiss_draft_problem(1));
         assert!(review.visible());

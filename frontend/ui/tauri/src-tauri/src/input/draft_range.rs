@@ -1,7 +1,7 @@
 use fancy_regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{ops::Range, sync::LazyLock};
-use crate::input::{text_boundary, Selection};
+use crate::platform_input::{text_boundary, Selection};
 
 static FENCES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -114,7 +114,7 @@ pub fn preserves_literals(text: &str, range: &Range<usize>) -> bool {
 mod tests {
     use super::*;
     #[cfg(windows)]
-    use crate::input::Source;
+    use crate::platform_input::Source;
 
     #[test]
     fn selection_and_verified_checkpoint_precede_the_paragraph() {

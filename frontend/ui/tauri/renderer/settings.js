@@ -154,7 +154,8 @@ function showTab(index, focus = false) {
   if (index !== tab) byId("settings-content").scrollTop = 0;
   tab = index;
   const onModel = tabs[tab] === modelTab;
-  if (onModel) stopShortcutRecording();
+  const onWorkflows = tabs[tab].id === "workflows-tab";
+  if (index !== 0) stopShortcutRecording();
   tabs.forEach((button, position) => {
     button.setAttribute("aria-selected", String(position === index));
     button.tabIndex = position === index ? 0 : -1;
@@ -166,15 +167,18 @@ function showTab(index, focus = false) {
   save.disabled = saving || (onModel ? !model || accountBusy || (chatgpt && !accountModelPicker.value) : !general);
   modelStatus.hidden = !onModel;
   byId("config-status").hidden = onModel;
+  byId("settings-footer").hidden = onWorkflows;
   if (focus) tabs[index].focus();
   if (onModel && chatgpt && accountModels === undefined) void loadAccountModels();
+  if (onWorkflows) window.dispatchEvent(new Event("synumi-workflows-open"));
 }
 
 tabs.forEach((button, index) => button.addEventListener("click", () => showTab(index)));
 tabList.addEventListener("keydown", (event) => {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  showTab(event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - tab, true);
+  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  showTab(event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (tab + direction + tabs.length) % tabs.length, true);
 });
 
 function keyHint() {
@@ -562,7 +566,7 @@ async function saveProvider() {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (save.disabled) return;
+  if (save.disabled || tabs[tab].id === "workflows-tab") return;
   stopShortcutRecording();
   const onModel = tabs[tab] === modelTab;
   const status = onModel ? "model-status" : "config-status";

@@ -54,6 +54,16 @@ Synumi shows the two-page guide once per configuration folder on a normal launch
 
 To preview the guide every time you open Synumi, add `--debug-guide` to a Windows shortcut's target after the executable path, or run `& .\word-refiner-tauri.exe --debug-guide` from its folder in PowerShell. Launching again with that flag reopens the guide in the running instance when no draft review is active. The preview leaves the first-run marker untouched. Remove the flag to return to normal startup.
 
+## Workflows
+
+Open **Settings → Workflows** and select **+**. Set the input sources and modalities under **Input configuration**, then describe the workflow in the message box. A file source uses an absolute path on this device. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript. Drag the canvas to pan and use the zoom buttons to adjust the view.
+
+Use **Test draft** with text or media samples, or with the configured file source. Tests run scripts and model steps, and can write temporary files inside the run workspace. Enable real actions in the test to send script network requests, copy results, or write outside the run workspace. Testing write-back shows a preview. A frozen write-back workflow uses the normal review and confirmation flow on the original input.
+
+Choose a shortcut and select **Freeze workflow**. The workflow inherits the global model configuration by default. To pin another configuration, save it in Model provider, then save a named copy from the workflow editor. Reopen a workflow to view its recent runs, inspect node results and intermediate files, and attach a selected report to an Agent message. Synumi keeps the ten most recent formal runs, including their temporary workspaces, per workflow.
+
+Export packages contain the workflow definition and its JavaScript files. Import opens a new draft. Choose local model settings, a file source if needed, and a shortcut before freezing the imported workflow.
+
 ## Build and package
 
 The portable executable embeds the refinement engine and the Windows focused-input connector and uses the system WebView2 Runtime. [Microsoft WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
@@ -61,8 +71,12 @@ The portable executable embeds the refinement engine and the Windows focused-inp
 For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
 
 ```powershell
+pnpm --dir frontend/ui/tauri install --frozen-lockfile
+pnpm --dir frontend/ui/tauri build
 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
 ```
+
+The workflow canvas build uses Node.js and pnpm. The release executable embeds its generated JavaScript and CSS.
 
 To assemble the portable package, run the packaging script from the repository root. It checks the executable architecture and creates a folder and a ZIP with the same basename.
 

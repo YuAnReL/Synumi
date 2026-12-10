@@ -1,0 +1,17 @@
+{
+  "name": "synumi-tauri-renderer",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "esbuild workflow-graph/index.jsx --bundle --minify --format=esm --target=chrome109,safari16 --outfile=renderer/workflow-graph.js",
+    "test": "node --test test/*.test.cjs test/*.test.mjs"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.11.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  }
+}

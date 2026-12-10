@@ -1,0 +1,130 @@
+use super::{script_path, Workflow, MAX_SCRIPT};
+use std::{
+    io::{Cursor, Read, Write},
+    path::Path,
+};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_BUNDLE: usize = 8 * 1024 * 1024;
+const MAX_DEFINITION: usize = 1024 * 1024;
+
+pub fn export(workflow: &Workflow) -> Result<Vec<u8>, &'static str> {
+    workflow.validate()?;
+    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    archive
+        .start_file("workflow.json", options)
+        .map_err(|_| "workflowPackageFailed")?;
+    let definition = serde_json::to_vec_pretty(&workflow.without_scripts())
+        .map_err(|_| "workflowPackageFailed")?;
+    if definition.len() > MAX_DEFINITION {
+        return Err("workflowPackageFailed");
+    }
+    archive
+        .write_all(&definition)
+        .map_err(|_| "workflowPackageFailed")?;
+    for (name, source) in &workflow.scripts {
+        archive
+            .start_file(name, options)
+            .map_err(|_| "workflowPackageFailed")?;
+        archive
+            .write_all(source.as_bytes())
+            .map_err(|_| "workflowPackageFailed")?;
+    }
+    archive
+        .finish()
+        .map(|cursor| cursor.into_inner())
+        .map_err(|_| "workflowPackageFailed")
+}
+
+pub fn import(bytes: &[u8]) -> Result<Workflow, &'static str> {
+    if bytes.len() > MAX_BUNDLE {
+        return Err("workflowPackageInvalid");
+    }
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| "workflowPackageInvalid")?;
+    if !(1..=super::definition::MAX_NODES + 1).contains(&archive.len()) {
+        return Err("workflowPackageInvalid");
+    }
+    let mut workflow: Workflow = {
+        let file = archive
+            .by_name("workflow.json")
+            .map_err(|_| "workflowPackageInvalid")?;
+        let bytes = bounded(file, MAX_DEFINITION)?;
+        serde_json::from_slice(&bytes).map_err(|_| "workflowPackageInvalid")?
+    };
+    if !workflow.scripts.is_empty() {
+        return Err("workflowPackageInvalid");
+    }
+    let mut count = 0;
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index(index)
+            .map_err(|_| "workflowPackageInvalid")?;
+        let name = file.name().to_owned();
+        if name == "workflow.json" {
+            count += 1;
+            continue;
+        }
+        if !file.is_file() || file.is_symlink() || !script_path(&name) {
+            return Err("workflowPackageInvalid");
+        }
+        let source =
+            String::from_utf8(bounded(file, MAX_SCRIPT)?).map_err(|_| "workflowPackageInvalid")?;
+        if workflow.scripts.insert(name, source).is_some() {
+            return Err("workflowPackageInvalid");
+        }
+    }
+    if count != 1 {
+        return Err("workflowPackageInvalid");
+    }
+    workflow.validate()?;
+    Ok(workflow)
+}
+
+fn bounded(file: impl Read, limit: usize) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "workflowPackageInvalid")?;
+    (bytes.len() <= limit)
+        .then_some(bytes)
+        .ok_or("workflowPackageInvalid")
+}
+
+pub fn write_directory(workflow: &Workflow, directory: &Path) -> Result<(), &'static str> {
+    use std::fs;
+    workflow.validate()?;
+    fs::create_dir(directory).map_err(|_| "workflowSaveFailed")?;
+    if !workflow.scripts.is_empty() {
+        fs::create_dir(directory.join("scripts")).map_err(|_| "workflowSaveFailed")?;
+        for (name, source) in &workflow.scripts {
+            fs::write(directory.join(name), source).map_err(|_| "workflowSaveFailed")?;
+        }
+    }
+    let definition =
+        serde_json::to_vec_pretty(&workflow.without_scripts()).map_err(|_| "workflowSaveFailed")?;
+    fs::write(directory.join("workflow.json"), definition).map_err(|_| "workflowSaveFailed")
+}
+
+pub fn read_directory(directory: &Path) -> Result<Workflow, &'static str> {
+    let definition = super::media::read_bounded(&directory.join("workflow.json"), MAX_DEFINITION)
+        .map_err(|_| "workflowReadFailed")?;
+    let mut workflow: Workflow =
+        serde_json::from_slice(&definition).map_err(|_| "workflowReadFailed")?;
+    workflow.validate_graph()?;
+    if !workflow.scripts.is_empty() {
+        return Err("workflowReadFailed");
+    }
+    let paths = workflow
+        .script_paths()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    for name in paths {
+        let bytes = super::media::read_bounded(&directory.join(&name), MAX_SCRIPT)
+            .map_err(|_| "workflowReadFailed")?;
+        let source = String::from_utf8(bytes).map_err(|_| "workflowReadFailed")?;
+        workflow.scripts.insert(name, source);
+    }
+    workflow.validate()?;
+    Ok(workflow)
+}

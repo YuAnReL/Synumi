@@ -1,0 +1,66 @@
+.workflow-graph .react-flow {
+  --xy-background-pattern-dots-color-default: var(--control-border);
+  --xy-attribution-background-color-default: var(--group-surface);
+  border-radius: inherit;
+}
+.workflow-graph .react-flow__edge-text { fill: var(--text); font-weight: 600; }
+.workflow-graph .react-flow__edge-textbg { fill: var(--readonly-surface); }
+
+.workflow-card {
+  box-sizing: border-box;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--group-surface);
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  color: var(--text);
+}
+.workflow-card[data-type="input"], .workflow-card[data-type="output"] {
+  background: var(--secondary-surface);
+}
+.workflow-card[data-agent-change="added"] {
+  --workflow-change-color: #22c55e;
+  --workflow-change-glow: #22c55e80;
+}
+.workflow-card[data-agent-change="updated"] {
+  --workflow-change-color: #eab308;
+  --workflow-change-glow: #eab30880;
+}
+.workflow-card[data-agent-change] {
+  border-color: var(--workflow-change-color);
+  box-shadow: 0 0 0 1px var(--workflow-change-color), 0 0 10px 2px var(--workflow-change-glow);
+}
+.workflow-card[data-selected] { outline: 2px solid var(--settings-tab-line); }
+.workflow-card button.workflow-card-title {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  margin: 0;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.workflow-card-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.workflow-card-title span { font-size: 11px; color: var(--muted-text); }
+.workflow-port {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 10px;
+  text-align: center;
+}
+.workflow-port-input { top: 0; padding-top: 3px; }
+.workflow-port-output { bottom: 0; padding-bottom: 3px; }
+.workflow-port span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workflow-graph .workflow-port .react-flow__handle {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--group-surface);
+}

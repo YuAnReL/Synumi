@@ -5,14 +5,17 @@ edition = "2021"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 fancy-regex = "0.17"
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "native-tls", "system-proxy"] }
+rquickjs = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["rt", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

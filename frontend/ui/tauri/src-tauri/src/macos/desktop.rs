@@ -1,4 +1,4 @@
-use crate::input::system;
+use crate::platform_input::system;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
 use tauri::{

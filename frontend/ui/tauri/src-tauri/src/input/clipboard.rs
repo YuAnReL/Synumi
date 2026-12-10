@@ -67,6 +67,10 @@ static RECENT: Mutex<Recent> = Mutex::new(Recent {
 pub struct Listener(isize);
 
 impl Listener {
+    pub(crate) fn owner(&self) -> HWND {
+        self.0 as HWND
+    }
+
     pub fn start() -> Option<Self> {
         let hwnd = unsafe {
             CreateWindowExW(
@@ -130,7 +134,7 @@ unsafe extern "system" fn clipboard_message(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-pub fn ignore_copied_suggestion() {
+pub(crate) fn ignore_copied_suggestion() {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     if let Ok(mut recent) = RECENT.lock() {
         recent.ignored = Some(sequence);

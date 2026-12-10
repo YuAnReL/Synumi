@@ -6,6 +6,7 @@
   <title data-i18n="settingsTitle">Synumi Settings</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="workflow-graph.css">
   <link rel="stylesheet" href="dark.css" media="(prefers-color-scheme: dark)">
 </head>
 <body>
@@ -29,6 +30,7 @@
       <div class="settings-tabs" role="tablist" aria-label="Settings" data-i18n-aria-label="settings">
         <button id="refine-tab" type="button" role="tab" aria-selected="true" aria-controls="refine-panel" data-i18n="general">General</button>
         <button id="model-tab" type="button" role="tab" aria-selected="false" aria-controls="model-panel" tabindex="-1" data-i18n="modelProvider">Model provider</button>
+        <button id="workflows-tab" type="button" role="tab" aria-selected="false" aria-controls="workflows-panel" tabindex="-1" data-i18n="workflows">Workflows</button>
       </div>
       <div id="settings-content">
         <section id="refine-panel" role="tabpanel" aria-labelledby="refine-tab">
@@ -188,8 +190,104 @@
             </div>
           </details>
         </section>
+        <section id="workflows-panel" role="tabpanel" aria-labelledby="workflows-tab" hidden>
+          <div id="workflow-library" class="settings-group workflow-group">
+            <ul id="workflow-list" class="workflow-list" aria-label="Saved workflows"></ul>
+            <p id="workflow-empty" class="muted" data-i18n="workflowEmpty">No saved workflows.</p>
+            <div class="workflow-actions workflow-library-actions">
+              <button id="workflow-new" type="button" class="workflow-add" aria-label="New workflow">+</button>
+              <button id="workflow-import" type="button" class="secondary" data-i18n="workflowImport">Import</button>
+              <input id="workflow-package" type="file" accept=".synumi" hidden>
+            </div>
+          </div>
+          <div id="workflow-editor" hidden>
+            <header class="workflow-editor-header">
+              <button id="workflow-back" type="button" class="secondary" data-i18n="workflowBack">Back to workflows</button>
+              <h2 id="workflow-name"></h2>
+            </header>
+            <ol id="workflow-dialogue" class="workflow-dialogue" aria-live="polite"></ol>
+            <div class="settings-group workflow-group workflow-graph-panel">
+              <div id="workflow-graph-tools" class="workflow-actions workflow-graph-tools" hidden>
+                <span class="workflow-legend">
+                  <span><i class="workflow-legend-text"></i>text</span>
+                  <span><i class="workflow-legend-audio"></i>audio</span>
+                  <span><i class="workflow-legend-vision"></i>vision</span>
+                  <span id="workflow-execution-only" hidden><i class="workflow-legend-execution"></i><span data-i18n="workflowRoute">Execution only</span></span>
+                  <span id="workflow-data-only" hidden><i class="workflow-legend-data-only"></i><span data-i18n="workflowDataOnly">Data only</span></span>
+                </span>
+                <button id="workflow-zoom-out" type="button" class="secondary" aria-label="Zoom out">−</button>
+                <button id="workflow-zoom-in" type="button" class="secondary" aria-label="Zoom in">+</button>
+                <button id="workflow-zoom-reset" type="button" class="secondary" data-i18n="workflowFit">Fit</button>
+              </div>
+              <p id="workflow-no-draft" class="muted" data-i18n="workflowNoDraft">Describe a workflow to see its diagram here.</p>
+              <div id="workflow-graph" class="workflow-graph" hidden></div>
+              <pre id="workflow-node-detail" class="workflow-detail" hidden></pre>
+              <details id="workflow-input-options">
+                <summary data-i18n="workflowInputSetup">Input configuration</summary>
+                <div class="workflow-modalities">
+                  <label><input id="workflow-input-text" type="checkbox" checked> <span data-i18n="workflowText">Text</span></label>
+                  <label><input id="workflow-input-audio" type="checkbox"> <span data-i18n="workflowAudio">Audio</span></label>
+                  <label><input id="workflow-input-image" type="checkbox"> <span data-i18n="workflowImage">Image</span></label>
+                  <label><input id="workflow-input-video" type="checkbox"> <span data-i18n="workflowVideo">Video</span></label>
+                </div>
+                <label class="workflow-field"><span data-i18n="workflowInputSource">Source</span>
+                  <select id="workflow-source-type">
+                    <option value="focused_text" data-i18n="workflowFocusedText">Focused text, then recent clipboard</option>
+                    <option value="clipboard" data-i18n="workflowClipboard">Recently copied text</option>
+                    <option value="file" data-i18n="workflowFile">File</option>
+                  </select>
+                </label>
+                <label id="workflow-source-label" class="workflow-field" hidden><span data-i18n="workflowFilePath">Absolute input file path</span>
+                  <input id="workflow-source" maxlength="4096" spellcheck="false" autocomplete="off">
+                </label>
+              </details>
+              <details>
+                <summary data-i18n="workflowProvider">Workflow model configuration</summary>
+                <label class="workflow-field"><select id="workflow-profile" aria-label="Workflow model configuration"></select></label>
+                <label class="workflow-field"><span data-i18n="workflowProfileName">Name for a copy of the current global configuration</span><input id="workflow-profile-name" maxlength="120"></label>
+                <div class="workflow-modalities">
+                  <label><input id="workflow-profile-image" type="checkbox"> <span data-i18n="workflowImage">Image</span></label>
+                  <label><input id="workflow-profile-audio" type="checkbox"> <span data-i18n="workflowAudio">Audio</span></label>
+                  <label><input id="workflow-profile-video" type="checkbox"> <span data-i18n="workflowVideo">Video</span></label>
+                </div>
+                <p class="muted" data-i18n="workflowProfileHelp">Select only input types verified for this model and endpoint.</p>
+                <button id="workflow-profile-save" type="button" class="secondary" data-i18n="workflowProfileSave">Save configuration copy</button>
+              </details>
+              <details id="workflow-debug-options" hidden>
+                <summary data-i18n="workflowDebug">Test draft</summary>
+                <label class="workflow-field"><span data-i18n="workflowSample">Sample text</span><textarea id="workflow-sample" rows="2" maxlength="131072"></textarea></label>
+                <label class="workflow-field" id="workflow-sample-audio-label"><span data-i18n="workflowAudio">Audio</span><input id="workflow-sample-audio" type="file" accept="audio/*"></label>
+                <label class="workflow-field" id="workflow-sample-vision-label"><span data-i18n="workflowVision">Image or video</span><input id="workflow-sample-vision" type="file" accept="image/*,video/*"></label>
+                <label class="workflow-field"><span><input id="workflow-real-actions" type="checkbox"> <span data-i18n="workflowRealActions">Run network requests, clipboard copy, and writes outside the workspace</span></span></label>
+                <button id="workflow-debug" type="button" class="secondary" data-i18n="workflowDebug">Test draft</button>
+                <button id="workflow-attach-trial" type="button" class="secondary" data-i18n="workflowAttachTrial" disabled>Use test in next message</button>
+                <div id="workflow-debug-result" hidden></div>
+              </details>
+              <details id="workflow-history-options" hidden>
+                <summary data-i18n="workflowHistory">Recent runs</summary>
+                <select id="workflow-history" aria-label="Recent runs"></select>
+                <button id="workflow-history-refresh" type="button" class="secondary" data-i18n="workflowRefresh">Refresh</button>
+                <label class="workflow-field"><span><input id="workflow-include-history" type="checkbox"> <span data-i18n="workflowAttachHistory">Use this run in next message</span></span></label>
+                <div id="workflow-history-detail"></div>
+              </details>
+              <div id="workflow-publish" class="workflow-actions workflow-publish" hidden>
+                <label class="workflow-field"><span data-i18n="workflowShortcut">Shortcut (e.g. Ctrl+Alt+M)</span>
+                  <input id="workflow-shortcut" dir="ltr" maxlength="100" placeholder="Ctrl+Alt+M" spellcheck="false" autocomplete="off">
+                </label>
+                <button id="workflow-freeze" type="button" class="primary" data-i18n="workflowFreeze">Freeze workflow</button>
+                <button id="workflow-export" type="button" class="secondary" data-i18n="workflowExport" hidden>Export</button>
+              </div>
+            </div>
+            <div class="settings-group workflow-group workflow-composer">
+              <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
+              <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
+              <button id="workflow-generate" type="button" class="primary" data-i18n="workflowGenerate">Generate draft</button>
+            </div>
+          </div>
+          <p id="workflow-status" role="status" class="muted"></p>
+        </section>
       </div>
-      <div class="settings-footer">
+      <div id="settings-footer" class="settings-footer">
         <p id="model-status" role="status" class="muted" hidden></p>
         <p id="config-status" role="status" class="muted"></p>
         <button id="save-settings" type="submit" class="primary" disabled data-i18n="saveGeneral">Save general settings</button>
@@ -199,5 +297,6 @@
   <script src="messages.js"></script>
   <script src="i18n.js"></script>
   <script src="settings.js"></script>
+  <script src="workflows.js"></script>
 </body>
 </html>
