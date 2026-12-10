@@ -697,29 +697,21 @@ async fn while_live<T>(
     None
 }
 
-fn publish_preview(app: &AppHandle, id: u64, target: isize, text: String) {
-    if live(app, id, target)
-        && app.state::<Host>().review.lock().unwrap().gate.preview(id, text, Instant::now())
-    {
-        let _ = app.emit_to(REVIEW_WINDOW, "review-changed", ());
-    }
-}
-
 async fn run_shortcut(
     app: &AppHandle,
     id: u64,
     original: isize,
     clipboard_source: ReadSource,
-    workflow: Option<&SavedWorkflow>,
-    formal: &mut Option<FormalRun<'_>>,
+    item: &SavedWorkflow,
+    record: &mut FormalRun<'_>,
 ) -> Result<(), Failure> {
     let host = app.state::<Host>();
     let module_host = host.module_host.as_ref().map_err(|error| *error)?;
     let text_input = &module_host.input;
-    let source = workflow.and_then(|item| item.workflow.input()).map(|(source, _)| source);
+    let source = item.workflow.input().map(|(source, _)| source);
     let draft = if source == Some(WorkflowInput::File) {
         Draft::Clipboard {
-            text: workflow.and_then(|item| item.source.clone()).unwrap_or_default(),
+            text: item.source.clone().unwrap_or_default(),
             origin: original,
         }
     } else {
@@ -744,31 +736,23 @@ async fn run_shortcut(
         return Ok(());
     }
     refresh(app);
-    let proposal = if let (Some(item), Some(record)) = (workflow, formal.as_mut()) {
-        let input = match item.workflow.input() {
-            Some((WorkflowInput::File, allowed)) => item.source.as_deref()
-                .ok_or("workflowFileSourceRequired")
-                .and_then(|path| workflow::file_input(&record.directory, std::path::Path::new(path), allowed)),
-            _ => Ok(Data::text(draft.text().to_owned())),
-        };
-        let processing = async {
-            match input {
-                Ok(input) => module_host.run_workflow(
-                    &item.workflow, input, &record.directory, item.profile.as_deref(), true,
-                ).await,
-                Err(error) => Run::input_error(&item.workflow, error),
-            }
-        };
-        let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
-        record.mark(result.report);
-        result.data.and_then(|data| data.text).ok_or(Failure::Model)?
-    } else {
-        let processing = module_host.edit_text(draft.text(), app.state::<Settings>().options(), |preview| {
-                publish_preview(app, id, original, preview);
-        });
-        let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
-        result?
+    let input = match item.workflow.input() {
+        Some((WorkflowInput::File, allowed)) => item.source.as_deref()
+            .ok_or("workflowFileSourceRequired")
+            .and_then(|path| workflow::file_input(&record.directory, std::path::Path::new(path), allowed)),
+        _ => Ok(Data::text(draft.text().to_owned())),
     };
+    let processing = async {
+        match input {
+            Ok(input) => module_host.run_workflow(
+                &item.workflow, input, &record.directory, item.profile.as_deref(), true,
+            ).await,
+            Err(error) => Run::input_error(&item.workflow, error),
+        }
+    };
+    let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
+    record.mark(result.report);
+    let proposal = result.data.and_then(|data| data.text).ok_or(Failure::Model)?;
     if let Some(snapshot) = draft.input() {
         let Some(verified) =
             while_live(app, id, original, text_input.verify(snapshot, companion(app))).await
@@ -777,12 +761,10 @@ async fn run_shortcut(
         };
         verified?;
     }
-    let action = workflow.and_then(|item| item.workflow.output());
+    let action = item.workflow.output();
     if action == Some(WorkflowOutput::Copy) {
         let result = copy_workflow_result(app, id, original, proposal).await;
-        if let Some(record) = formal.as_mut() {
-            record.delivered(match result { Ok(true) => "executed", Ok(false) => "cancelled", Err(_) => "failed" });
-        }
+        record.delivered(match result { Ok(true) => "executed", Ok(false) => "cancelled", Err(_) => "failed" });
         return result.map(|_| ());
     }
     if action == Some(WorkflowOutput::WriteBack)
@@ -801,9 +783,8 @@ async fn run_shortcut(
         return Ok(());
     }
     refresh(app);
-    if let Some(record) = formal.as_mut() {
-        record.delivered(if action == Some(WorkflowOutput::WriteBack) { "pending_confirmation" } else { "displayed" });
-    }
+    let confirm = matches!(action, Some(WorkflowOutput::WriteBack | WorkflowOutput::Review));
+    record.delivered(if confirm { "pending_confirmation" } else { "displayed" });
     if let Some(snapshot) = draft.input() {
         while let Some(verified) = while_live(app, id, original, async {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -814,20 +795,18 @@ async fn run_shortcut(
     } else {
         while_live(app, id, original, pending::<()>()).await;
     }
-    if action == Some(WorkflowOutput::WriteBack) {
+    if confirm {
         let mut review = host.review.lock().unwrap();
         let delivery = review.workflow_delivery.take_if(|(job, _)| *job == id);
-        if let Some(record) = formal.as_mut() {
-            let status = match delivery {
-                Some((_, Ok(()))) => "executed",
-                Some((_, Err(error))) => {
-                    if let Some(item) = workflow { record.failed(&item.workflow, error.message_key()); }
-                    "failed"
-                }
-                None => "cancelled",
-            };
-            record.delivered(status);
-        }
+        let status = match delivery {
+            Some((_, Ok(()))) => "executed",
+            Some((_, Err(error))) => {
+                record.failed(&item.workflow, error.message_key());
+                "failed"
+            }
+            None => "cancelled",
+        };
+        record.delivered(status);
     }
     Ok(())
 }
@@ -857,14 +836,13 @@ async fn copy_workflow_result(app: &AppHandle, id: u64, origin: isize, proposal:
     result.await.map_err(|_| Failure::Copy)?
 }
 
-fn shortcut(app: &AppHandle, workflow: Option<SavedWorkflow>) {
+fn shortcut(app: &AppHandle, workflow: SavedWorkflow) {
     if let Some(window) = app.get_webview_window(settings::WINDOW)
         .filter(|window| window.is_focused().unwrap_or(false))
     {
         // Windows delivers the registered chord to the host before WebView2 can see it.
-        if workflow.is_none() {
-            let _ = window.eval("window.dispatchEvent(new Event('synumi-registered-shortcut'))");
-        }
+        let label = json!(workflow.shortcut);
+        let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('synumi-registered-shortcut', {{ detail: {label} }}))"));
         return;
     }
     if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
@@ -887,8 +865,7 @@ fn shortcut(app: &AppHandle, workflow: Option<SavedWorkflow>) {
         let Some(id) = review.gate.start() else {
             return;
         };
-        review.display_only = workflow.as_ref()
-            .is_some_and(|item| item.workflow.output() != Some(WorkflowOutput::WriteBack));
+        review.display_only = !matches!(workflow.workflow.output(), Some(WorkflowOutput::WriteBack | WorkflowOutput::Review));
         host.origin_epoch.store(epoch, Ordering::Release);
         let had_notice = !matches!(review.notice, Notice::Hidden);
         review.notice = Notice::Hidden;
@@ -900,20 +877,12 @@ fn shortcut(app: &AppHandle, workflow: Option<SavedWorkflow>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<Host>();
-        let mut formal = match (&state.workflows, &workflow) {
-            (Ok(store), Some(item)) => match store.start(item) {
-                Ok(run) => Some(run),
-                Err(_) => {
-                    cancel(&app, Some(id), Notice::Problem(Failure::Setup));
-                    return;
-                }
-            },
-            _ => None,
+        let Some(mut record) = state.workflows.as_ref().ok().and_then(|store| store.start(&workflow).ok()) else {
+            cancel(&app, Some(id), Notice::Problem(Failure::Setup));
+            return;
         };
-        if let Err(error) = run_shortcut(&app, id, original, clipboard_source, workflow.as_ref(), &mut formal).await {
-            if let (Some(record), Some(item)) = (&mut formal, &workflow) {
-                record.failed(&item.workflow, error.message_key());
-            }
+        if let Err(error) = run_shortcut(&app, id, original, clipboard_source, &workflow, &mut record).await {
+            record.failed(&workflow.workflow, error.message_key());
             let notice = {
                 let host = app.state::<Host>();
                 let review = host.review.lock().unwrap();
@@ -958,9 +927,11 @@ fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
 fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static str> {
     authorize(&window)?;
     let settings = app.state::<Settings>();
-    let (_, shortcut) = settings.labels();
+    let host = app.state::<Host>();
+    let shortcut = host.workflows.as_ref().ok().map_or_else(
+        || settings::DEFAULT_SHORTCUT.into(), Workflows::default_shortcut,
+    );
     let (mut view, bounds) = {
-        let host = app.state::<Host>();
         let review = host.review.lock().unwrap();
         let bounds = review.gate.job()
             .filter(|job| review.dragged_id != Some(job.id))
@@ -1069,12 +1040,13 @@ async fn review_decision(
         "copy" => return copy_review(&app, id, text).await,
         "keep" => {
             let host = app.state::<Host>();
-            let review = host.review.lock().unwrap();
+            let mut review = host.review.lock().unwrap();
             if review.gate.job().is_some_and(|job| {
                 job.id == id && job.phase == Phase::Ready && !job.expired(Instant::now())
                     && job.snapshot.as_ref().is_some_and(|draft| draft.input().is_none_or(|input| input.copy_only))
             }) {
                 clipboard::ignore_copied_suggestion();
+                review.workflow_delivery = Some((id, Ok(())));
             }
             drop(review);
             return Ok(cancel(&app, Some(id), Notice::Hidden));
@@ -1156,6 +1128,7 @@ async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<b
             let Some(text) = text.as_deref().or(job.proposal.as_deref()).filter(|text| crate::review::valid_draft(text))
             else { return false; };
             if !output::copy_suggestion(text) { return false; }
+            review.workflow_delivery = Some((id, Ok(())));
             review.gate.cancel(Some(id))
         });
         if copied { refresh(&handle); }
@@ -1175,11 +1148,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
             if event.state() != ShortcutState::Pressed { return; }
-            if app.state::<Settings>().active(binding.id()) {
-                shortcut(app, None);
-            } else if let Some(workflow) = app.state::<Host>().workflows.as_ref().ok()
+            if let Some(workflow) = app.state::<Host>().workflows.as_ref().ok()
                 .and_then(|workflows| workflows.for_shortcut(binding.id())) {
-                shortcut(app, Some(workflow));
+                shortcut(app, workflow);
             }
         }).build())
         .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, popup_drag, tray_action, settings_action, settings_window])
@@ -1199,12 +1170,13 @@ pub fn run() {
                 crate::platform_input::system::track_activations();
             }
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
+            let (default_shortcut, refinement) = settings.default_workflow_seed();
             app.manage(Host {
                 review: Mutex::new(Review::new()),
                 origin_epoch: AtomicU64::new(0),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
-                workflows: Workflows::load(&directory),
+                workflows: Workflows::load(&directory, default_shortcut, refinement),
                 module_host: ModuleHost::new(directory, legacy),
                 clipboard_listener: clipboard::Listener::start(),
             });
@@ -1231,10 +1203,7 @@ pub fn run() {
             }
             let startup = std::env::args_os().any(|argument| argument == "--startup");
             let settings = app.state::<Settings>();
-            let registered = settings.register(app.handle());
-            if let Ok(workflows) = &app.state::<Host>().workflows {
-                workflows.register(app.handle());
-            }
+            let registered = app.state::<Host>().workflows.as_ref().is_ok_and(|workflows| workflows.register(app.handle()));
             if !registered && !startup {
                 cancel(app.handle(), None, Notice::ShortcutUnavailable);
             }

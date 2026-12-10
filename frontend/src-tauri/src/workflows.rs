@@ -1,7 +1,7 @@
 use crate::{
     host::copy_workflow_sample,
     module_host::ModuleHost,
-    settings::{self, Settings},
+    settings,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
@@ -13,9 +13,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorKind, AuthorRequest, Input, NodeKind, Output, Report, Run, Sample, Workflow,
+    self, AuthorKind, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_WORKFLOWS: usize = 32;
 const HISTORY_LIMIT: usize = 10;
+const DEFAULT_WORKFLOW_ID: &str = "78469c4e-9346-4b89-a614-76c1f5a421b7";
 
 #[derive(Clone)]
 pub(crate) struct SavedWorkflow {
@@ -31,14 +32,14 @@ pub(crate) struct SavedWorkflow {
     pub source: Option<String>,
     pub profile: Option<String>,
     pub workflow: Workflow,
-    shortcut: String,
+    pub shortcut: String,
     registered: Option<Shortcut>,
 }
 
 impl SavedWorkflow {
     fn value(&self) -> Value {
         json!({"id":self.id,"shortcut":self.shortcut,"workflow":self.workflow,"source":self.source,
-            "profile":self.profile,"registered":self.registered.is_some()})
+            "profile":self.profile,"registered":self.registered.is_some(),"builtin":self.id == DEFAULT_WORKFLOW_ID})
     }
 
     fn stored(&self) -> Value {
@@ -106,7 +107,7 @@ pub struct Workflows {
 }
 
 impl Workflows {
-    pub fn load(directory: &Path) -> Result<Self, &'static str> {
+    pub fn load(directory: &Path, shortcut: String, refinement: Value) -> Result<Self, &'static str> {
         let root = directory.join("modules");
         let records: Vec<Stored> =
             match workflow::read_bounded(&root.join("workflows.json"), MAX_FILE_BYTES) {
@@ -114,7 +115,7 @@ impl Workflows {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
                 Err(_) => return Err("workflowReadFailed"),
             };
-        if records.len() > MAX_WORKFLOWS {
+        if records.iter().filter(|item| item.id != DEFAULT_WORKFLOW_ID).count() > MAX_WORKFLOWS {
             return Err("workflowReadFailed");
         }
         let mut saved: Vec<SavedWorkflow> = Vec::new();
@@ -146,6 +147,16 @@ impl Workflows {
                 registered: None,
             });
         }
+        if !saved.iter().any(|entry| entry.id == DEFAULT_WORKFLOW_ID) {
+            saved.insert(0, default_workflow(shortcut, refinement)?);
+            fs::create_dir_all(&root).map_err(|_| "workflowSaveFailed")?;
+            let bytes = serde_json::to_vec(&saved.iter().map(SavedWorkflow::stored).collect::<Vec<_>>())
+                .map_err(|_| "workflowSaveFailed")?;
+            if bytes.len() > MAX_FILE_BYTES {
+                return Err("workflowLimit");
+            }
+            settings::replace(&root.join("workflows.json"), &bytes).map_err(|_| "workflowSaveFailed")?;
+        }
         let store = Self {
             root,
             saved: Mutex::new(saved),
@@ -167,16 +178,19 @@ impl Workflows {
         }
     }
 
-    pub fn register(&self, app: &AppHandle) {
-        let (_, built_in) = app.state::<Settings>().labels();
-        let built_in = settings::shortcut(&built_in).map(|(binding, _)| binding);
+    pub fn register(&self, app: &AppHandle) -> bool {
         for item in self.saved.lock().unwrap().iter_mut() {
             if let Some((binding, _)) = settings::shortcut(&item.shortcut) {
-                if Some(binding) != built_in && app.global_shortcut().register(binding).is_ok() {
+                if app.global_shortcut().register(binding).is_ok() {
                     item.registered = Some(binding);
                 }
             }
         }
+        self.saved(DEFAULT_WORKFLOW_ID).is_ok_and(|item| item.registered.is_some())
+    }
+
+    pub fn default_shortcut(&self) -> String {
+        self.saved(DEFAULT_WORKFLOW_ID).map_or_else(|_| settings::DEFAULT_SHORTCUT.into(), |item| item.shortcut)
     }
 
     fn saved(&self, id: &str) -> Result<SavedWorkflow, &'static str> {
@@ -207,7 +221,8 @@ impl Workflows {
     ) -> Result<Value, &'static str> {
         match action {
             "workflow_list" => Ok(Value::Array(self.saved.lock().unwrap().iter().map(|item| {
-                json!({"id":item.id,"name":item.workflow.name,"shortcut":item.shortcut,"registered":item.registered.is_some()})
+                json!({"id":item.id,"name":item.workflow.name,"shortcut":item.shortcut,"registered":item.registered.is_some(),
+                    "builtin":item.id == DEFAULT_WORKFLOW_ID})
             }).collect())),
             "workflow_read" => self.saved(value.as_str().ok_or("workflowMissing")?).map(|item| item.value()),
             "workflow_profiles" => module_host?.workflow_profiles(),
@@ -460,15 +475,11 @@ impl Workflows {
                 .workflow
                 .nodes
                 .iter()
-                .any(|node| matches!(node.kind, NodeKind::Llm { .. }))
+                .any(|node| node.kind.model_modalities().is_some())
         {
             let capabilities = host.workflow_capabilities(freeze.profile.as_deref())?;
-            if freeze.workflow.nodes.iter().any(|node| match &node.kind {
-                NodeKind::Llm { modalities, .. } => {
-                    modalities.iter().any(|kind| !capabilities.contains(kind))
-                }
-                _ => false,
-            }) {
+            if freeze.workflow.nodes.iter().filter_map(|node| node.kind.model_modalities())
+                .flatten().any(|kind| !capabilities.contains(kind)) {
                 return Err("workflowModelModality");
             }
         }
@@ -481,12 +492,10 @@ impl Workflows {
                 .iter()
                 .position(|item| &item.id == id)
                 .ok_or("workflowMissing")?,
-            None if next.len() == MAX_WORKFLOWS => return Err("workflowLimit"),
+            None if next.len() > MAX_WORKFLOWS => return Err("workflowLimit"),
             None => next.len(),
         };
-        let (_, built_in) = app.state::<Settings>().labels();
-        if settings::shortcut(&built_in).is_some_and(|(old, _)| old == binding)
-            || next.iter().enumerate().any(|(position, item)| {
+        if next.iter().enumerate().any(|(position, item)| {
                 position != index
                     && settings::shortcut(&item.shortcut).is_some_and(|(old, _)| old == binding)
             })
@@ -538,6 +547,20 @@ impl Workflows {
         }
         Ok(item.value())
     }
+}
+
+fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &'static str> {
+    let workflow = workflow::default_polish(&options);
+    workflow.validate()?;
+    Ok(SavedWorkflow {
+        id: DEFAULT_WORKFLOW_ID.into(),
+        revision: String::new(),
+        workflow,
+        shortcut,
+        source: None,
+        profile: None,
+        registered: None,
+    })
 }
 
 pub(crate) struct FormalRun<'a> {

@@ -6,8 +6,8 @@ const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-const bridge = fs.readFileSync(path.join(__dirname, "../tauri-bridge.js"), "utf8");
 const rendererSource = (name) => fs.readFileSync(path.join(__dirname, "../renderer", name), "utf8");
+const bridge = rendererSource("tauri-bridge.js");
 
 function loadLocale(window, document, languages = ["en-US"]) {
   const context = { window, document, navigator: { languages } };
@@ -517,14 +517,16 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction, workflow } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
   class Element extends EventTarget {
     attributes = new Map();
     dataset = {};
-    append() {}
+    value = "";
+    files = [];
+    append(...children) { (this.children ??= []).push(...children); }
     setAttribute(name, value) { this.attributes.set(name, value); }
     getAttribute(name) { return this.attributes.get(name); }
     removeAttribute(name) { this.attributes.delete(name); }
@@ -540,7 +542,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     if (!nodes.has(id)) nodes.set(id, Object.assign(new Element(), { id }));
     return nodes.get(id);
   };
-  const html = fs.readFileSync(path.join(__dirname, "../renderer/settings.html"), "utf8");
+  const html = rendererSource("settings.html");
   const { build } = JSON.parse(fs.readFileSync(path.join(__dirname, "../src-tauri/tauri.conf.json"), "utf8"));
   for (const [, script] of html.matchAll(/<script src="([^"]+)"/g)) {
     assert.ok(build.frontendDist.includes(`../renderer/${script}`), `Missing embedded Settings script: ${script}`);
@@ -564,18 +566,23 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   theme.querySelector = () => themeOptions.find((option) => option.checked);
   theme.disabled = true;
 
-  let general = { shortcut: "Ctrl+Alt+R", registered: true, ui_language: "en",
-    ui_theme: savedTheme, platform: macAction ? "macos" : "windows",
-    refinement: { translate: false, target_language: "en", style: "preserve" } };
+  const general = { ui_language: "en", ui_theme: savedTheme, platform: macAction ? "macos" : "windows" };
   let model = { default_chatgpt_model: "default-model",
     ...(savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } }) };
   const window = new EventTarget();
   window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
     requests.push({ action, value });
-    if (action === "general_save") {
+    if (action === "workflow_freeze") {
       if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
-      general = { ...general, ...value };
-      return general;
+      workflow = { ...workflow, ...structuredClone(value) };
+      return workflow;
+    }
+    if (workflow && action.startsWith("workflow_")) {
+      if (action === "workflow_list") return [{ ...workflow, name: workflow.workflow.name }];
+      if (action === "workflow_read") return structuredClone(workflow);
+      if (action === "workflow_profiles") return { default: ["text"], profiles: [] };
+      if (action === "workflow_history") return [];
+      if (action === "workflow_session_close") return null;
     }
     if (action === "language_set") {
       if (value === "zh-CN") throw "Could not save your preferences.";
@@ -600,8 +607,9 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   } } };
   const document = new class extends EventTarget {
     getElementById = byId;
+    createElement = () => new Element();
     querySelector = () => controls;
-    documentElement = { lang: "en" };
+    documentElement = { lang: "en", dataset: {} };
     body = new Element();
     visibilityState = "visible";
     get activeElement() { return focused; }
@@ -611,18 +619,20 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   let interval;
   loadLocale(window, document);
   const renderer = rendererSource("settings.js");
-  vm.runInNewContext(renderer, {
+  const context = vm.createContext({
     window, document, Event, Option: class extends Element {
       constructor(label, value) {
         super();
         this.textContent = label;
         this.value = value;
       }
-    }, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
+    }, crypto, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
   });
+  vm.runInContext(renderer, context);
+  if (workflow) vm.runInContext(rendererSource("workflows.js"), context);
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
-  return { byId, requests, window, document, generalTab, providerTab, tabList, themeOptions,
+  return { byId, requests, window, document, generalTab, providerTab, workflowsTab, tabList, themeOptions,
     focused: () => focused, settle, submit, tick: () => interval?.() };
 }
 
@@ -729,11 +739,11 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(generalTab.getAttribute("aria-selected"), "true");
   assert.equal(byId("refine-panel").hidden, false);
   assert.equal(byId("model-panel").hidden, true);
-  assert.equal(save.textContent, "Save general settings");
+  assert.equal(save.hidden, true);
   content.scrollTop = 120;
   submit();
   await settle();
-  assert.equal(requests.at(-1).action, "general_save");
+  assert.ok(requests.every(({ action }) => !action.endsWith("_save")));
   assert.equal(content.scrollTop, 120);
 
   const press = (key) => tabList.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
@@ -1043,64 +1053,121 @@ function pressShortcut(button, key, options = {}) {
   return event.defaultPrevented;
 }
 
-test("General offers and saves the workplace-friendly refinement style", async () => {
-  const styles = rendererSource("settings.html").match(/<select id="refine-style">([\s\S]*?)<\/select>/)[1];
-  assert.match(styles, /<option value="workplace_friendly" data-i18n="workplaceFriendly">/);
-  const { byId, requests, settle, submit } = settingsFixture();
-  const style = byId("refine-style");
+async function openBuiltInPolish(custom) {
+  const fixture = settingsFixture({ workflow: {
+    id: "78469c4e-9346-4b89-a614-76c1f5a421b7", builtin: !custom, registered: true, shortcut: "Ctrl+Alt+R",
+    workflow: custom ?? JSON.parse(fs.readFileSync(path.resolve(__dirname,
+      "../../backend/src/modules/workflow/builtins/polish.json"), "utf8")),
+  } });
+  const { byId, workflowsTab, settle } = fixture;
   await settle();
-  assert.equal(style.value, "preserve");
+  workflowsTab.dispatchEvent(new Event("click"));
+  await settle();
+  const row = byId("workflow-list").children[0];
+  assert.equal(row.children[0].textContent, custom?.name ?? "Polish text");
+  assert.equal(row.children[1].textContent, "Ctrl+Alt+R");
+  row.children[0].dispatchEvent(new Event("click"));
+  await settle();
+  return fixture;
+}
 
+test("the built-in workflow saves its values through the generic parameters panel", async () => {
+  const { byId, requests, settle } = await openBuiltInPolish();
+  assert.equal(byId("workflow-parameters").hidden, false);
+  const controls = byId("workflow-parameter-fields").children.map((row) => row.children[1]);
+  const param = (name) => controls.find((control) => control.id === "workflow-param-" + name);
+  const style = param("style");
+  assert.ok(style.children.some((option) => option.value === "workplace_friendly"));
   style.value = "workplace_friendly";
-  submit();
+  style.dispatchEvent(new Event("change"));
+  const convert = param("translate");
+  convert.checked = true;
+  convert.dispatchEvent(new Event("change"));
+  const language = param("target_language");
+  language.value = "ja";
+  language.dispatchEvent(new Event("change"));
+  assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
   await settle();
-  assert.equal(requests.at(-1).action, "general_save");
-  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1).value.refinement)), {
-    translate: false, target_language: "en", style: "workplace_friendly",
+  const { value } = requests.find(({ action }) => action === "workflow_freeze");
+  const saved = Object.fromEntries(Object.entries(value.workflow.parameters).map(([key, parameter]) => [key, parameter.value]));
+  assert.deepEqual(saved, {
+    translate: true, target_language: "ja", style: "workplace_friendly",
   });
-  assert.equal(style.value, "workplace_friendly");
+  assert.equal(value.shortcut, "Ctrl+Alt+R");
 });
 
-test("setting the interface language saves immediately without applying pending refinement or shortcut changes", async () => {
-  const { byId, requests, window, document, settle, submit } = settingsFixture();
+test("custom workflow parameters render typed controls and retain falsy overrides", async () => {
+  const custom = {
+    version: 3, name: "Format notes", nodes: [], wires: [], routes: [],
+    parameters: {
+      count: { type: "number", label: "Maximum items", default: 10, value: 0 },
+      prefix: { type: "text", label: "Prefix", default: "Note", value: "" },
+      include_date: { type: "boolean", label: "Include date", default: true, value: false },
+    },
+  };
+  const { byId, requests, settle } = await openBuiltInPolish(custom);
+  const [count, prefix, date] = byId("workflow-parameter-fields").children.map((row) => row.children[1]);
+  assert.deepEqual([count.type, count.value, prefix.type, prefix.value, date.checked], ["number", "0", "text", "", false]);
+  count.value = "2.5";
+  count.dispatchEvent(new Event("input"));
+  prefix.value = "Meeting";
+  prefix.dispatchEvent(new Event("input"));
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  const { parameters } = requests.find(({ action }) => action === "workflow_freeze").value.workflow;
+  assert.deepEqual([parameters.count.value, parameters.prefix.value, parameters.include_date.value], [2.5, "Meeting", false]);
+});
+
+test("the workflow recorder accepts keys and registered shortcuts and saves only when frozen", async () => {
+  const { byId, requests, window, settle } = await openBuiltInPolish();
+  const button = byId("workflow-record-shortcut");
+  const input = byId("workflow-shortcut");
+  const start = () => { button.focus(); button.dispatchEvent(new Event("click")); };
+  start();
+  assert.equal(pressShortcut(button, "a", { keyCode: 65 }), true);
+  assert.match(byId("workflow-shortcut-help").textContent, /Use a modifier/);
+  const registered = Object.assign(new Event("synumi-registered-shortcut"), { detail: "Ctrl+Alt+R" });
+  window.dispatchEvent(registered);
+  assert.equal(button.getAttribute("data-recording"), undefined);
+  assert.equal(input.value, "Ctrl+Alt+R");
+  start();
+  assert.equal(pressShortcut(button, "+", { keyCode: 187, ctrlKey: true, shiftKey: true }), true);
+  assert.equal(input.value, "Ctrl+Shift+=");
+  start();
+  assert.equal(pressShortcut(button, "Escape"), true);
+  assert.equal(input.value, "Ctrl+Shift+=");
+  assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(requests.find(({ action }) => action === "workflow_freeze").value.shortcut, "Ctrl+Shift+=");
+});
+
+test("setting the interface language saves immediately and restores the previous language on failure", async () => {
+  const { byId, requests, window, document, settle } = settingsFixture();
   const language = byId("interface-language");
   await settle();
   assert.equal(language.value, "en");
   assert.equal(language.disabled, false);
-  byId("refine-style").value = "technical";
-  const recorder = byId("refinement-shortcut");
-  recorder.dispatchEvent(new Event("click"));
-  pressShortcut(recorder, "F8", { ctrlKey: true });
   language.value = "zh-TW";
   language.dispatchEvent(new Event("change"));
   await settle();
-  assert.equal(requests.at(-1).action, "language_set");
-  assert.equal(requests.at(-1).value, "zh-TW");
+  assert.deepEqual(requests.at(-1), { action: "language_set", value: "zh-TW" });
   assert.equal(document.documentElement.lang, "zh-TW");
-  assert.equal(byId("save-settings").textContent, window.synumiMessages["zh-TW"].saveGeneral);
-  assert.equal(byId("shortcut-value").textContent, "Ctrl+F8");
-  assert.equal(byId("refine-style").value, "technical");
-
   language.value = "zh-CN";
   language.dispatchEvent(new Event("change"));
   await settle();
   assert.equal(language.value, "zh-TW");
   assert.equal(document.documentElement.lang, "zh-TW");
   assert.equal(byId("interface-language-status").textContent, window.synumiMessages["zh-TW"].saveFailed);
-  submit();
-  await settle();
-  assert.equal(requests.at(-1).value.shortcut, "Ctrl+F8");
-  assert.equal(requests.at(-1).value.refinement.style, "technical");
 });
 
-test("theme changes save separately, preserve pending edits and restore the saved choice on failure", async () => {
+test("theme changes save separately and restore the saved choice on failure", async () => {
   const { byId, document, requests, settle, themeOptions } = settingsFixture({ savedTheme: "dark" });
   const theme = byId("interface-theme");
   assert.equal(theme.disabled, true);
   await settle();
   assert.equal(theme.querySelector("input:checked").value, "dark");
-  byId("refine-style").value = "technical";
-
   const choose = (value) => {
     for (const option of themeOptions) option.checked = option.value === value;
     const target = theme.querySelector("input:checked");
@@ -1113,93 +1180,10 @@ test("theme changes save separately, preserve pending edits and restore the save
   assert.deepEqual(requests.filter(({ action }) => action.endsWith("_save") || action.endsWith("_set")),
     [{ action: "theme_set", value: "system" }]);
   assert.equal(theme.querySelector("input:checked").value, "system");
-  assert.equal(byId("refine-style").value, "technical");
   assert.equal(document.documentElement.lang, "en");
 
   choose("light");
   await settle();
   assert.equal(theme.querySelector("input:checked").value, "system");
   assert.equal(byId("interface-theme-status").textContent, "Could not save your preferences.");
-});
-
-test("General records a shortcut with keys and commits it only on Save", async () => {
-  const { byId, requests, settle, submit } = settingsFixture();
-  const recorder = byId("refinement-shortcut");
-  const label = byId("shortcut-value");
-  const help = byId("shortcut-help");
-  await settle();
-  assert.equal(label.textContent, "Ctrl+Alt+R");
-  recorder.dispatchEvent(new Event("click"));
-  assert.equal(label.textContent, "Press shortcut…");
-  assert.equal(pressShortcut(recorder, "Control", { ctrlKey: true }), true);
-  assert.equal(pressShortcut(recorder, "r", { keyCode: 82 }), true);
-  assert.match(help.textContent, /Use a modifier/);
-  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, isComposing: true });
-  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, altKey: true, getModifierState: () => true });
-  assert.equal(label.textContent, "Press shortcut…");
-
-  assert.equal(pressShortcut(recorder, "+", { keyCode: 187, ctrlKey: true, shiftKey: true }), true);
-  assert.equal(label.textContent, "Ctrl+Shift+=");
-  assert.match(help.textContent, /Save general settings/);
-  assert.equal(requests.some(({ action }) => action === "general_save"), false);
-  submit();
-  await settle();
-  assert.equal(requests.at(-1).value.shortcut, "Ctrl+Shift+=");
-  assert.equal(label.textContent, "Ctrl+Shift+=");
-  assert.equal(byId("config-status").textContent, "General settings saved.");
-});
-
-test("the focused recorder can receive the currently registered Windows shortcut", async () => {
-  const { byId, requests, window, settle } = settingsFixture();
-  await settle();
-  const recorder = byId("refinement-shortcut");
-  const label = byId("shortcut-value");
-  const registered = () => window.dispatchEvent(new Event("synumi-registered-shortcut"));
-
-  recorder.focus();
-  registered();
-  assert.equal(label.textContent, "Ctrl+Alt+R");
-  recorder.dispatchEvent(new Event("click"));
-  byId("refine-style").focus();
-  registered();
-  assert.equal(label.textContent, "Press shortcut…");
-  recorder.focus();
-  registered();
-  assert.equal(label.textContent, "Ctrl+Alt+R");
-  assert.equal(recorder.getAttribute("data-recording"), undefined);
-  assert.ok(!requests.some(({ action }) => action === "general_save"));
-});
-
-test("cancelling or leaving the shortcut recorder preserves the candidate and a failed registration can be retried", async () => {
-  const { byId, requests, window, settle, submit } = settingsFixture();
-  const recorder = byId("refinement-shortcut");
-  const label = byId("shortcut-value");
-  const activate = () => recorder.dispatchEvent(new Event("click"));
-  await settle();
-  activate();
-  pressShortcut(recorder, "F9", { ctrlKey: true, altKey: true });
-  submit();
-  await settle();
-  assert.match(byId("config-status").textContent, /shortcut is unavailable/);
-  assert.equal(label.textContent, "Ctrl+Alt+F9");
-
-  activate();
-  assert.equal(pressShortcut(recorder, "Escape"), true);
-  assert.equal(label.textContent, "Ctrl+Alt+F9");
-  activate();
-  assert.equal(pressShortcut(recorder, "Tab", { shiftKey: true }), false);
-  recorder.dispatchEvent(new Event("blur"));
-  assert.equal(label.textContent, "Ctrl+Alt+F9");
-  activate();
-  window.dispatchEvent(new Event("blur"));
-  assert.equal(label.textContent, "Ctrl+Alt+F9");
-
-  activate();
-  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, repeat: true });
-  assert.equal(label.textContent, "Press shortcut…");
-  pressShortcut(recorder, "r", { keyCode: 82, ctrlKey: true, shiftKey: true });
-  submit();
-  await settle();
-  assert.equal(requests.at(-1).value.shortcut, "Ctrl+Shift+R");
-  assert.equal(byId("config-status").textContent, "General settings saved.");
 });

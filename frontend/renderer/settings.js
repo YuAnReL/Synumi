@@ -111,10 +111,8 @@ const startup = byId("start-at-login");
 const startupApprove = byId("startup-approve");
 const accessibilityButton = byId("accessibility-permission");
 const accessibilityRecheck = byId("accessibility-recheck");
-const shortcutButton = byId("refinement-shortcut");
 let tab = 0, model, general, account, startupState, accountBusy = true, saving = false;
 let accountModels, accountModel = "";
-let shortcutDraft, recordingShortcut = false;
 let accessibilityFeedback, accessibilityRequest = 0;
 let startupRequest = 0, changingStartup = false;
 
@@ -155,7 +153,7 @@ function showTab(index, focus = false) {
   tab = index;
   const onModel = tabs[tab] === modelTab;
   const onWorkflows = tabs[tab].id === "workflows-tab";
-  if (index !== 0) stopShortcutRecording();
+  if (!onWorkflows) window.dispatchEvent(new Event("synumi-workflows-hidden"));
   tabs.forEach((button, position) => {
     button.setAttribute("aria-selected", String(position === index));
     button.tabIndex = position === index ? 0 : -1;
@@ -163,11 +161,12 @@ function showTab(index, focus = false) {
   });
   const chatgpt = providerPicker.value === "openai_chatgpt";
   const providerAction = chatgpt ? "saveProvider" : "saveAndTestProvider";
-  setMessage("save-settings", onModel ? providerAction : "saveGeneral");
-  save.disabled = saving || (onModel ? !model || accountBusy || (chatgpt && !accountModelPicker.value) : !general);
+  setMessage("save-settings", providerAction);
+  save.hidden = !onModel;
+  save.disabled = !onModel || saving || !model || accountBusy || (chatgpt && !accountModelPicker.value);
   modelStatus.hidden = !onModel;
   byId("config-status").hidden = onModel;
-  byId("settings-footer").hidden = onWorkflows;
+  byId("settings-footer").hidden = onWorkflows || (!onModel && !byId("config-status").textContent);
   if (focus) tabs[index].focus();
   if (onModel && chatgpt && accountModels === undefined) void loadAccountModels();
   if (onWorkflows) window.dispatchEvent(new Event("synumi-workflows-open"));
@@ -343,99 +342,10 @@ accountModelPicker.addEventListener("change", () => {
   showTab(tab);
 });
 
-const shortcutNamedKeys = new Set([
-  "Backspace", "Tab", "Enter", "CapsLock", "PageUp", "PageDown", "End", "Home", "ArrowLeft", "ArrowUp",
-  "ArrowRight", "ArrowDown", "PrintScreen", "Insert", "Delete", "NumLock", "ScrollLock", "Pause",
-  "AudioVolumeDown", "AudioVolumeUp", "AudioVolumeMute", "MediaPlay", "MediaPause", "MediaPlayPause",
-  "MediaStop", "MediaTrackNext", "MediaTrackPrevious",
-]);
-// WebView2 reports Windows virtual keys for these layout-dependent keys on keydown.
-const shortcutVirtualKeys = {
-  106: "NumpadMultiply", 107: "NumpadAdd", 109: "NumpadSubtract", 110: "NumpadDecimal", 111: "NumpadDivide",
-  186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/", 192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
-};
-
-function shortcutKey({ key, keyCode, code }) {
-  if (key === " ") return "Space";
-  if (shortcutNamedKeys.has(key) || /^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return key;
-  if (general.platform === "macos") {
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (/^Numpad(?:\d|Multiply|Add|Subtract|Decimal|Divide)$/.test(code)) return code;
-    return { Semicolon: ";", Equal: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/", Backquote: "`",
-      BracketLeft: "[", Backslash: "\\", BracketRight: "]", Quote: "'" }[code];
-  }
-  if (keyCode >= 96 && keyCode <= 105) return `Numpad${keyCode - 96}`;
-  if ((keyCode >= 48 && keyCode <= 57) || (keyCode >= 65 && keyCode <= 90)) return String.fromCharCode(keyCode);
-  return shortcutVirtualKeys[keyCode];
-}
-
-function renderShortcut() {
-  shortcutButton.toggleAttribute("data-recording", recordingShortcut);
-  byId("shortcut-value").dir = recordingShortcut ? "auto" : "ltr";
-  if (recordingShortcut) setMessage("shortcut-value", "pressShortcut");
-  else setText("shortcut-value", general.platform === "macos" ? shortcutDraft.split("+")
-    .map(key => ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key)).join(" + ") : shortcutDraft);
-  setMessage("shortcut-help", recordingShortcut ? "shortcutRecording" :
-    shortcutDraft !== general.shortcut ? "shortcutSaveHint" : "recordShortcut");
-}
-
-function stopShortcutRecording() {
-  if (!recordingShortcut) return;
-  recordingShortcut = false;
-  renderShortcut();
-}
-
-function recordShortcut(label) {
-  shortcutDraft = label;
-  stopShortcutRecording();
-  setText("config-status", "");
-}
-
-shortcutButton.addEventListener("click", () => {
-  if (!general || saving) return;
-  recordingShortcut = !recordingShortcut;
-  renderShortcut();
-});
-shortcutButton.addEventListener("blur", stopShortcutRecording);
-window.addEventListener("blur", stopShortcutRecording);
-window.addEventListener("synumi-registered-shortcut", () => {
-  if (recordingShortcut && document.activeElement === shortcutButton) recordShortcut(general.shortcut);
-});
-shortcutButton.addEventListener("keydown", (event) => {
-  if (event.repeat && ["Enter", " "].includes(event.key)) event.preventDefault();
-  if (!recordingShortcut || (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey)) return;
-  event.preventDefault();
-  if (event.repeat || event.isComposing || event.getModifierState("AltGraph") ||
-    ["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
-  if (event.key === "Escape") {
-    stopShortcutRecording();
-    return;
-  }
-  const modifiers = [];
-  if (event.ctrlKey) modifiers.push("Ctrl");
-  if (event.altKey) modifiers.push("Alt");
-  if (event.shiftKey) modifiers.push("Shift");
-  if (event.metaKey) modifiers.push("Super");
-  const key = shortcutKey(event);
-  if (!modifiers.length || !key) {
-    setMessage("shortcut-help", "shortcutKeyHint");
-    return;
-  }
-  recordShortcut([...modifiers, key].join("+"));
-});
-
 function renderGeneral(value) {
   general = value;
-  shortcutDraft = value.shortcut;
-  shortcutButton.disabled = false;
+  document.documentElement.dataset.settingsPlatform = value.platform;
   byId("accessibility-row").hidden = value.platform !== "macos";
-  renderShortcut();
-  byId("refine-translate").checked = value.refinement.translate;
-  byId("refine-language").value = value.refinement.target_language;
-  byId("refine-language").disabled = !value.refinement.translate;
-  byId("refine-style").value = value.refinement.style;
-  setMessage("config-status", value.registered ? "" : "shortcutUnavailable");
 }
 
 async function checkAccessibility() {
@@ -508,7 +418,6 @@ async function refreshStartup() {
   }
 }
 
-byId("refine-translate").addEventListener("change", (event) => { byId("refine-language").disabled = !event.target.checked; });
 startupApprove.addEventListener("click", () => void invoke("startup_open").catch((error) => setError("startup-status", error)));
 startup.addEventListener("change", async () => {
   if (changingStartup) return;
@@ -566,11 +475,9 @@ async function saveProvider() {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (save.disabled || tabs[tab].id === "workflows-tab") return;
-  stopShortcutRecording();
-  const onModel = tabs[tab] === modelTab;
-  const status = onModel ? "model-status" : "config-status";
-  const panel = byId(onModel ? "model-panel" : "refine-panel");
+  if (save.disabled || tabs[tab] !== modelTab) return;
+  const status = "model-status";
+  const panel = byId("model-panel");
   for (const field of panel.querySelectorAll("input, select")) {
     if (field.closest("[hidden]") || field.checkValidity()) continue;
     if (field.id === "model-base-url") {
@@ -588,13 +495,7 @@ form.addEventListener("submit", async (event) => {
   panel.inert = true;
   setMessage(status, "saving");
   try {
-    if (onModel) await saveProvider();
-    else {
-      renderGeneral(await invoke("general_save", { shortcut: shortcutDraft,
-        refinement: { translate: byId("refine-translate").checked, target_language: byId("refine-language").value,
-          style: byId("refine-style").value } }));
-      setMessage(status, "generalSaved");
-    }
+    await saveProvider();
   } catch (error) { setError(status, error); }
   finally { saving = false; panel.inert = false; showTab(tab); }
 });

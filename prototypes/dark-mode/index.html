@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Synumi 界面主题原型</title>
-  <link rel="stylesheet" href="../../frontend/ui/tauri/renderer/style.css">
-  <link rel="stylesheet" href="../../frontend/ui/tauri/renderer/settings.css">
+  <link rel="stylesheet" href="../../frontend/renderer/style.css">
+  <link rel="stylesheet" href="../../frontend/renderer/settings.css">
   <link rel="stylesheet" href="preview.css">
   <script src="preview.js" defer></script>
 </head>
@@ -20,7 +20,7 @@
       <article class="card glass-frame settings-card" aria-labelledby="settings-title">
         <header id="settings-header">
           <div id="settings-drag">
-            <h2 id="settings-title" class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="24" height="24">Synumi 设置</h2>
+            <h2 id="settings-title" class="brand"><img class="brand-icon" src="../../frontend/renderer/synumi.png" alt="" width="24" height="24">Synumi 设置</h2>
           </div>
           <div class="preview-window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></div>
         </header>
@@ -130,7 +130,7 @@
             <textarea id="refined" lang="en" aria-label="润色建议示例" rows="2" spellcheck="false">Could you check why loadConfig() fails when .env is missing? For now, please explain only the cause.</textarea>
             <p id="review-status" role="status" hidden></p>
             <span id="apply" class="glass-apply" role="img" aria-label="应用润色" title="应用润色（Enter）">
-              <img class="apply-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="28" height="28">
+              <img class="apply-icon" src="../../frontend/renderer/synumi.png" alt="" width="28" height="28">
             </span>
           </div>
         </section>
@@ -139,7 +139,7 @@
           <div class="surface-heading"><h2 id="guide-preview-title">快捷键指南</h2></div>
           <div id="shortcut-guide" class="glass-frame">
             <header class="guide-header">
-              <div id="guide-drag" class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="32" height="32">Synumi</div>
+              <div id="guide-drag" class="brand"><img class="brand-icon" src="../../frontend/renderer/synumi.png" alt="" width="32" height="32">Synumi</div>
               <span id="guide-close" aria-hidden="true">×</span>
             </header>
             <div class="guide-content">
@@ -159,7 +159,7 @@
         <section aria-labelledby="tray-preview-title">
           <div class="surface-heading"><h2 id="tray-preview-title">托盘菜单</h2></div>
           <div class="glass-frame tray-panel">
-            <h3 class="brand"><img class="brand-icon" src="../../frontend/ui/tauri/renderer/synumi.png" alt="" width="24" height="24">Synumi</h3>
+            <h3 class="brand"><img class="brand-icon" src="../../frontend/renderer/synumi.png" alt="" width="24" height="24">Synumi</h3>
             <ul class="tray-actions">
               <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10M6 2.5v3m4 1v3m-4 1v3"/></svg>设置…</li>
               <li><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M4.5 6.5h.1m3.4 0h.1m3.4 0h.1M5 9.5h6"/></svg>如何润色</li>

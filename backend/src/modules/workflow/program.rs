@@ -177,6 +177,7 @@ type ProgramResult = (Result<Data, String>, Vec<Action>);
 pub async fn run(
     source: String,
     input: Data,
+    parameters: super::parameters::ParameterValues,
     workspace: PathBuf,
     real_actions: bool,
 ) -> ProgramResult {
@@ -201,7 +202,7 @@ pub async fn run(
             cancelled,
             deadline: Instant::now() + Duration::from_secs(15),
         };
-        let output = execute(&source, &input, host);
+        let output = execute(&source, &input, &parameters, host);
         let actions = actions.take();
         (output, actions)
     })
@@ -209,7 +210,12 @@ pub async fn run(
     .unwrap_or_else(|_| (Err("JavaScript worker failed".into()), Vec::new()))
 }
 
-fn execute(source: &str, input: &Data, host: Host) -> Result<Data, String> {
+fn execute(
+    source: &str,
+    input: &Data,
+    parameters: &super::parameters::ParameterValues,
+    host: Host,
+) -> Result<Data, String> {
     let runtime = Runtime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -220,13 +226,16 @@ fn execute(source: &str, input: &Data, host: Host) -> Result<Data, String> {
     })));
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
     let input = serde_json::to_string(input).map_err(|error| error.to_string())?;
+    let parameters = serde_json::to_string(parameters).map_err(|error| error.to_string())?;
     context.with(|ctx| {
         let invoke = || -> rquickjs::Result<String> {
             install(&ctx, host)?;
             ctx.globals()
                 .set("__synumiInput", ctx.json_parse(input.as_bytes())?)?;
+            ctx.globals()
+                .set("__synumiParameters", ctx.json_parse(parameters.as_bytes())?)?;
             ctx.eval::<(), _>(source)?;
-            ctx.eval::<String, _>("JSON.stringify(run(__synumiInput))")
+            ctx.eval::<String, _>("JSON.stringify(run(__synumiInput, __synumiParameters))")
         };
         let json = invoke().map_err(|error| {
             if error.is_exception() {

@@ -27,7 +27,7 @@
       "../renderer/workflow-graph.js",
       "../renderer/workflow-graph.css",
       "../renderer/settings.css",
-      "../tauri-bridge.js"
+      "../renderer/tauri-bridge.js"
     ]
   },
   "app": {

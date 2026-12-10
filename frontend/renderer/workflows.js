@@ -13,6 +13,8 @@
   let agentChanges = new Map();
   let profiles = { default: [], profiles: [] };
   let graphModule, graphView, selectedNode;
+  let builtin = false;
+  let parameterInputs = [];
   const graph = ui("graph");
 
   function elem(tag, title) {
@@ -35,11 +37,13 @@
     return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
   }
   function update() {
-    for (const name of ["new", "import", "back", "profile-save", "history-refresh"]) ui(name).disabled = busy || !ready;
-    ui("generate").disabled = busy || !ui("request").value.trim();
-    ui("freeze").disabled = busy || !draft || !ui("shortcut").value.trim();
+    const invalidParameters = parameterInputs.some((input) => input.validity?.valid === false);
+    for (const input of parameterInputs) input.disabled = busy;
+    for (const name of ["new", "import", "back", "profile-save", "history-refresh", "record-shortcut"]) ui(name).disabled = busy || !ready;
+    ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
+    ui("freeze").disabled = busy || invalidParameters || !draft || !ui("shortcut").value.trim();
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || !draft || !(ui("sample").value || ui("sample-audio").files.length ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !(ui("sample").value || ui("sample-audio").files.length ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -56,19 +60,28 @@
     finally { busy = false; update(); }
   }
   function closeSession() {
+    stopShortcutRecording();
     if (session) void call("session_close", session).catch(() => {});
     session = null;
     graphView?.destroy();
     graphView = null;
     selectedNode = null;
   }
+  function displayName(name, builtIn) {
+    return builtIn && name === "Polish text" ? say("workflowPolishText") : name;
+  }
   async function loadList() {
     const items = await call("list");
     ui("empty").hidden = items.length > 0;
     ui("list").replaceChildren(...items.map((item) => {
       const row = elem("li");
-      const open = button(item.name, () => void perform(async () => openDraft(await call("read", item.id))));
+      const open = button(displayName(item.name, item.builtin), () => void perform(async () => openDraft(await call("read", item.id))));
       open.className = "workflow-open";
+      if (item.builtin) {
+        const label = elem("span", say("workflowBuiltIn"));
+        label.className = "muted";
+        open.append(" · ", label);
+      }
       row.append(open, elem("kbd", item.shortcut));
       return row;
     }));
@@ -94,6 +107,7 @@
     closeSession();
     session = crypto.randomUUID();
     id = saved?.id ?? null;
+    builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
     agentChanges.clear();
     manualSource = Boolean(draft);
@@ -169,18 +183,68 @@
     }
     if (node.type === "program") lines.push(node.script, "", draft.scripts?.[node.script] ?? "");
     if (node.type === "branch") lines.push(...node.cases.map((entry) => entry.exit + " · " + JSON.stringify(entry.when)), say("providerDefault") + " · " + node.default);
-    if (node.type === "output") lines.push(say({ show: "workflowShow", copy: "workflowCopy", write_back: "workflowWriteBack" }[node.action]));
+    if (node.type === "output") lines.push(say({ show: "workflowShow", copy: "workflowCopy",
+      write_back: "workflowWriteBack", review: "workflowReview" }[node.action]));
     ui("node-detail").textContent = lines.join("\n");
     ui("node-detail").hidden = false;
   }
+  function drawParameters() {
+    const entries = Object.entries(draft?.parameters ?? {});
+    ui("parameters").hidden = !draft;
+    ui("parameters-empty").hidden = entries.length > 0;
+    ui("parameters-hint").hidden = entries.length === 0;
+    parameterInputs = [];
+    const localized = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
+    const rows = entries.map(([key, parameter]) => {
+      const { type, label, description, choices } = parameter;
+      const value = parameter.value ?? parameter.default;
+      const row = elem("label");
+      row.className = type === "boolean" ? "workflow-parameter-toggle" : "workflow-field";
+      const caption = elem("span", localized(label));
+      const input = elem(type === "choice" ? "select" : "input");
+      input.id = "workflow-param-" + key;
+      if (type === "choice") {
+        input.replaceChildren(...choices.map((choice) => new Option(localized(choice.label), choice.value)));
+      } else {
+        input.type = { boolean: "checkbox", number: "number", text: "text" }[type];
+        if (type === "number") {
+          input.required = true;
+          input.step = "any";
+        }
+        if (type === "text") input.maxLength = 4096;
+      }
+      if (type === "boolean") input.checked = value;
+      else input.value = String(value);
+      if (description) {
+        const detail = elem("span", localized(description));
+        detail.className = "muted";
+        detail.id = input.id + "-description";
+        input.setAttribute("aria-describedby", detail.id);
+        caption.append(detail);
+      }
+      const change = () => {
+        if (input.validity?.valid !== false) {
+          parameter.value = type === "boolean" ? input.checked : type === "number" ? Number(input.value) : input.value;
+        }
+        update();
+      };
+      input.addEventListener("input", change);
+      input.addEventListener("change", change);
+      row.append(caption, input);
+      parameterInputs.push(input);
+      return row;
+    });
+    ui("parameter-fields").replaceChildren(...rows);
+  }
   function draw() {
-    ui("name").textContent = draft?.name ?? say("workflowNew");
+    ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
     ui("no-draft").hidden = Boolean(draft);
     for (const name of ["graph-tools", "debug-options", "publish"]) ui(name).hidden = !draft;
     graph.hidden = !draft;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
     ui("generate").textContent = say(draft ? "workflowRevise" : "workflowGenerate");
     showNodeDetail();
+    drawParameters();
     if (draft) void renderGraph();
   }
 
@@ -336,6 +400,87 @@
       applyInput(); draw(); update();
     });
   }
+  const shortcutButton = ui("record-shortcut");
+  let recordingShortcut = false;
+
+  function renderShortcutRecorder() {
+    shortcutButton.toggleAttribute("data-recording", recordingShortcut);
+    shortcutButton.textContent = say(recordingShortcut ? "pressShortcut" : "workflowRecordShortcut");
+    ui("shortcut-help").hidden = !recordingShortcut;
+    ui("shortcut-help").textContent = recordingShortcut ? say("shortcutRecording") : "";
+  }
+  function stopShortcutRecording() {
+    if (!recordingShortcut) return;
+    recordingShortcut = false;
+    renderShortcutRecorder();
+  }
+  function recordShortcut(label) {
+    ui("shortcut").value = label;
+    stopShortcutRecording();
+    update();
+  }
+  shortcutButton.addEventListener("click", () => {
+    if (busy || !draft) return;
+    recordingShortcut = !recordingShortcut;
+    renderShortcutRecorder();
+  });
+  shortcutButton.addEventListener("blur", stopShortcutRecording);
+  window.addEventListener("blur", stopShortcutRecording);
+  window.addEventListener("synumi-workflows-hidden", stopShortcutRecording);
+  window.addEventListener("synumi-registered-shortcut", ({ detail }) => {
+    if (recordingShortcut && document.activeElement === shortcutButton && typeof detail === "string") recordShortcut(detail);
+  });
+  const shortcutNamedKeys = new Set([
+    "Backspace", "Tab", "Enter", "CapsLock", "PageUp", "PageDown", "End", "Home", "ArrowLeft", "ArrowUp",
+    "ArrowRight", "ArrowDown", "PrintScreen", "Insert", "Delete", "NumLock", "ScrollLock", "Pause",
+    "AudioVolumeDown", "AudioVolumeUp", "AudioVolumeMute", "MediaPlay", "MediaPause", "MediaPlayPause",
+    "MediaStop", "MediaTrackNext", "MediaTrackPrevious",
+  ]);
+  // WebView2 reports Windows virtual keys for these layout-dependent keys on keydown.
+  const shortcutVirtualKeys = {
+    106: "NumpadMultiply", 107: "NumpadAdd", 109: "NumpadSubtract", 110: "NumpadDecimal", 111: "NumpadDivide",
+    186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/", 192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
+  };
+
+  function shortcutKey({ key, keyCode, code }) {
+    if (key === " ") return "Space";
+    if (shortcutNamedKeys.has(key) || /^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return key;
+    if (document.documentElement.dataset.settingsPlatform === "macos") {
+      if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+      if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+      if (/^Numpad(?:\d|Multiply|Add|Subtract|Decimal|Divide)$/.test(code)) return code;
+      return { Semicolon: ";", Equal: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/", Backquote: "`",
+        BracketLeft: "[", Backslash: "\\", BracketRight: "]", Quote: "'" }[code];
+    }
+    if (keyCode >= 96 && keyCode <= 105) return `Numpad${keyCode - 96}`;
+    if ((keyCode >= 48 && keyCode <= 57) || (keyCode >= 65 && keyCode <= 90)) return String.fromCharCode(keyCode);
+    return shortcutVirtualKeys[keyCode];
+  }
+
+  shortcutButton.addEventListener("keydown", (event) => {
+    if (event.repeat && ["Enter", " "].includes(event.key)) event.preventDefault();
+    if (!recordingShortcut || (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey)) return;
+    event.preventDefault();
+    if (event.repeat || event.isComposing || event.getModifierState("AltGraph") ||
+      ["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
+    if (event.key === "Escape") {
+      stopShortcutRecording();
+      return;
+    }
+    const modifiers = [];
+    if (event.ctrlKey) modifiers.push("Ctrl");
+    if (event.altKey) modifiers.push("Alt");
+    if (event.shiftKey) modifiers.push("Shift");
+    if (event.metaKey) modifiers.push("Super");
+    const key = shortcutKey(event);
+    if (!modifiers.length || !key) {
+      ui("shortcut-help").textContent = say("shortcutKeyHint");
+      return;
+    }
+    recordShortcut([...modifiers, key].join("+"));
+  });
+
+
   ui("profile").addEventListener("change", draw);
   ui("profile-save").addEventListener("click", () => void perform(async () => {
     await loadProfiles(await call("profile_save", { name: ui("profile-name").value, verified: checked("profile") }));
@@ -388,6 +533,7 @@
     const saved = await call("freeze", { id, workflow: draft, shortcut: ui("shortcut").value,
       profile: ui("profile").value || null, source: ui("source").value.trim() || null });
     id = saved.id;
+    builtin = saved.builtin;
     ui("shortcut").value = saved.shortcut;
     draw();
     await loadHistory(); await loadList();

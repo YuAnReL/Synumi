@@ -75,6 +75,105 @@ fn legacy_graphs_preserve_input_prompts_and_output() {
 }
 
 #[test]
+fn upgrades_old_polish_nodes_to_ordinary_steps_and_parameters() {
+    let legacy = json!({
+        "version":3,"name":"Polish text",
+        "nodes":[
+            {"id":"input","name":"Input","type":"input","source":"focused_text","modalities":["text"]},
+            {"id":"polish","name":"Polish","type":"text_editing","options":{"translate":true,"target_language":"ja","style":"technical"}},
+            {"id":"output","name":"Output","type":"output","action":"review"}
+        ],
+        "routes":[{"from":"input","to":"polish"},{"from":"polish","to":"output"}],
+        "wires":[{"from":"input","to":"polish","field":"text"},{"from":"polish","to":"output","field":"text"}]
+    });
+    let workflow = Workflow::read_definition(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    workflow.validate().unwrap();
+    assert_eq!(workflow.nodes.len(), 5);
+    assert_eq!(workflow.parameter_values()["style"], "technical");
+    assert_eq!(workflow.parameter_values()["target_language"], "ja");
+    let encoded = bundle::export(&workflow).unwrap();
+    let imported = bundle::import(&encoded).unwrap();
+    assert_eq!(imported.parameter_values(), workflow.parameter_values());
+    assert_eq!(imported.scripts.len(), 2);
+}
+
+#[tokio::test]
+async fn program_parameters_are_validated_and_resolved_on_execution() {
+    let mut definition = serde_json::to_value(branch_workflow()).unwrap();
+    definition["parameters"] = json!({
+        "prefix":{"label":"Prefix","type":"text","default":"Default","value":""},
+        "limit":{"label":"Limit","type":"number","default":5,"value":0},
+        "enabled":{"label":"Enabled","type":"boolean","default":false},
+        "format":{"label":"Format","type":"choice","default":"short","choices":[{"value":"short","label":"Short"}]}
+    });
+    definition["scripts"]["scripts/format.js"] =
+        json!("function run(input, parameters) { return {text: JSON.stringify(parameters)}; }");
+    let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+    let workspace = Workspace::new();
+    let result = execute(
+        &workflow,
+        Data::text("task".into()),
+        &workspace.0,
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(result.report.error, None);
+    let output: serde_json::Value =
+        serde_json::from_str(&result.data.unwrap().text.unwrap()).unwrap();
+    assert_eq!(
+        output,
+        json!({"prefix":"","limit":0,"enabled":false,"format":"short"})
+    );
+    definition["parameters"]["format"]["value"] = json!("invalid");
+    let invalid: Workflow = serde_json::from_value(definition).unwrap();
+    assert_eq!(invalid.validate(), Err("workflowInvalidParameters"));
+}
+
+#[tokio::test]
+async fn built_in_polish_scripts_mask_and_restore_literals() {
+    let workspace = Workspace::new();
+    let workflow = default_polish(&json!({}));
+    let input = "  I has `file.txt` at https://example.test.\n\n```js\nalert('secret');\n```\n";
+    let (masked, _) = program::run(
+        workflow.scripts["scripts/polish_protect.js"].clone(),
+        Data::text(input.into()),
+        Default::default(),
+        workspace.0.clone(),
+        false,
+    )
+    .await;
+    let masked = masked.unwrap().text.unwrap();
+    assert!(
+        !masked.contains("file.txt")
+            && !masked.contains("example.test")
+            && !masked.contains("secret")
+    );
+    let restore = workflow.scripts["scripts/polish_restore.js"].clone();
+    let (restored, _) = program::run(
+        restore.clone(),
+        Data::text(masked.replace("I has", "I have")),
+        Default::default(),
+        workspace.0.clone(),
+        false,
+    )
+    .await;
+    assert_eq!(
+        restored.unwrap().text.unwrap(),
+        input.replace("I has", "I have")
+    );
+    let (damaged, _) = program::run(
+        restore,
+        Data::text(masked.replace("__SYNUMI_LITERAL_0__", "")),
+        Default::default(),
+        workspace.0.clone(),
+        false,
+    )
+    .await;
+    assert!(damaged.is_err());
+}
+
+#[test]
 fn validates_endpoints_routes_conditions_and_script_paths() {
     let mut workflow = branch_workflow();
     workflow.validate().unwrap();
@@ -146,8 +245,14 @@ async fn preview_can_use_workspace_and_blocks_network_until_real_execution() {
     let address = listener.local_addr().unwrap();
     let source =
         format!("function run(input) {{ return {{text: http('http://{address}').text}}; }}");
-    let (trial, actions) =
-        program::run(source.clone(), Data::default(), fixture.0.clone(), false).await;
+    let (trial, actions) = program::run(
+        source.clone(),
+        Data::default(),
+        Default::default(),
+        fixture.0.clone(),
+        false,
+    )
+    .await;
     assert!(trial.is_err());
     assert_eq!(actions[0].status, "preview");
     let worker = std::thread::spawn(move || {
@@ -159,7 +264,14 @@ async fn preview_can_use_workspace_and_blocks_network_until_real_execution() {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             .unwrap();
     });
-    let (result, actions) = program::run(source, Data::default(), fixture.0.clone(), true).await;
+    let (result, actions) = program::run(
+        source,
+        Data::default(),
+        Default::default(),
+        fixture.0.clone(),
+        true,
+    )
+    .await;
     assert_eq!(result.unwrap().text.as_deref(), Some("ok"));
     assert_eq!(actions[0].status, "executed");
     worker.join().unwrap();

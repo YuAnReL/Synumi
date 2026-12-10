@@ -1,6 +1,5 @@
 use crate::{
     account::Account, desktop, failure::Failure, input::TextInput, model_settings::ModelSettings,
-    review::valid_draft,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -10,14 +9,10 @@ use std::{
 };
 use synumi_refinement::{
     api_provider,
-    modules::{
-        text_editing,
-        workflow::{self, AuthorReply, AuthorRequest, Data, Modality, NodeKind, Run, Workflow},
-    },
+    modules::workflow::{self, AuthorReply, AuthorRequest, Data, Modality, Run, Workflow},
     Client, Error as ProviderError, Settings as ProviderSettings,
 };
 
-const CONNECTION_TEST_DRAFT: &str = "This is a connection test.";
 
 fn connection_error(error: ProviderError) -> &'static str {
     match error {
@@ -110,15 +105,7 @@ impl ModuleHost {
                     .authorization(&settings)
                     .map_err(|_| "providerConnectionAuthorization")?;
                 drop(guard);
-                let tested = self
-                    .client
-                    .refine(
-                        &settings,
-                        secret.as_deref(),
-                        CONNECTION_TEST_DRAFT,
-                        &Value::Null,
-                    )
-                    .await;
+                let tested = workflow::check_model(&self.client, &settings, secret.as_deref()).await;
                 self.model_settings
                     .configured_at_revision(revision)
                     .map_err(|_| "providerConnectionChanged")?;
@@ -142,29 +129,6 @@ impl ModuleHost {
             };
         }
         desktop::startup(&executable, enabled)
-    }
-
-    pub async fn edit_text(
-        &self,
-        text: &str,
-        options: Value,
-        on_preview: impl FnMut(String) + Send,
-    ) -> Result<String, Failure> {
-        let (settings, secret) = self.provider().await?;
-        let result = text_editing::run(
-            &self.client,
-            &settings,
-            secret.as_deref(),
-            text,
-            &options,
-            on_preview,
-        )
-        .await
-        .map_err(|_| Failure::Model)?;
-        if !valid_draft(&result) {
-            return Err(Failure::Model);
-        }
-        Ok(result)
     }
 
     async fn provider(&self) -> Result<(ProviderSettings, Option<String>), Failure> {
@@ -223,7 +187,7 @@ impl ModuleHost {
         let selection = if workflow
             .nodes
             .iter()
-            .any(|node| matches!(node.kind, NodeKind::Llm { .. }))
+            .any(|node| node.kind.model_modalities().is_some())
         {
             match self.workflow_profile(profile) {
                 Ok((settings, capabilities)) => {

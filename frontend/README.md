@@ -1,6 +1,6 @@
 # Synumi for Windows
 
-[Overview](../../../README.md) · [简体中文](../../../README.zh-CN.md#windows-x64) · [繁體中文](../../../README.zh-TW.md#windows-x64)
+[Overview](../README.md) · [简体中文](../README.zh-CN.md#windows-x64) · [繁體中文](../README.zh-TW.md#windows-x64)
 
 ## Install and run
 
@@ -26,13 +26,13 @@ In Windows Terminal, select the text, press the shortcut, and choose **Copy sugg
 
 ## Settings and model providers
 
-Settings opens on **General**. **App** contains the interface theme, interface language and Windows startup switch. **Refinement** contains wording and translation preferences. **Shortcuts** contains the refinement hotkey. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
+Settings opens on **General**. **App** contains the interface theme, interface language and Windows startup switch. Under **Workflows**, open the built-in **Polish text** workflow to configure its shortcut, writing style and target language. Windows sign-in launches the registered executable with the regular per-user configuration. For a direct Settings launch, pass `--settings` to the executable.
 
 Choose **Follow system**, **Light**, or **Dark** under **Interface theme**. Synumi saves the setting immediately and applies it to Settings, the tray menu, the shortcut guide and Review. **Follow system** updates the interface when the Windows app appearance changes. Existing profiles without a saved theme follow the system.
 
-Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Refinement**.
+Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update Settings, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Workflow parameters** in the **Polish text** workflow, then select **Freeze workflow**.
 
-Select **Keyboard shortcut** and press a modifier such as Ctrl or Alt with another key. You can press the currently registered shortcut while the recorder is focused. Check the recorded combination, then select **Save general settings** to activate it. Press **Esc** or move focus away to cancel recording. To try the saved shortcut, focus a supported text field with a draft. If Windows reports that the shortcut is unavailable, choose another combination and save again.
+Select **Record shortcut** and press a modifier such as Ctrl or Alt with another key. You can press the currently registered shortcut while the recorder is focused. Check the recorded combination, then select **Freeze workflow** to activate it. Press **Esc** or move focus away to cancel recording. To try the saved shortcut, focus a supported text field with a draft. If Windows reports that the shortcut is unavailable, choose another combination and save again.
 
 Under **Settings → Model provider**, choose a provider and configure its connection. The ChatGPT account option opens the system browser for authorization. After connecting and allowing plan usage, choose a model from the current connection's available models. If the list fails to load, save the default and choose another model later. Switching accounts reloads the list. Use **Refresh models** to retrieve it again. For API providers, enter a model ID and use a key saved with Windows data protection or an environment variable. The default variables for OpenAI, OpenRouter, OpenAI-compatible and Anthropic are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `WORD_REFINER_API_KEY` and `ANTHROPIC_API_KEY`. Open **Advanced options** to adjust settings such as reasoning and timeout.
 
@@ -71,9 +71,9 @@ The portable executable embeds the refinement engine and the Windows focused-inp
 For source builds use Windows with [the Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Cargo embeds the renderer and generates the Windows icon. Set `WORD_REFINER_TAURI_SETTINGS` to an absolute path to select an alternate provider file for a launch. Start from the repository root:
 
 ```powershell
-pnpm --dir frontend/ui/tauri install --frozen-lockfile
-pnpm --dir frontend/ui/tauri build
-cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+cargo build --locked --release --manifest-path frontend/src-tauri/Cargo.toml
 ```
 
 The workflow canvas build uses Node.js and pnpm. The release executable embeds its generated JavaScript and CSS.
@@ -81,19 +81,19 @@ The workflow canvas build uses Node.js and pnpm. The release executable embeds i
 To assemble the portable package, run the packaging script from the repository root. It checks the executable architecture and creates a folder and a ZIP with the same basename.
 
 ```powershell
-& frontend/ui/tauri/package-windows.ps1 `
-  -Executable frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe `
+& frontend/package-windows.ps1 `
+  -Executable frontend/src-tauri/target/release/word-refiner-tauri.exe `
   -OutputDirectory dist/word-refiner-windows-x64
 ```
 
 ## Verify without a live model
 
-Run `node frontend/ui/tauri/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
+Run `node frontend/test/mock-provider.cjs` in a separate terminal and save the printed JSON to a local settings file, for example `data/tauri-preview-settings.json`. Keep that terminal open. In the terminal at the repository root:
 
 ```powershell
 $env:WORD_REFINER_TAURI_SETTINGS = (Resolve-Path data/tauri-preview-settings.json).Path
 $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
-& frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri.exe
+& frontend/src-tauri/target/release/word-refiner-tauri.exe
 ```
 
 With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. Watch the read-only preview grow while the original input keeps focus. The test provider pauses between parts. Set `SYNUMI_MOCK_STREAM_PAUSE_MS` before starting it to make the steps easier to observe. Once the complete suggestion is ready, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
@@ -102,10 +102,10 @@ Open [the web input fixture](test/web-inputs.html) in Edge to check browser fiel
 
 With the mock provider running, display synthetic text in Windows Terminal, including `I has a question.` followed by an indented line. Drag-select across the lines and press the configured refinement shortcut. The review should show both lines without the terminal grid's trailing spaces. Press **Enter** to copy, verify that the review closes, and check the revised text in a test editor. Clear the terminal selection and repeat the shortcut to verify that no refinement starts.
 
-Use `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/ui/tauri/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
+Use `node --test frontend/test/bridge.test.cjs frontend/test/tray.test.cjs` to test the renderer bridge and tray. Run `cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml` on Windows to exercise the simulated OAuth flow, encrypted vault compatibility, saved key binding and Review gate. To test only the Review gate without the Tauri dependencies, compile `frontend/src-tauri/src/review.rs` with `rustc --edition 2021 --test` and run the resulting test executable. Run `cargo test --manifest-path backend/Cargo.toml` to exercise the Rust refinement library and its model protocol tests. Run `cargo test --manifest-path frontend/platforms/windows/Cargo.toml` on Windows to exercise the native connector.
 
 The Rust host tests cover range selection, verified checkpoints and the review gate. The native connector tests exercise copy-only rejection and verify that a native Edit control preserves surrounding text and undo during range replacement.
 
 For clipboard review, run the mock provider and copy `I has a question.`. Press the shortcut in a supported text field with a different draft and verify that the field's draft is used. Cancel the review, focus an unsupported input and press the shortcut within 15 seconds of copying. Check that the card streams `I have a question.` and offers **Copy suggestion**. After 15 seconds, the same unsupported input should prompt you to copy text again. Open **How to refine** from the tray to check the cursor, selection, and clipboard instructions.
 
-Run `frontend/ui/tauri/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check normal, debug, second-instance, Settings, and Windows sign-in launches.
+Run `frontend/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check normal, debug, second-instance, Settings, and Windows sign-in launches.

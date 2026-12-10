@@ -78,50 +78,6 @@
               </div>
             </div>
           </section>
-          <section class="settings-section" aria-labelledby="refinement-title">
-            <h2 id="refinement-title" data-i18n="refinementSettings">Refinement</h2>
-            <div class="settings-group">
-              <div class="settings-row">
-                <label for="refine-style" data-i18n="refinementStyle">Refinement style</label>
-                <select id="refine-style">
-                  <option value="preserve" data-i18n="keepTone">Keep original tone</option>
-                  <option value="concise" data-i18n="concise">Concise</option>
-                  <option value="professional" data-i18n="professional">Professional</option>
-                  <option value="friendly" data-i18n="friendly">Friendly</option>
-                  <option value="workplace_friendly" data-i18n="workplaceFriendly">Workplace friendly</option>
-                  <option value="technical" data-i18n="technical">Technical</option>
-                </select>
-              </div>
-              <div class="settings-row toggle-row">
-                <div>
-                  <label for="refine-translate" data-i18n="translate">Convert to a target language</label>
-                  <p id="translation-help" class="muted" data-i18n="translationHelp">With conversion off, the shortcut refines English and keeps other languages unchanged. Turn it on and save a target language to translate with the same shortcut. Code, links and paths stay protected.</p>
-                </div>
-                <input id="refine-translate" type="checkbox" role="switch" aria-describedby="translation-help">
-              </div>
-              <div class="settings-row">
-                <label for="refine-language" data-i18n="targetLanguage">Target language</label>
-                <select id="refine-language" disabled>
-                  <option value="en">English</option><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option>
-                  <option value="ja">日本語</option><option value="ko">한국어</option><option value="es">Español</option>
-                  <option value="fr">Français</option><option value="de">Deutsch</option><option value="pt">Português</option>
-                  <option value="it">Italiano</option><option value="ru">Русский</option><option value="ar">العربية</option>
-                </select>
-              </div>
-            </div>
-          </section>
-          <section class="settings-section" aria-labelledby="shortcuts-title">
-            <h2 id="shortcuts-title" data-i18n="shortcuts">Shortcuts</h2>
-            <div class="settings-group">
-              <div class="settings-row">
-                <div>
-                  <label id="shortcut-label" for="refinement-shortcut" data-i18n="shortcut">Keyboard shortcut</label>
-                  <p id="shortcut-help" class="muted" role="status" data-i18n="recordShortcut">Select to record a shortcut.</p>
-                </div>
-                <button id="refinement-shortcut" type="button" aria-labelledby="shortcut-label shortcut-value" aria-describedby="shortcut-help" disabled><span id="shortcut-value"></span></button>
-              </div>
-            </div>
-          </section>
         </section>
         <section id="model-panel" role="tabpanel" aria-labelledby="model-tab" hidden>
           <section class="settings-section" aria-labelledby="provider-title">
@@ -205,6 +161,12 @@
               <button id="workflow-back" type="button" class="secondary" data-i18n="workflowBack">Back to workflows</button>
               <h2 id="workflow-name"></h2>
             </header>
+            <section id="workflow-parameters" class="settings-group workflow-group" hidden>
+              <h3 data-i18n="workflowParameters">Workflow parameters</h3>
+              <p id="workflow-parameters-empty" class="muted" data-i18n="workflowParametersEmpty">Ask the Agent to add settings you can adjust here.</p>
+              <div id="workflow-parameter-fields"></div>
+              <p id="workflow-parameters-hint" class="muted" data-i18n="workflowParametersHint">Freeze the workflow to use these settings with its shortcut.</p>
+            </section>
             <ol id="workflow-dialogue" class="workflow-dialogue" aria-live="polite"></ol>
             <div class="settings-group workflow-group workflow-graph-panel">
               <div id="workflow-graph-tools" class="workflow-actions workflow-graph-tools" hidden>
@@ -274,10 +236,12 @@
                 <label class="workflow-field"><span data-i18n="workflowShortcut">Shortcut (e.g. Ctrl+Alt+M)</span>
                   <input id="workflow-shortcut" dir="ltr" maxlength="100" placeholder="Ctrl+Alt+M" spellcheck="false" autocomplete="off">
                 </label>
+                <button id="workflow-record-shortcut" type="button" class="secondary" data-i18n="workflowRecordShortcut">Record shortcut</button>
                 <button id="workflow-freeze" type="button" class="primary" data-i18n="workflowFreeze">Freeze workflow</button>
                 <button id="workflow-export" type="button" class="secondary" data-i18n="workflowExport" hidden>Export</button>
               </div>
             </div>
+            <p id="workflow-shortcut-help" class="muted" role="status" hidden></p>
             <div class="settings-group workflow-group workflow-composer">
               <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
               <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
@@ -290,7 +254,7 @@
       <div id="settings-footer" class="settings-footer">
         <p id="model-status" role="status" class="muted" hidden></p>
         <p id="config-status" role="status" class="muted"></p>
-        <button id="save-settings" type="submit" class="primary" disabled data-i18n="saveGeneral">Save general settings</button>
+        <button id="save-settings" type="submit" class="primary" hidden disabled data-i18n="saveProvider">Save provider</button>
       </div>
     </form>
   </main>

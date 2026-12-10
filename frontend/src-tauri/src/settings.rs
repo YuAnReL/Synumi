@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Manager, Theme, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_plugin_global_shortcut::Shortcut;
 use tokio::sync::Notify;
 
 pub const WINDOW: &str = "settings";
@@ -25,7 +25,6 @@ pub struct Settings {
 
 struct Preferences {
     shortcut: String,
-    registered: Option<Shortcut>,
     refinement: Value,
     ui_language: String,
     ui_theme: &'static str,
@@ -55,11 +54,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
         .map(|(_, label)| label)
         .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
-    let refinement = refinement(&existing["refinement"]).unwrap_or_else(|| {
-        json!({
-            "translate":false,"target_language":"en","style":"preserve"
-        })
-    });
+    let refinement = existing["refinement"].clone();
     let ui_language = current
         .as_ref()
         .and_then(|value| ui_language(&value["ui_language"]))
@@ -110,7 +105,6 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
             file,
             preferences: Mutex::new(Preferences {
                 shortcut,
-                registered: None,
                 refinement,
                 ui_language,
                 ui_theme,
@@ -202,22 +196,6 @@ pub(crate) fn shortcut(value: &str) -> Option<(Shortcut, String)> {
     Some((parsed, label))
 }
 
-fn refinement(options: &Value) -> Option<Value> {
-    let translate = options["translate"].as_bool()?;
-    let language = options["target_language"].as_str()?;
-    let style = options["style"].as_str()?;
-    if !matches!(
-        language,
-        "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "fr" | "de" | "pt" | "it" | "ru" | "ar"
-    ) || !matches!(
-        style,
-        "preserve" | "concise" | "professional" | "friendly" | "workplace_friendly" | "technical"
-    ) {
-        return None;
-    }
-    Some(json!({"translate":translate,"target_language":language,"style":style}))
-}
-
 impl Settings {
     fn welcome_marker(&self) -> PathBuf {
         self.file.with_file_name("welcome-shown")
@@ -235,36 +213,9 @@ impl Settings {
         }
     }
 
-    pub fn register(&self, app: &AppHandle) -> bool {
-        let (_, next) = self.labels();
-        let Some((binding, _)) = shortcut(&next) else {
-            return false;
-        };
-        if app.global_shortcut().register(binding).is_err() {
-            return false;
-        }
-        self.preferences.lock().unwrap().registered = Some(binding);
-        true
-    }
-
-    pub fn active(&self, id: u32) -> bool {
-        self.preferences
-            .lock()
-            .unwrap()
-            .registered
-            .is_some_and(|registered| registered.id() == id)
-    }
-
-    pub fn labels(&self) -> (bool, String) {
+    pub fn default_workflow_seed(&self) -> (String, Value) {
         let preferences = self.preferences.lock().unwrap();
-        (
-            preferences.registered.is_some(),
-            preferences.shortcut.clone(),
-        )
-    }
-
-    pub fn options(&self) -> Value {
-        self.preferences.lock().unwrap().refinement.clone()
+        (preferences.shortcut.clone(), preferences.refinement.clone())
     }
 
     pub fn ui_language(&self) -> String {
@@ -282,9 +233,6 @@ impl Settings {
     fn state(&self) -> Value {
         let preferences = self.preferences.lock().unwrap();
         json!({
-            "shortcut": preferences.shortcut,
-            "registered": preferences.registered.is_some(),
-            "refinement": preferences.refinement,
             "ui_language": preferences.ui_language,
             "ui_theme": preferences.ui_theme,
             "platform": std::env::consts::OS,
@@ -320,48 +268,6 @@ impl Settings {
         Ok(theme)
     }
 
-    async fn change(&self, app: &AppHandle, value: Value) -> Result<Value, &'static str> {
-        let _guard = self.save.lock().await;
-        let (binding, label) = value["shortcut"]
-            .as_str()
-            .and_then(shortcut)
-            .ok_or("Enter a valid shortcut with a modifier, for example Ctrl+Alt+R.")?;
-        let options = refinement(&value["refinement"]).ok_or("Invalid refinement preferences.")?;
-        let (old, language, theme) = {
-            let preferences = self.preferences.lock().unwrap();
-            (
-                preferences.registered,
-                preferences.ui_language.clone(),
-                preferences.ui_theme,
-            )
-        };
-        let new_binding = old != Some(binding);
-        if new_binding {
-            app.global_shortcut()
-                .register(binding)
-                .map_err(|_| "This shortcut is unavailable. Choose another combination.")?;
-        }
-        if replace(&self.file, &encode(&label, &options, &language, theme)).is_err() {
-            if new_binding {
-                let _ = app.global_shortcut().unregister(binding);
-            }
-            return Err("Could not save your preferences.");
-        }
-        *self.preferences.lock().unwrap() = Preferences {
-            shortcut: label,
-            registered: Some(binding),
-            refinement: options,
-            ui_language: language,
-            ui_theme: theme,
-        };
-        if new_binding {
-            if let Some(old) = old {
-                let _ = app.global_shortcut().unregister(old);
-            }
-        }
-        Ok(self.state())
-    }
-
     pub fn cancel_login(&self) {
         if let Some(login) = self.login.lock().unwrap().as_ref() {
             login.notify_one();
@@ -381,7 +287,6 @@ impl Settings {
         }
         match action {
             "general_get" => Ok(self.state()),
-            "general_save" => self.change(app, value).await,
             "language_set" => {
                 let result = self.change_language(value).await?;
                 #[cfg(target_os = "macos")]
@@ -459,14 +364,6 @@ impl Settings {
 mod tests {
     use super::*;
 
-    #[test]
-    fn workplace_friendly_is_accepted_in_refinement_preferences() {
-        let options = json!({"translate":true,"target_language":"ja","style":"workplace_friendly"});
-        let saved: Value =
-            serde_json::from_slice(&encode(DEFAULT_SHORTCUT, &options, "en", "system")).unwrap();
-        assert_eq!(refinement(&saved["refinement"]), Some(options));
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn theme_and_language_saves_preserve_other_preferences() {
         let file = env::temp_dir().join(format!("synumi-theme-{}.json", uuid::Uuid::new_v4()));
@@ -475,7 +372,6 @@ mod tests {
             file: file.clone(),
             preferences: Mutex::new(Preferences {
                 shortcut: "Ctrl+Alt+F8".into(),
-                registered: None,
                 refinement: refinement.clone(),
                 ui_language: "zh-TW".into(),
                 ui_theme: "system",

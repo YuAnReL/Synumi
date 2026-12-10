@@ -1,6 +1,6 @@
 # Synumi for macOS
 
-[Overview](../../../README.md) · [简体中文](../../../README.zh-CN.md#macos-apple-silicon) · [繁體中文](../../../README.zh-TW.md#macos-apple-silicon)
+[Overview](../README.md) · [简体中文](../README.zh-CN.md#macos-apple-silicon) · [繁體中文](../README.zh-TW.md#macos-apple-silicon)
 
 Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later.
 
@@ -18,11 +18,11 @@ The suggestion streams into the popup while the source app keeps focus. The comp
 
 Direct Apply uses the system's selected-text interface for verified native text fields. Web content with readable text uses **Copy suggestion**. Coverage depends on what the focused control exposes to macOS. Password fields are skipped. Synumi leaves sending to the original application.
 
-When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and press **⌘⌥R** within 15 seconds. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Settings → General → Refinement**, choose the target language, and select **Save general settings** before using the shortcut.
+When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and press **⌘⌥R** within 15 seconds. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Settings → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Freeze workflow** before using the shortcut.
 
 ## Preferences and permissions
 
-The interface language, appearance, and shortcut can be changed in **General**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
+Change the interface language and appearance in **General**. Change the shortcut in **Workflows → Polish text**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
 The Accessibility row has separate **Open System Settings** and **Check again** actions and refreshes while Settings is open. Add the current Synumi from **Applications** if it is missing from the system list. If the system switch is on and Synumi still needs permission after an ad hoc update, remove the old entry and add the current app.
 
@@ -30,15 +30,15 @@ If login startup is waiting for approval, choose **Open Login Items**, allow Syn
 
 ## Build and package
 
-The local deployment record covers the development-signed test package, installation, and rollback. [macOS deployment record](../../../docs/2026-11-29-macos-deployment.md)
+The local deployment record covers the development-signed test package, installation, and rollback. [macOS deployment record](../docs/2026-11-29-macos-deployment.md)
 
 Run on an Apple Silicon Mac with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#macos). From the repository root:
 
 ```sh
-pnpm --dir frontend/ui/tauri install --frozen-lockfile
-pnpm --dir frontend/ui/tauri build
-MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
-bash frontend/ui/tauri/package-macos.sh frontend/ui/tauri/src-tauri/target/release/word-refiner-tauri dist/synumi-macos-arm64
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release --manifest-path frontend/src-tauri/Cargo.toml
+bash frontend/package-macos.sh frontend/src-tauri/target/release/word-refiner-tauri dist/synumi-macos-arm64
 ```
 
 By default, the script produces an ad hoc signed `Synumi.app` and a `Synumi.dmg` for local validation. For a public direct download, sign the app with Developer ID, notarize the distributable, and staple the notarization ticket. [Tauri macOS signing guide](https://v2.tauri.app/distribute/sign/macos/)
@@ -53,8 +53,8 @@ From an installed app, choose **How to refine** in the menu bar and check that s
 
 Run `open -n -a Synumi --args --debug-guide` to preview the guide on each launch. If Synumi is already running and no draft review is active, the command reopens the guide in that instance. The preview leaves the first-run marker untouched.
 
-Run `node frontend/ui/tauri/test/mock-provider.cjs` and configure an isolated profile with its printed provider settings and the synthetic key `synthetic-preview-key` in `WORD_REFINER_API_KEY`. Open the packaged app using `open -n -a` with `--env` to set `WORD_REFINER_TAURI_DATA` and `WORD_REFINER_TAURI_SETTINGS` to absolute paths for the launched app, or launch its executable directly for a local debug check.
+Run `node frontend/test/mock-provider.cjs` and configure an isolated profile with its printed provider settings and the synthetic key `synthetic-preview-key` in `WORD_REFINER_API_KEY`. Open the packaged app using `open -n -a` with `--env` to set `WORD_REFINER_TAURI_DATA` and `WORD_REFINER_TAURI_SETTINGS` to absolute paths for the launched app, or launch its executable directly for a local debug check.
 
 Use a synthetic draft such as `I has a question.` in a native text field. Confirm that the streaming preview leaves focus in the source app, **Enter** applies `I have a question.`, **⌘Z** restores the original, and switching apps closes the review. Repeat with copied text in an unsupported field. The clipboard review should offer **Copy suggestion** and close after copying. Test again after 15 seconds, and with a copied suggestion, to check that neither starts another review.
 
-Run `cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml`, `cargo test --manifest-path frontend/platforms/macos/Cargo.toml`, and `node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs` from the root.
+Run `cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml`, `cargo test --manifest-path frontend/platforms/macos/Cargo.toml`, and `node --test frontend/test/bridge.test.cjs frontend/test/tray.test.cjs` from the root.

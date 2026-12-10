@@ -17,7 +17,7 @@ percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-synumi-refinement = { path = "../../../../backend" }
+synumi-refinement = { path = "../../backend" }
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
@@ -26,10 +26,10 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-synumi-windows-input = { path = "../../../platforms/windows" }
+synumi-windows-input = { path = "../platforms/windows" }
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy"] }
-synumi-macos-input = { path = "../../../platforms/macos" }
+synumi-macos-input = { path = "../platforms/macos" }

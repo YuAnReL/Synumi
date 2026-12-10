@@ -50,11 +50,8 @@ pub fn import(bytes: &[u8]) -> Result<Workflow, &'static str> {
             .by_name("workflow.json")
             .map_err(|_| "workflowPackageInvalid")?;
         let bytes = bounded(file, MAX_DEFINITION)?;
-        serde_json::from_slice(&bytes).map_err(|_| "workflowPackageInvalid")?
+        Workflow::read_definition(&bytes).map_err(|_| "workflowPackageInvalid")?
     };
-    if !workflow.scripts.is_empty() {
-        return Err("workflowPackageInvalid");
-    }
     let mut count = 0;
     for index in 0..archive.len() {
         let file = archive
@@ -109,14 +106,11 @@ pub fn write_directory(workflow: &Workflow, directory: &Path) -> Result<(), &'st
 pub fn read_directory(directory: &Path) -> Result<Workflow, &'static str> {
     let definition = super::media::read_bounded(&directory.join("workflow.json"), MAX_DEFINITION)
         .map_err(|_| "workflowReadFailed")?;
-    let mut workflow: Workflow =
-        serde_json::from_slice(&definition).map_err(|_| "workflowReadFailed")?;
+    let mut workflow = Workflow::read_definition(&definition)?;
     workflow.validate_graph()?;
-    if !workflow.scripts.is_empty() {
-        return Err("workflowReadFailed");
-    }
     let paths = workflow
         .script_paths()
+        .filter(|name| !workflow.scripts.contains_key(*name))
         .map(str::to_owned)
         .collect::<Vec<_>>();
     for name in paths {

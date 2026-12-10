@@ -2,13 +2,17 @@ pub mod bundle;
 mod definition;
 mod executor;
 mod media;
+mod parameters;
+mod polish;
 mod program;
 #[cfg(test)]
 mod tests;
 
 pub use definition::*;
-pub use executor::{execute, Model, Report, Run};
+pub use executor::{check_model, execute, Model, Report, Run};
 pub use media::{capabilities, file as file_input, read_bounded, sample as sample_input, Sample};
+pub use parameters::{Parameter, Parameters};
+pub use polish::default_polish;
 
 use crate::{providers::StructuredRequest, Client, Error, Settings};
 use serde::{Deserialize, Serialize};
@@ -23,14 +27,24 @@ read_workflow reads the selected workflow in this editing session. debug_workflo
 Ask for any information that would change the workflow materially. Keep unaffected node IDs, settings, and scripts when revising.
 Synumi validates and returns tool results. The user controls Input modalities, provider selection, freezing and the shortcut.
 
-Definition: {"version":3,"name":"short title","nodes":[...],"routes":[...],"wires":[...]}.
+Definition: {"version":3,"name":"short title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}.
+Parameters are optional and expose workflow settings the user can change without revising the graph.
+Use objects keyed by parameter ID, e.g. "tone":{"type":"choice","label":"Tone","default":"warm",
+"choices":[{"value":"warm","label":"Warm"},{"value":"formal","label":"Formal"}]}.
+Types are boolean, text, number, and choice. Each has a label, a typed default, and an optional description.
+Only choice parameters have choices. Labels and descriptions may be strings or maps keyed by locale with an "en" fallback.
+Omit value when defining a new parameter. Preserve existing values unless the user requests changing them.
+When the user asks to reset a value, set value to that parameter's default explicitly.
+In LLM instructions, refer to named values from the "parameters" object in the model input.
+In JavaScript, read the same values from the second argument, e.g. parameters.tone.
 Each node has id (letters/digits/underscore/hyphen), name (short label), and type with these additional fields:
 input: source (focused_text, clipboard, or file), modalities (array of text, audio, image, video).
        Use the user's Input configuration. Text sources support only text.
 llm: instructions (prompt), modalities (the inputs this node consumes). LLM outputs text.
-program: script (scripts/name.js). Include its source in scripts. Each script defines a synchronous function run(input).
+program: script (scripts/name.js). Include its source in scripts. Each defines a synchronous function run(input, parameters).
 branch: cases ([{"when":condition,"exit":"name"}]), default (exit name). First match wins. Default is required.
-output: action (show, copy, or write_back). Each consumes text. write_back uses the original focused input.
+output: action (show, copy, write_back, or review). Each consumes text.
+        write_back requires writable focused input. review asks for confirmation and offers copy when input cannot be edited.
 Use one Input and one Output, no cycles. Each path ends at the same Output.
 Routes are {"from":"node id","to":"node id"} with "exit" specified for every branch route.
 Each non-branch node has one route except Output. Each branch has exactly one route for every named exit.
@@ -106,7 +120,7 @@ struct AgentScript {
     source: String,
 }
 
-pub(super) fn schema(name: &str, properties: Value, required: &[&str]) -> Value {
+pub(crate) fn schema(name: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name": name, "strict": true, "schema": {
         "type":"object", "properties":properties,"required":required,"additionalProperties":false
     }})
@@ -150,6 +164,18 @@ pub async fn author(
                 .is_some()
             {
                 return Err(Error::Output);
+            }
+        }
+        if let Some(previous) = &request.draft {
+            for (key, parameter) in &mut workflow.parameters {
+                if parameter.value.is_none() {
+                    parameter.value = previous
+                        .parameters
+                        .get(key)
+                        .and_then(|saved| saved.value.as_ref())
+                        .filter(|value| parameter.accepts(value))
+                        .cloned();
+                }
             }
         }
         if !request.input_modalities.is_empty() {

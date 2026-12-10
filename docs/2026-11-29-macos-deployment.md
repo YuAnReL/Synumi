@@ -21,12 +21,12 @@
 
 ```sh
 cargo test --manifest-path backend/Cargo.toml
-cargo test --locked --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml
 cargo test --manifest-path frontend/platforms/macos/Cargo.toml
-node --test frontend/ui/tauri/test/bridge.test.cjs frontend/ui/tauri/test/tray.test.cjs
+node --test frontend/test/bridge.test.cjs frontend/test/tray.test.cjs
 
 MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release \
-  --manifest-path frontend/ui/tauri/src-tauri/Cargo.toml
+  --manifest-path frontend/src-tauri/Cargo.toml
 ```
 
 系统盘空间不足时，可以在另一卷的隔离目录配置 `CARGO_TARGET_DIR`。本次曾使用外接盘上的临时 APFS 构建卷，签名前把已构建的可执行文件复制到 Mac 用户的项目暂存目录。由 Windows 归档传来的 `package-macos.sh` 曾被转成 CRLF，Bash 因此无法识别 `pipefail`。遇到这种情况，重新传输仓库中的 LF 原文件，再用 `bash -n` 检查暂存脚本。
@@ -40,11 +40,11 @@ security find-identity -v -p codesigning
 
 # 在本机终端选择已验证的 Apple Development 签名身份。
 export SYNOMI_MACOS_SIGN_IDENTITY='<签名身份名称或证书指纹>'
-target_dir="${CARGO_TARGET_DIR:-frontend/ui/tauri/src-tauri/target}"
+target_dir="${CARGO_TARGET_DIR:-frontend/src-tauri/target}"
 revision="$(git rev-parse --short HEAD)"
 output="dist/synumi-macos-arm64-$revision"
 mkdir -p dist
-bash frontend/ui/tauri/package-macos.sh "$target_dir/release/word-refiner-tauri" "$output"
+bash frontend/package-macos.sh "$target_dir/release/word-refiner-tauri" "$output"
 
 codesign --verify --strict "$output/Synumi.app"
 codesign -dvvv "$output/Synumi.app"
@@ -85,9 +85,9 @@ test -n "$installed_requirement" && test -n "$candidate_requirement" &&
 
 ## 相关实现和记录
 
-- [macOS 使用与构建指南](../frontend/ui/tauri/README.macos.md)
+- [macOS 使用与构建指南](../frontend/README.macos.md)
 - [Mac 原生输入和系统接口](../frontend/platforms/macos/)
-- [Mac 应用打包脚本](../frontend/ui/tauri/package-macos.sh)
+- [Mac 应用打包脚本](../frontend/package-macos.sh)
 - [macOS 桌面初版](2026-11-27-macos-desktop.md)
 - [菜单栏和登录启动](2026-11-28-macos-menu-permissions-startup.md)
 - [辅助功能授权流程](2026-11-28-macos-accessibility-settings.md)

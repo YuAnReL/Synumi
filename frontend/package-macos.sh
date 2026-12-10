@@ -6,8 +6,8 @@ if [[ $# != 2 || $(uname -s) != Darwin ]]; then
   exit 1
 fi
 
-renderer_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-config="$renderer_dir/src-tauri"
+frontend_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+config="$frontend_dir/src-tauri"
 if ! /usr/bin/file -b "$1" | /usr/bin/grep -q 'Mach-O 64-bit executable arm64'; then
   echo 'Expected an Apple Silicon macOS executable.' >&2
   exit 1
@@ -23,7 +23,7 @@ minimum=$(/usr/bin/plutil -extract bundle.macOS.minimumSystemVersion raw "$confi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$executable" "$app/Contents/MacOS/word-refiner-tauri"
 cp "$config/icons/icon.icns" "$app/Contents/Resources/icon.icns"
-cp "$renderer_dir/../../../LICENSE" "$renderer_dir/../../../NOTICE" "$app/Contents/Resources/"
+cp "$frontend_dir/../LICENSE" "$frontend_dir/../NOTICE" "$app/Contents/Resources/"
 plist="$app/Contents/Info.plist"
 cp "$config/Info.plist" "$plist"
 /usr/bin/plutil -insert CFBundleDisplayName -string Synumi "$plist"

@@ -8,7 +8,7 @@ The macOS connector uses Accessibility to identify the foreground app, window an
 
 The shared host tracks switches away from the source app, including switches that happen between focus polls on macOS. Mac copy decisions pass the same review ID and eligibility checks before writing to the pasteboard. System settings include the Accessibility prompt and an optional login item. Account tokens and API keys are stored in the Keychain, scoped to a configuration directory. Windows keeps its existing profile and credential format. The macOS bundle uses `com.wordrefiner.synumi` and creates its own profile.
 
-The package targets Apple Silicon and sets macOS 13 as its minimum. Direct download outside the development environment requires a Developer ID signature and notarization. See [the macOS guide](../frontend/ui/tauri/README.macos.md) for build commands and local-provider validation.
+The package targets Apple Silicon and sets macOS 13 as its minimum. Direct download outside the development environment requires a Developer ID signature and notarization. See [the macOS guide](../frontend/README.macos.md) for build commands and local-provider validation.
 
 ## Validation
 

@@ -20,7 +20,7 @@ The suggestion improves the wording while keeping `loadConfig()` and `.env` inta
 
 ### Translate a message
 
-In **Settings → General → Refinement**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Save general settings**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
+In **Settings → Workflows → Polish text → Workflow parameters**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Freeze workflow**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
 
 ![On macOS, a copied English chat message is translated into Simplified Chinese and is ready to copy.](design/demos/translate-message.gif)
 
@@ -34,7 +34,7 @@ In **Settings → General → Refinement**, turn on **Convert to a target langua
 2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Settings → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
 3. **Refine a draft.** Place the cursor in a supported text field or select text, then press **Ctrl+Alt+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
-Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/ui/tauri/README.md)
+Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/README.md)
 
 ### macOS (Apple Silicon)
 
@@ -43,7 +43,7 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 3. **Allow access to focused inputs.** In **Settings → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
 4. **Refine a draft.** Place the cursor in a supported text field or select text, then press **⌘⌥R**. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
 
-[macOS user guide](frontend/ui/tauri/README.macos.md)
+[macOS user guide](frontend/README.macos.md)
 
 ### Choose a model provider
 
@@ -58,9 +58,11 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 ## Settings and privacy
 
-Under **Settings → General**, change the interface language and theme, customize the shortcut, or enable launch at sign-in. Under **Refinement**, choose a writing style or a translation target. With language conversion off, Synumi refines English and leaves other languages as written.
+Under **Settings → General**, change the interface language and theme or enable launch at sign-in. Open the built-in **Polish text** workflow to customize its shortcut, writing style or translation target. With language conversion off, Synumi refines English and leaves other languages as written.
 
-Choose **Workplace friendly** under **Refinement style** and select **Save general settings** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
+Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them from the shortcut.
+
+Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 
 Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 
@@ -68,7 +70,8 @@ Synumi sends the text it is refining to your configured model provider. Edits yo
 
 | Location | Responsibility |
 | --- | --- |
-| `frontend/ui/tauri/` | Windows and macOS menus, shortcuts, interface, and explicit Apply flow. |
+| `frontend/renderer/`, `frontend/workflow-graph/` | WebView interface and workflow canvas. |
+| `frontend/src-tauri/` | Desktop host for Windows and macOS, including menus, shortcuts, and Apply. |
 | `frontend/platforms/windows/` | Capture, verification and writeback for supported focused Windows inputs. |
 | `frontend/platforms/macos/` | Capture, verification and writeback for supported macOS inputs, plus pasteboard and Keychain integration. |
 | `backend/src/` | Draft refinement, protected-content validation, model settings and requests. |
@@ -77,7 +80,7 @@ Tauri handles refinement in the main executable. Each model request contains the
 
 ## Build and test from source
 
-[Windows build and test guide](frontend/ui/tauri/README.md#build-and-package) · [macOS build and test guide](frontend/ui/tauri/README.macos.md#build-and-package)
+[Windows build and test guide](frontend/README.md#build-and-package) · [macOS build and test guide](frontend/README.macos.md#build-and-package)
 
 ## License
 

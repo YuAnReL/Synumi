@@ -70,9 +70,9 @@ const server = http.createServer(async (request, response) => {
     if (body.stream !== true) throw new Error();
     let result;
     if (Array.isArray(input.user_messages)) result = workflowReply(input);
-    else if (typeof input.draft === "string") {
-      const chinese = body.messages[0].content.includes("Translate all ordinary prose into Simplified Chinese.");
-      result = { refined_text: chinese ? "我有一个问题。" : input.draft.replace("I has", "I have") };
+    else if (body.messages[0].content.includes("Preserve every token of the form __SYNUMI_LITERAL_")) {
+      const chinese = input.parameters?.translate && input.parameters.target_language === "zh-CN";
+      result = { text: chinese ? "我有一个问题。" : input.text.replace("I has", "I have") };
     }
     else if (body.messages[0].content.includes("action array")) {
       result = { text: Array.isArray(content) || input.text?.includes("task") ? '["task: review"]' : "[]" };

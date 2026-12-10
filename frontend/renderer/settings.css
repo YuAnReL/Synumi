@@ -74,7 +74,7 @@ input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px 
   font-weight: 650;
 }
 .primary:enabled:hover { background: var(--primary-hover); }
-input:not([type="checkbox"], [type="radio"]), select, #refinement-shortcut {
+input:not([type="checkbox"], [type="radio"]), select {
   min-width: 0;
   width: 100%;
   min-height: 34px;
@@ -172,6 +172,11 @@ input::placeholder { color: var(--muted-text); }
 }
 .workflow-detail, #workflow-history-detail pre, #workflow-debug-result pre { margin: 4px 0; padding: 8px; max-height: 220px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; background: var(--readonly-surface); border-radius: 6px; }
 .workflow-field { display: grid; gap: 3px; margin: 6px 0; }
+#workflow-parameters { margin-bottom: 10px; }
+#workflow-parameters h3 { margin: 0 0 8px; font-size: 13px; }
+#workflow-parameter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; }
+#workflow-parameter-fields .muted { display: block; font-size: 12px; }
+.workflow-parameter-toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .workflow-modalities { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 8px 0; }
 .workflow-modalities label { font-weight: normal; }
 .workflow-publish { border-top: 1px solid var(--row-border); justify-content: flex-end; flex-wrap: wrap; align-items: end; padding-top: 9px; }
@@ -243,15 +248,14 @@ input[type="checkbox"]:disabled { opacity: .55; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .account-actions button { padding: 7px 10px; }
 #account-models .account-actions { margin-top: 6px; }
-#refinement-shortcut {
+#workflow-record-shortcut[data-recording] {
   color: var(--settings-accent);
   background: var(--shortcut-surface);
-  border-color: var(--shortcut-border);
+  border-color: var(--accent-outline);
   font-family: ui-monospace, Consolas, monospace;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-#refinement-shortcut:enabled:hover, #refinement-shortcut[data-recording] { border-color: var(--accent-outline); }
 #account-message:empty, #config-status:empty, #model-status:empty, #startup-status:empty,
 #interface-language-status:empty, #interface-theme-status:empty { display: none; }
 .settings-disclosure > summary {

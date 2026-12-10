@@ -97,7 +97,8 @@ impl<S: Clone> Gate<S> {
         true
     }
 
-    pub fn preview(&mut self, id: u64, text: String, now: Instant) -> bool {
+    #[cfg(test)]
+    fn preview(&mut self, id: u64, text: String, now: Instant) -> bool {
         let Some(job) = self
             .job
             .as_mut()

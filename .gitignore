@@ -9,8 +9,8 @@ data/
 *.sqlite3-shm
 *.sqlite3-wal
 node_modules/
-frontend/ui/tauri/renderer/workflow-graph.js
-frontend/ui/tauri/renderer/workflow-graph.css
-frontend/ui/tauri/src-tauri/icons/
-frontend/ui/tauri/src-tauri/target/
-frontend/ui/tauri/src-tauri/gen/
+frontend/renderer/workflow-graph.js
+frontend/renderer/workflow-graph.css
+frontend/src-tauri/icons/
+frontend/src-tauri/target/
+frontend/src-tauri/gen/

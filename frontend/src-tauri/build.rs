@@ -6,9 +6,7 @@ fn main() {
         Ok("macos") => write_macos_icon().expect("could not prepare the macOS icon"),
         _ => return,
     }
-    for input in ["../renderer", "../tauri-bridge.js", "../renderer/synumi.png"] {
-        println!("cargo:rerun-if-changed={input}");
-    }
+    println!("cargo:rerun-if-changed=../renderer");
     tauri_build::build();
 }
 

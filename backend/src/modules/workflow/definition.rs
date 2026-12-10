@@ -1,4 +1,6 @@
+use super::parameters::{self, ParameterValues, Parameters};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const VERSION: u8 = 3;
@@ -101,6 +103,7 @@ pub enum Output {
     Show,
     Copy,
     WriteBack,
+    Review,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -132,6 +135,15 @@ pub enum NodeKind {
     Output {
         action: Output,
     },
+}
+
+impl NodeKind {
+    pub fn model_modalities(&self) -> Option<&[Modality]> {
+        match self {
+            Self::Llm { modalities, .. } => Some(modalities),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -213,6 +225,8 @@ pub struct Workflow {
     pub routes: Vec<Route>,
     pub wires: Vec<Wire>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: Parameters,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scripts: BTreeMap<String, String>,
 }
 
@@ -228,11 +242,34 @@ enum ReadableWorkflow {
 struct Graph {
     version: u8,
     name: String,
-    nodes: Vec<Node>,
+    nodes: Vec<ReadableNode>,
     routes: Vec<Route>,
     wires: Vec<Wire>,
     #[serde(default)]
     scripts: BTreeMap<String, String>,
+    #[serde(default)]
+    parameters: Parameters,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadableNode {
+    Current(Node),
+    Legacy(LegacyNode),
+}
+
+#[derive(Deserialize)]
+struct LegacyNode {
+    id: String,
+    name: String,
+    #[serde(flatten)]
+    kind: LegacyNodeKind,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum LegacyNodeKind {
+    TextEditing { options: Value },
 }
 
 #[derive(Deserialize)]
@@ -258,14 +295,36 @@ impl TryFrom<ReadableWorkflow> for Workflow {
 
     fn try_from(value: ReadableWorkflow) -> Result<Self, Self::Error> {
         match value {
-            ReadableWorkflow::Graph(graph) if graph.version == VERSION => Ok(Self {
-                version: graph.version,
-                name: graph.name,
-                nodes: graph.nodes,
-                routes: graph.routes,
-                wires: graph.wires,
-                scripts: graph.scripts,
-            }),
+            ReadableWorkflow::Graph(graph) if graph.version == VERSION => {
+                let mut workflow = Self {
+                    version: graph.version,
+                    name: graph.name,
+                    nodes: Vec::with_capacity(graph.nodes.len()),
+                    routes: graph.routes,
+                    wires: graph.wires,
+                    scripts: graph.scripts,
+                    parameters: graph.parameters,
+                };
+                let mut legacy = Vec::new();
+                for node in graph.nodes {
+                    match node {
+                        ReadableNode::Current(node) => workflow.nodes.push(node),
+                        ReadableNode::Legacy(node) => legacy.push(node),
+                    }
+                }
+                let expose = legacy.len() == 1 && workflow.parameters.is_empty();
+                for node in legacy {
+                    let LegacyNodeKind::TextEditing { options } = node.kind;
+                    super::polish::upgrade_step(
+                        &mut workflow,
+                        node.id,
+                        node.name,
+                        &options,
+                        expose,
+                    );
+                }
+                Ok(workflow)
+            }
             ReadableWorkflow::Graph(_) => Err("workflowInvalidVersion"),
             ReadableWorkflow::Legacy(legacy) => Self::migrate(legacy),
         }
@@ -273,6 +332,31 @@ impl TryFrom<ReadableWorkflow> for Workflow {
 }
 
 impl Workflow {
+    pub(super) fn read_definition(bytes: &[u8]) -> Result<Self, &'static str> {
+        let definition: ReadableWorkflow =
+            serde_json::from_slice(bytes).map_err(|_| "workflowReadFailed")?;
+        if matches!(&definition, ReadableWorkflow::Graph(graph) if !graph.scripts.is_empty()) {
+            return Err("workflowReadFailed");
+        }
+        definition.try_into()
+    }
+
+    pub fn parameter_values(&self) -> ParameterValues {
+        self.parameters
+            .iter()
+            .map(|(key, parameter)| {
+                (
+                    key.clone(),
+                    parameter
+                        .value
+                        .as_ref()
+                        .unwrap_or(&parameter.default)
+                        .clone(),
+                )
+            })
+            .collect()
+    }
+
     fn migrate(legacy: Legacy) -> Result<Self, &'static str> {
         let steps = match (legacy.version, legacy.instructions, legacy.steps) {
             (1, Some(instructions), None) => vec![Step {
@@ -333,6 +417,7 @@ impl Workflow {
             nodes,
             routes,
             wires,
+            parameters: BTreeMap::new(),
             scripts: BTreeMap::new(),
         })
     }
@@ -387,6 +472,7 @@ impl Workflow {
         if !valid_name(&self.name) {
             return Err("workflowInvalidName");
         }
+        parameters::validate(&self.parameters)?;
         if !(2..=MAX_NODES).contains(&self.nodes.len())
             || self.routes.len() > MAX_NODES * 8
             || self.wires.len() > MAX_NODES * 8
@@ -546,7 +632,7 @@ pub fn script_path(path: &str) -> bool {
         .is_some_and(identifier)
 }
 
-fn identifier(value: &str) -> bool {
+pub(super) fn identifier(value: &str) -> bool {
     (1..=64).contains(&value.len())
         && value
             .bytes()

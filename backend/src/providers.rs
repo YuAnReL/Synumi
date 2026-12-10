@@ -1,11 +1,7 @@
 use crate::{valid_key, Settings};
 use reqwest::{header::CONTENT_TYPE, Response};
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    env,
-    time::Duration,
-};
+use std::{collections::BTreeMap, env, time::Duration};
 
 const LIMIT: usize = 2 * 1024 * 1024;
 
@@ -58,7 +54,8 @@ impl Client {
         prompt: StructuredRequest<'_>,
         on_text: impl FnMut(&str) + Send,
     ) -> Result<Value, Error> {
-        self.generate_with_media(settings, secret, prompt, &[], on_text).await
+        self.generate_with_media(settings, secret, prompt, &[], on_text)
+            .await
     }
 
     pub(crate) async fn generate_with_media(
@@ -237,7 +234,8 @@ fn model_content(provider: &str, text: String, media: &[MediaPart]) -> Value {
         return json!(text);
     }
     let responses = matches!(provider, "openai_api" | "openai_chatgpt");
-    let mut parts = vec![json!({"type": if responses { "input_text" } else { "text" }, "text": text})];
+    let mut parts =
+        vec![json!({"type": if responses { "input_text" } else { "text" }, "text": text})];
     for part in media {
         let url = || format!("data:{};base64,{}", part.mime, part.encoded);
         let value = match provider {
@@ -248,7 +246,9 @@ fn model_content(provider: &str, text: String, media: &[MediaPart]) -> Value {
             _ if part.mime.starts_with("audio/") => json!({"type":"input_audio","input_audio":{
                 "data":part.encoded, "format":part.mime.trim_start_matches("audio/"),
             }}),
-            _ if part.mime.starts_with("video/") => json!({"type":"video_url","video_url":{"url":url()}}),
+            _ if part.mime.starts_with("video/") => {
+                json!({"type":"video_url","video_url":{"url":url()}})
+            }
             _ => json!({"type":"image_url","image_url":{"url":url()}}),
         };
         parts.push(value);
@@ -678,7 +678,6 @@ async fn read_event_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Refinement;
     use std::{
         io::{BufRead, BufReader, ErrorKind, Read, Write},
         net::{SocketAddr, TcpListener, TcpStream},
@@ -686,6 +685,29 @@ mod tests {
         thread::{self, JoinHandle},
         time::Instant,
     };
+
+    fn probe_request() -> StructuredRequest<'static> {
+        StructuredRequest {
+            instructions: "Return the sample with its grammar corrected.",
+            input: json!({"text":"I has a question."}).to_string(),
+            schema: crate::modules::workflow::schema(
+                "sample",
+                json!({"text":{"type":"string"}}),
+                &["text"],
+            ),
+        }
+    }
+
+    async fn probe(
+        client: &Client,
+        settings: &Settings,
+        secret: &str,
+        preview: impl FnMut(&str) + Send,
+    ) -> Result<Value, Error> {
+        client
+            .generate_structured(settings, Some(secret), probe_request(), preview)
+            .await
+    }
 
     fn mock_server(
         serve: impl FnOnce(SocketAddr, TcpStream) + Send + 'static,
@@ -749,7 +771,7 @@ mod tests {
 
     fn response_item(text: &str) -> Value {
         json!({"type":"message","id":"msg","role":"assistant","status":"completed",
-               "content":[{"type":"output_text","text":json!({"refined_text":text}).to_string()}]})
+               "content":[{"type":"output_text","text":json!({"text":text}).to_string()}]})
     }
 
     fn sse(events: &[Value]) -> String {
@@ -761,7 +783,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_provider_delivers_text_before_its_terminal_event() {
-        const FIRST: &str = r#"{"refined_text":"I have"#;
+        const FIRST: &str = r#"{"text":"I have"#;
         const LAST: &str = r#" a question."}"#;
         let item = response_item("I have a question.");
         let responses = (
@@ -829,7 +851,7 @@ mod tests {
             worker.join().unwrap();
             assert_eq!(
                 result,
-                Ok(json!({"refined_text":"I have a question."})),
+                Ok(json!({"text":"I have a question."})),
                 "{provider}"
             );
             assert_eq!(raw, format!("{FIRST}{LAST}"), "{provider}");
@@ -868,7 +890,6 @@ mod tests {
 
     #[test]
     fn preserves_provider_protocols_without_including_credentials_in_payloads() {
-        let draft = Refinement::prepare("I has \x60file.txt\x60.", &Value::Null).unwrap();
         for (provider, path, user) in [
             ("openai_chatgpt", "/responses", "/input/0"),
             ("openai_api", "/responses", "/input/0"),
@@ -883,23 +904,22 @@ mod tests {
                 input["response_format"] = json!("json_schema");
             }
             let settings = Settings::parse(&input).unwrap();
-            let (endpoint, payload) = request(&settings, draft.request());
+            let (endpoint, payload) = request(&settings, probe_request());
             assert!(endpoint.ends_with(path));
             assert_eq!(payload["stream"], true);
             let message = payload.pointer(user).unwrap();
             let wrapped: Value =
                 serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
             assert_eq!(message["role"], "user");
-            assert_eq!(wrapped["draft"], draft.masked);
-            assert!(!payload.to_string().contains("file.txt"));
+            assert_eq!(wrapped["text"], "I has a question.");
             assert!(payload.get("tools").is_none());
             if path == "/responses" {
                 assert_eq!(payload["store"], false);
             }
-            let text = json!({"refined_text":draft.masked.replace("I has", "I have")}).to_string();
+            let text = json!({"text":"I have a question."}).to_string();
             let result = match path {
                 "/responses" => {
-                    json!({"status":"completed","output":[response_item(&wrapped["draft"].as_str().unwrap().replace("I has", "I have"))]})
+                    json!({"status":"completed","output":[response_item("I have a question.")]})
                 }
                 "/messages" => {
                     json!({"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]})
@@ -909,10 +929,8 @@ mod tests {
                 }
             };
             assert_eq!(
-                draft
-                    .finish(parse_completion(&result, provider).unwrap())
-                    .as_deref(),
-                Some("I have \x60file.txt\x60.")
+                parse_completion(&result, provider),
+                Some(json!({"text":"I have a question."}))
             );
         }
     }
@@ -936,7 +954,7 @@ mod tests {
         assert_eq!(event(wrong), Err(Error::Output));
         assert_eq!(
             event(complete),
-            Ok(Some(json!({"refined_text":"Synthetic draft."})))
+            Ok(Some(json!({"text":"Synthetic draft."})))
         );
     }
 
@@ -954,14 +972,7 @@ mod tests {
         let client = Client(Client::builder().no_proxy().build().unwrap());
         let settings = compatible_settings(&base, 3);
         assert_eq!(
-            client
-                .refine(
-                    &settings,
-                    Some("synthetic"),
-                    "Synthetic draft.",
-                    &Value::Null
-                )
-                .await,
+            probe(&client, &settings, "synthetic", |_| {}).await,
             Err(Error::Request)
         );
         worker.join().unwrap();
@@ -986,53 +997,41 @@ mod tests {
                 )
                 .unwrap();
             });
-            let result = client
-                .refine(
-                    &compatible_settings(&base, 3),
-                    Some("synthetic"),
-                    "Synthetic draft.",
-                    &Value::Null,
-                )
-                .await;
+            let result = probe(&client, &compatible_settings(&base, 3), "synthetic", |_| {}).await;
             worker.join().unwrap();
             assert_eq!(result, Err(expected), "HTTP {status}");
         }
     }
 
     #[tokio::test]
-    async fn loopback_refinement_sends_masked_text_and_restores_literals() {
+    async fn loopback_sends_a_structured_request_without_the_credential() {
         let (base, worker) = mock_server(|_, mut conn| {
             let (headers, body) = read_request(&mut conn);
             assert!(headers
                 .to_ascii_lowercase()
                 .contains("authorization: bearer synthetic-test-bearer\r\n"));
             let body = std::str::from_utf8(&body).unwrap();
-            assert!(!body.contains("file.txt"));
             assert!(!body.contains("synthetic-test-bearer"));
             let payload: Value = serde_json::from_str(body).unwrap();
             let wrapped: Value =
                 serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
-            let text = wrapped["draft"]
-                .as_str()
-                .unwrap()
-                .replace("I has", "I have");
+            let text = wrapped["text"].as_str().unwrap().replace("I has", "I have");
             let completion =
                 json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant",
-                "content":json!({"refined_text":text}).to_string()}}]})
+                "content":json!({"text":text}).to_string()}}]})
                 .to_string();
             write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{completion}", completion.len()).unwrap();
         });
         let client = Client(Client::builder().no_proxy().build().unwrap());
-        let result = client
-            .refine(
-                &compatible_settings(&base, 3),
-                Some("synthetic-test-bearer"),
-                "I has \x60file.txt\x60.",
-                &Value::Null,
-            )
-            .await;
+        let result = probe(
+            &client,
+            &compatible_settings(&base, 3),
+            "synthetic-test-bearer",
+            |_| {},
+        )
+        .await;
         worker.join().unwrap();
-        assert_eq!(result.as_deref(), Ok("I have \x60file.txt\x60."));
+        assert_eq!(result, Ok(json!({"text":"I have a question."})));
     }
 
     #[tokio::test]
@@ -1049,9 +1048,9 @@ mod tests {
                 assert_eq!(body["stream"], true);
                 let wrapped: Value =
                     serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
-                let draft = wrapped["draft"].as_str().unwrap();
+                let draft = wrapped["text"].as_str().unwrap();
                 let tail = draft.strip_prefix("I has").unwrap();
-                let raw = json!({"refined_text":format!("I have{tail}")}).to_string();
+                let raw = json!({"text":format!("I have{tail}")}).to_string();
                 let (first, last) = raw.split_at(raw.find("I have").unwrap() + "I have".len());
                 let first = sse(&[json!({"choices":[{"index":0,"delta":{"content":first}}]})]);
                 write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{first}").unwrap();
@@ -1067,24 +1066,22 @@ mod tests {
                 }
             });
             let mut first = true;
-            let result = client
-                .refine_streaming(
-                    &compatible_settings(&base, 3),
-                    Some("synthetic"),
-                    "I has \x60file.txt\x60.",
-                    &Value::Null,
-                    |preview| {
-                        if first {
-                            assert_eq!(preview, "I have");
-                            ack.send(()).unwrap();
-                            first = false;
-                        }
-                    },
-                )
-                .await;
+            let result = probe(
+                &client,
+                &compatible_settings(&base, 3),
+                "synthetic",
+                |preview| {
+                    if first {
+                        assert_eq!(preview, r#"{"text":"I have"#);
+                        ack.send(()).unwrap();
+                        first = false;
+                    }
+                },
+            )
+            .await;
             worker.join().unwrap();
             if completed {
-                assert_eq!(result, Ok("I have \x60file.txt\x60.".into()));
+                assert_eq!(result, Ok(json!({"text":"I have a question."})));
             } else {
                 assert_eq!(result, Err(Error::Output));
             }
@@ -1093,23 +1090,20 @@ mod tests {
 
     #[tokio::test]
     async fn chatgpt_without_content_type_requires_a_complete_sse_response() {
-        let draft = Refinement::prepare("I has `file.txt`.", &Value::Null).unwrap();
-        let revision = draft.masked.replace("I has", "I have");
+        let revision = "I have a question.";
         let created = json!({"type":"response.created","response":{"id":"resp",
             "status":"in_progress","output":[]}});
         let started = format!("\r\n: keepalive\r\n\r\ndata: {created}\r\n\r\n");
         let complete = json!({"type":"response.completed","response":{"id":"resp",
-            "status":"completed","output":[response_item(&revision)]}});
+            "status":"completed","output":[response_item(revision)]}});
         let complete_stream = format!("{started}data: {complete}\r\n\r\n");
-        let damaged = json!({"type":"response.completed","response":{"id":"resp",
-            "status":"completed","output":[response_item("I have a file.")]}});
         let client = Client::builder().no_proxy().build().unwrap();
         for (case, header, body, expected) in [
             (
                 "complete",
                 "",
                 complete_stream.clone(),
-                Ok("I have `file.txt`."),
+                Ok("I have a question."),
             ),
             (
                 "missing completion",
@@ -1127,12 +1121,6 @@ mod tests {
                 "unframed JSON",
                 "",
                 complete.to_string(),
-                Err(Error::Output),
-            ),
-            (
-                "protected text removed",
-                "",
-                format!("{started}data: {damaged}\r\n\r\n"),
                 Err(Error::Output),
             ),
             (
@@ -1155,7 +1143,12 @@ mod tests {
             let response = client.get(base).send().await.unwrap();
             let result = read_provider_response(response, "openai_chatgpt", &mut |_| {})
                 .await
-                .and_then(|value| draft.finish(value).ok_or(Error::Output));
+                .and_then(|value| {
+                    value["text"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or(Error::Output)
+                });
             worker.join().unwrap();
             assert_eq!(result.as_deref(), expected.as_deref(), "{case}");
         }
@@ -1190,10 +1183,7 @@ mod tests {
         .await;
         release.send(()).unwrap();
         worker.join().unwrap();
-        assert_eq!(
-            result.unwrap(),
-            Ok(json!({"refined_text":"Synthetic revision."}))
-        );
+        assert_eq!(result.unwrap(), Ok(json!({"text":"Synthetic revision."})));
     }
 
     #[tokio::test]
@@ -1209,14 +1199,7 @@ mod tests {
                 }
                 keep_open.recv_timeout(Duration::from_secs(3)).unwrap();
             });
-            let result = client
-                .refine(
-                    &compatible_settings(&base, 1),
-                    Some("synthetic"),
-                    "Synthetic draft.",
-                    &Value::Null,
-                )
-                .await;
+            let result = probe(&client, &compatible_settings(&base, 1), "synthetic", |_| {}).await;
             release.send(()).unwrap();
             worker.join().unwrap();
             assert_eq!(result, Err(expected));
@@ -1225,8 +1208,7 @@ mod tests {
 
     #[test]
     fn tool_calls_refusals_and_truncation_are_not_chat_revisions() {
-        let message =
-            json!({"role":"assistant","content":"{\"refined_text\":\"Synthetic revision.\"}"});
+        let message = json!({"role":"assistant","content":"{\"text\":\"Synthetic revision.\"}"});
         for stop in ["length", "tool_calls"] {
             let response = json!({"choices":[{"finish_reason":stop,"message":message}]});
             assert!(parse_completion(&response, "openai_compatible").is_none());
