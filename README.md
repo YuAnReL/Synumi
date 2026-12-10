@@ -62,6 +62,12 @@ Under **Settings → General**, change the interface language and theme or enabl
 
 Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them from the shortcut.
 
+In the workflow editor, use the same message box to describe a new workflow, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** when you want the shortcut to use the new draft.
+
+To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Settings → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
+
+For version 4 workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
+
 Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 
 Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.

@@ -9,15 +9,17 @@ use serde_json::{json, Value};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorKind, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
+    self, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
 };
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use uuid::Uuid;
+
+mod authoring;
 
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -84,6 +86,8 @@ struct DebugRun {
     sample: Sample,
     #[serde(default)]
     real_actions: bool,
+    #[serde(skip)]
+    author: Option<authoring::TrialMetadata>,
 }
 
 #[derive(Deserialize)]
@@ -91,19 +95,24 @@ struct DebugRun {
 struct Generate {
     request: AuthorRequest,
     session: String,
+    request_id: String,
     id: Option<String>,
     profile: Option<String>,
     history: Option<String>,
     sample: Option<Sample>,
     #[serde(default)]
     include_trial: Option<String>,
+    #[serde(default)]
+    dependency_error: Option<String>,
 }
 
 pub struct Workflows {
     root: PathBuf,
-    saved: Mutex<Vec<SavedWorkflow>>,
+    // A trigger holds its revision even if the user freezes a newer one.
+    saved: Mutex<Vec<Arc<SavedWorkflow>>>,
     freeze: tokio::sync::Mutex<()>,
     history: Mutex<()>,
+    authoring: authoring::AuthorSessions,
 }
 
 impl Workflows {
@@ -159,18 +168,20 @@ impl Workflows {
         }
         let store = Self {
             root,
-            saved: Mutex::new(saved),
+            saved: Mutex::new(saved.into_iter().map(Arc::new).collect()),
             freeze: Default::default(),
             history: Default::default(),
+            authoring: Default::default(),
         };
         store.close_trials();
         Ok(store)
     }
 
     pub fn close_trials(&self) {
+        let active = self.authoring.close_all();
         let directory = self.root.join("trials");
         for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-            if entry.file_name().to_str().is_some_and(valid_id)
+            if entry.file_name().to_str().is_some_and(|id| valid_id(id) && !active.contains(id))
                 && entry.file_type().is_ok_and(|kind| kind.is_dir())
             {
                 let _ = fs::remove_dir_all(entry.path());
@@ -182,7 +193,7 @@ impl Workflows {
         for item in self.saved.lock().unwrap().iter_mut() {
             if let Some((binding, _)) = settings::shortcut(&item.shortcut) {
                 if app.global_shortcut().register(binding).is_ok() {
-                    item.registered = Some(binding);
+                    Arc::make_mut(item).registered = Some(binding);
                 }
             }
         }
@@ -190,10 +201,10 @@ impl Workflows {
     }
 
     pub fn default_shortcut(&self) -> String {
-        self.saved(DEFAULT_WORKFLOW_ID).map_or_else(|_| settings::DEFAULT_SHORTCUT.into(), |item| item.shortcut)
+        self.saved(DEFAULT_WORKFLOW_ID).map_or_else(|_| settings::DEFAULT_SHORTCUT.into(), |item| item.shortcut.clone())
     }
 
-    fn saved(&self, id: &str) -> Result<SavedWorkflow, &'static str> {
+    fn saved(&self, id: &str) -> Result<Arc<SavedWorkflow>, &'static str> {
         self.saved
             .lock()
             .unwrap()
@@ -203,7 +214,7 @@ impl Workflows {
             .ok_or("workflowMissing")
     }
 
-    pub fn for_shortcut(&self, id: u32) -> Option<SavedWorkflow> {
+    pub fn for_shortcut(&self, id: u32) -> Option<Arc<SavedWorkflow>> {
         self.saved
             .lock()
             .unwrap()
@@ -227,6 +238,14 @@ impl Workflows {
             "workflow_read" => self.saved(value.as_str().ok_or("workflowMissing")?).map(|item| item.value()),
             "workflow_profiles" => module_host?.workflow_profiles(),
             "workflow_profile_save" => module_host?.save_workflow_profile(value),
+            "workflow_dependencies_status" => {
+                let workflow = serde_json::from_value(value).map_err(|_| "workflowInvalidDraft")?;
+                Ok(json!(module_host?.dependencies_ready(&workflow)))
+            }
+            "workflow_dependencies_prepare" => {
+                let dependencies = serde_json::from_value(value).map_err(|_| "workflowDependenciesInvalid")?;
+                Ok(module_host?.prepare_dependencies(dependencies).await)
+            }
             "workflow_generate" => {
                 let request = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
                 self.generate(app, module_host?, request).await
@@ -238,12 +257,18 @@ impl Workflows {
             "workflow_history" => {
                 let item = self.saved(value.as_str().ok_or("workflowMissing")?)?;
                 let _guard = self.history.lock().unwrap();
-                Ok(json!(reports(&self.root.join("runs").join(item.id))))
+                Ok(json!(reports(&self.root.join("runs").join(&item.id))))
             }
             "workflow_artifact" => self.artifact(&value),
+            "workflow_agent_cancel" => {
+                self.authoring.cancel(&value);
+                Ok(Value::Null)
+            }
             "workflow_session_close" => {
                 if let Some(session) = value.as_str().filter(|value| valid_id(value)) {
-                    let _ = fs::remove_dir_all(self.root.join("trials").join(session));
+                    if !self.authoring.close(session) {
+                        let _ = fs::remove_dir_all(self.root.join("trials").join(session));
+                    }
                 }
                 Ok(Value::Null)
             }
@@ -263,80 +288,6 @@ impl Workflows {
             }
             _ => Err("workflowInvalidRequest"),
         }
-    }
-
-    async fn generate(
-        &self,
-        app: &AppHandle,
-        host: &ModuleHost,
-        mut generate: Generate,
-    ) -> Result<Value, &'static str> {
-        generate.request.validate()?;
-        if !valid_id(&generate.session) {
-            return Err("workflowInvalidRequest");
-        }
-        let selected = generate
-            .id
-            .as_deref()
-            .map(|id| self.saved(id))
-            .transpose()?;
-        let history = if let (Some(item), Some(id)) = (&selected, &generate.history) {
-            let record = self.report(&item.id, id)?;
-            Some(bounded_context(&record))
-        } else {
-            None
-        };
-        let trial = if let Some(id) = &generate.include_trial {
-            let record = read_report(&self.trial_directory(&generate.session, id)?)?;
-            Some(bounded_context(&record))
-        } else {
-            None
-        };
-        let mut context = json!({"selected_run":history,"selected_trial":trial,
-            "sample_available":generate.sample.is_some()});
-        let profile = generate.profile.as_deref();
-        let mut reply = host
-            .author_workflow(&generate.request, profile, &context)
-            .await?;
-        match reply.kind {
-            AuthorKind::ReadWorkflow => {
-                context["read_workflow"] = json!(selected
-                    .map(|item| item.workflow)
-                    .or_else(|| generate.request.draft.clone()));
-            }
-            AuthorKind::DebugWorkflow => {
-                context["debug_workflow"] =
-                    match (generate.request.draft.clone(), generate.sample.take()) {
-                        (Some(workflow), Some(sample)) => {
-                            let debug = self
-                                .debug(
-                                    app,
-                                    host,
-                                    DebugRun {
-                                        session: generate.session,
-                                        profile: generate.profile.clone(),
-                                        source: None,
-                                        workflow,
-                                        sample,
-                                        real_actions: false,
-                                    },
-                                )
-                                .await;
-                            match debug {
-                                Ok(record) => json!(bounded_context(&record)),
-                                Err(error) => json!({"error":error}),
-                            }
-                        }
-                        _ => json!({"error":"workflowSampleRequired"}),
-                    };
-            }
-            _ => return Ok(json!(reply)),
-        }
-        context["tool_calls_remaining"] = json!(0);
-        reply = host
-            .author_workflow(&generate.request, profile, &context)
-            .await?;
-        Ok(json!(reply))
     }
 
     async fn debug(
@@ -395,8 +346,18 @@ impl Workflows {
                 _ => "preview",
             });
         }
-        let record = json!({"id":id,"started":now(),"report":result.report,
-            "result":result.data.and_then(|data|data.text),"artifacts":artifacts(&directory)});
+        let output = result.data.and_then(|data|data.text);
+        let mut record = json!({"id":id,"started":now(),"report":result.report,
+            "result":output,"artifacts":artifacts(&directory)});
+        if let Some(author) = run.author {
+            let comparison = result.report.error.is_none().then(|| author.expected.as_ref())
+                .flatten().map(|expected| output.as_ref() == Some(expected));
+            record["revision"] = json!(author.revision);
+            record["request_id"] = json!(author.request);
+            record["sample_id"] = json!(author.sample);
+            record["sample_source"] = json!(author.sample_source);
+            record["expectation_matched"] = json!(comparison);
+        }
         save_report(&directory, &record)?;
         Ok(record)
     }
@@ -424,13 +385,13 @@ impl Workflows {
             self.trial_directory(session, id)?
         } else {
             let item = self.saved(value["workflow"].as_str().ok_or("workflowMissing")?)?;
-            self.root.join("runs").join(item.id).join(id)
+            self.root.join("runs").join(&item.id).join(id)
         };
         let name = value["name"].as_str().ok_or("workflowMissing")?;
         if !artifacts(&directory).iter().any(|item| item == name) {
             return Err("workflowMissing");
         }
-        let bytes = workflow::read_bounded(&directory.join(name), 16 * 1024 * 1024)
+        let bytes = workflow::read_workspace_file(&directory, name, 16 * 1024 * 1024)
             .map_err(|_| "workflowReadFailed")?;
         Ok(json!(STANDARD.encode(bytes)))
     }
@@ -459,6 +420,9 @@ impl Workflows {
         freeze: Freeze,
     ) -> Result<Value, &'static str> {
         freeze.workflow.validate()?;
+        if !host.dependencies_ready(&freeze.workflow) {
+            return Err("workflowDependenciesNotPrepared");
+        }
         let source = freeze.source.filter(|path| !path.trim().is_empty());
         if freeze
             .workflow
@@ -503,7 +467,7 @@ impl Workflows {
             return Err("workflowShortcutUnavailable");
         }
         let old = next.get(index).and_then(|item| item.registered);
-        let item = SavedWorkflow {
+        let item = Arc::new(SavedWorkflow {
             id: freeze.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
             revision: Uuid::new_v4().to_string(),
             shortcut,
@@ -511,13 +475,13 @@ impl Workflows {
             source,
             profile: freeze.profile,
             registered: Some(binding),
-        };
+        });
         if index == next.len() {
-            next.push(item.clone());
+            next.push(Arc::clone(&item));
         } else {
-            next[index] = item.clone();
+            next[index] = Arc::clone(&item);
         }
-        let bytes = serde_json::to_vec(&next.iter().map(SavedWorkflow::stored).collect::<Vec<_>>())
+        let bytes = serde_json::to_vec(&next.iter().map(|item| item.stored()).collect::<Vec<_>>())
             .map_err(|_| "workflowSaveFailed")?;
         if bytes.len() > MAX_FILE_BYTES {
             return Err("workflowLimit");
@@ -630,14 +594,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-fn bounded_context(value: &Value) -> String {
-    let mut text = value.to_string();
-    if text.len() > 32768 {
-        text.truncate(text.floor_char_boundary(32768));
-    }
-    text
 }
 
 fn save_report(directory: &Path, value: &Value) -> Result<(), &'static str> {

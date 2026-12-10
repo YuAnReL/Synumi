@@ -17,7 +17,7 @@ use synumi_refinement::modules::workflow::{self, Data, Input as WorkflowInput, O
 use std::{
     cell::Cell,
     future::{pending, Future},
-    sync::{atomic::{AtomicU64, Ordering}, Mutex},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -455,12 +455,7 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
         "minimize" => window.minimize(),
         "maximize" if window.is_maximized().map_err(failed)? => window.unmaximize(),
         "maximize" => window.maximize(),
-        "close" => {
-            if let Some(host) = window.try_state::<Host>() {
-                if let Ok(workflows) = &host.workflows { workflows.close_trials(); }
-            }
-            window.close()
-        }
+        "close" => window.close(),
         _ => return Err("Invalid window action."),
     }
     .map_err(failed)?;
@@ -836,7 +831,7 @@ async fn copy_workflow_result(app: &AppHandle, id: u64, origin: isize, proposal:
     result.await.map_err(|_| Failure::Copy)?
 }
 
-fn shortcut(app: &AppHandle, workflow: SavedWorkflow) {
+fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
     if let Some(window) = app.get_webview_window(settings::WINDOW)
         .filter(|window| window.is_focused().unwrap_or(false))
     {
@@ -1231,6 +1226,9 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == settings::WINDOW {
                     window.state::<Settings>().cancel_login();
+                    if let Ok(workflows) = &window.state::<Host>().workflows {
+                        workflows.close_trials();
+                    }
                 }
                 if window.label() != REVIEW_WINDOW {
                     return;

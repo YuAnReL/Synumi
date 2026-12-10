@@ -184,6 +184,12 @@
               <p id="workflow-no-draft" class="muted" data-i18n="workflowNoDraft">Describe a workflow to see its diagram here.</p>
               <div id="workflow-graph" class="workflow-graph" hidden></div>
               <pre id="workflow-node-detail" class="workflow-detail" hidden></pre>
+              <details id="workflow-dependencies" hidden open>
+                <summary data-i18n="workflowDependencies">npm dependencies</summary>
+                <ul id="workflow-dependency-list"></ul>
+                <p id="workflow-dependency-state" class="muted" aria-live="polite"></p>
+                <button id="workflow-prepare-dependencies" type="button" class="secondary" data-i18n="workflowDependencyPrepare">Prepare dependencies</button>
+              </details>
               <details id="workflow-input-options">
                 <summary data-i18n="workflowInputSetup">Input configuration</summary>
                 <div class="workflow-modalities">
@@ -215,12 +221,12 @@
                 <p class="muted" data-i18n="workflowProfileHelp">Select only input types verified for this model and endpoint.</p>
                 <button id="workflow-profile-save" type="button" class="secondary" data-i18n="workflowProfileSave">Save configuration copy</button>
               </details>
-              <details id="workflow-debug-options" hidden>
-                <summary data-i18n="workflowDebug">Test draft</summary>
+              <details id="workflow-debug-options">
+                <summary data-i18n="workflowSamples">Samples and tests</summary>
                 <label class="workflow-field"><span data-i18n="workflowSample">Sample text</span><textarea id="workflow-sample" rows="2" maxlength="131072"></textarea></label>
                 <label class="workflow-field" id="workflow-sample-audio-label"><span data-i18n="workflowAudio">Audio</span><input id="workflow-sample-audio" type="file" accept="audio/*"></label>
                 <label class="workflow-field" id="workflow-sample-vision-label"><span data-i18n="workflowVision">Image or video</span><input id="workflow-sample-vision" type="file" accept="image/*,video/*"></label>
-                <label class="workflow-field"><span><input id="workflow-real-actions" type="checkbox"> <span data-i18n="workflowRealActions">Run network requests, clipboard copy, and writes outside the workspace</span></span></label>
+                <label class="workflow-field"><span><input id="workflow-real-actions" type="checkbox"> <span data-i18n="workflowRealActions">Run network requests and copy to the clipboard</span></span></label>
                 <button id="workflow-debug" type="button" class="secondary" data-i18n="workflowDebug">Test draft</button>
                 <button id="workflow-attach-trial" type="button" class="secondary" data-i18n="workflowAttachTrial" disabled>Use test in next message</button>
                 <div id="workflow-debug-result" hidden></div>
@@ -246,6 +252,7 @@
               <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
               <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
               <button id="workflow-generate" type="button" class="primary" data-i18n="workflowGenerate">Generate draft</button>
+              <button id="workflow-agent-cancel" type="button" class="secondary" data-i18n="workflowAgentCancel" hidden>Stop</button>
             </div>
           </div>
           <p id="workflow-status" role="status" class="muted"></p>

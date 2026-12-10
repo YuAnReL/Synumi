@@ -517,7 +517,8 @@ test("system language recognizes regional and script variants and falls back to 
   }
 });
 
-function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction, workflow } = {}) {
+function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction,
+  workflow, workflowAction } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -570,6 +571,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   let model = { default_chatgpt_model: "default-model",
     ...(savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } }) };
   const window = new EventTarget();
+  const tauriEvents = new Map();
   window.__TAURI__ = { core: { invoke: async (_command, { action, value }) => {
     requests.push({ action, value });
     if (action === "workflow_freeze") {
@@ -584,6 +586,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       if (action === "workflow_history") return [];
       if (action === "workflow_session_close") return null;
     }
+    if (workflowAction && action.startsWith("workflow_")) return workflowAction(action, value);
     if (action === "language_set") {
       if (value === "zh-CN") throw "Could not save your preferences.";
       general.ui_language = value;
@@ -604,7 +607,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     if (macAction && /^(accessibility|startup)_/.test(action)) return macAction(action, value);
     return { general_get: general, model_get: model,
       startup_get: { available: true }, account_status: {} }[action];
-  } } };
+  } }, event: { async listen(name, callback) { tauriEvents.set(name, callback); } } };
   const document = new class extends EventTarget {
     getElementById = byId;
     createElement = () => new Element();
@@ -626,14 +629,15 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
         this.textContent = label;
         this.value = value;
       }
-    }, crypto, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
+    }, crypto, TextEncoder, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
   });
   vm.runInContext(renderer, context);
   if (workflow) vm.runInContext(rendererSource("workflows.js"), context);
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
   return { byId, requests, window, document, generalTab, providerTab, workflowsTab, tabList, themeOptions,
-    focused: () => focused, settle, submit, tick: () => interval?.() };
+    focused: () => focused, settle, submit, tick: () => interval?.(),
+    emit: (name, payload) => tauriEvents.get(name)?.({ payload }) };
 }
 
 test("Mac Settings opens Accessibility and confirms permission independently", async () => {
@@ -1053,8 +1057,8 @@ function pressShortcut(button, key, options = {}) {
   return event.defaultPrevented;
 }
 
-async function openBuiltInPolish(custom) {
-  const fixture = settingsFixture({ workflow: {
+async function openBuiltInPolish(custom, workflowAction) {
+  const fixture = settingsFixture({ workflowAction, workflow: {
     id: "78469c4e-9346-4b89-a614-76c1f5a421b7", builtin: !custom, registered: true, shortcut: "Ctrl+Alt+R",
     workflow: custom ?? JSON.parse(fs.readFileSync(path.resolve(__dirname,
       "../../backend/src/modules/workflow/builtins/polish.json"), "utf8")),
@@ -1141,6 +1145,47 @@ test("the workflow recorder accepts keys and registered shortcuts and saves only
   byId("workflow-freeze").dispatchEvent(new Event("click"));
   await settle();
   assert.equal(requests.find(({ action }) => action === "workflow_freeze").value.shortcut, "Ctrl+Shift+=");
+});
+
+test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_generate") return { message: "Ready", verification: "workflowAgentPreviewPassed" };
+  });
+  const input = byId("workflow-request");
+  for (let turn = 0; turn < 26; turn += 1) {
+    input.value = `Edit ${turn} ${"会话 ".repeat(310)}`;
+    byId("workflow-generate").dispatchEvent(new Event("click"));
+    await settle();
+  }
+  const submissions = requests.filter(({ action }) => action === "workflow_generate").map(({ value }) => value.request);
+  assert.equal(submissions.length, 26);
+  assert.ok(submissions.reduce((bytes, { instruction }) => bytes + Buffer.byteLength(instruction), 0) > 32768);
+  assert.deepEqual(Array.from(submissions.at(-1).recent, ({ id }) => id), [22, 23, 24, 25]);
+  assert.equal(byId("workflow-dialogue").children.length, 52);
+  assert.match(byId("workflow-dialogue").children.at(-1).textContent, /Sample run completed/);
+  assert.ok(requests.every(({ action }) => action !== "workflow_debug" && action !== "workflow_freeze"));
+});
+
+test("workflow progress follows the active request and a stopped request cannot replace the draft", async () => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const { byId, requests, emit, settle } = await openBuiltInPolish(null, (action) =>
+    action === "workflow_generate" ? pending : null);
+  byId("workflow-request").value = "Repair and verify";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  const { session, request_id, request } = requests.find(({ action }) => action === "workflow_generate").value;
+  emit("workflow-agent-progress", { session, request_id: "stale", key: "workflowAgentRetesting" });
+  assert.doesNotMatch(byId("workflow-status").textContent, /revised draft/);
+  emit("workflow-agent-progress", { session, request_id, key: "workflowAgentRetesting" });
+  assert.match(byId("workflow-status").textContent, /revised draft/);
+  byId("workflow-agent-cancel").dispatchEvent(new Event("click"));
+  await settle();
+  assert.ok(requests.some(({ action, value }) => action === "workflow_agent_cancel" && value.request_id === request_id));
+  release({ message: "Late reply", draft: { ...request.draft, name: "Unexpected replacement" } });
+  await settle();
+  assert.equal(byId("workflow-name").textContent, "Polish text");
+  assert.match(byId("workflow-status").textContent, /Stopped/);
 });
 
 test("setting the interface language saves immediately and restores the previous language on failure", async () => {

@@ -9,12 +9,14 @@
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
-  let messages = [], history = [], trial = null, attachTrial = false, manualSource = false;
+  let turns = [], history = [], trial = null, attachTrial = false, manualSource = false;
+  let activeAgent = null;
   let agentChanges = new Map();
   let profiles = { default: [], profiles: [] };
   let graphModule, graphView, selectedNode;
   let builtin = false;
   let parameterInputs = [];
+  let dependenciesReady = true, dependencyError = "", dependencyReport = null;
   const graph = ui("graph");
 
   function elem(tag, title) {
@@ -29,8 +31,8 @@
     item.addEventListener("click", fn);
     return item;
   }
-  function status(key, failed = false) {
-    ui("status").textContent = key ? say(key, say("workflowOperationFailed")) : "";
+  function status(key, failed = false, detail = "") {
+    ui("status").textContent = key ? [say(key, say("workflowOperationFailed")), detail].filter(Boolean).join(" · ") : "";
     ui("status").toggleAttribute("data-error", failed);
   }
   function checked(prefix) {
@@ -41,9 +43,14 @@
     for (const input of parameterInputs) input.disabled = busy;
     for (const name of ["new", "import", "back", "profile-save", "history-refresh", "record-shortcut"]) ui(name).disabled = busy || !ready;
     ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
-    ui("freeze").disabled = busy || invalidParameters || !draft || !ui("shortcut").value.trim();
+    ui("agent-cancel").hidden = !activeAgent;
+    ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
+    for (const name of ["request", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
+      ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
+    ui("freeze").disabled = busy || invalidParameters || !draft || !dependenciesReady || !ui("shortcut").value.trim();
+    ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || invalidParameters || !draft || !(ui("sample").value || ui("sample-audio").files.length ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(ui("sample").value || ui("sample-audio").files.length ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -62,6 +69,7 @@
   function closeSession() {
     stopShortcutRecording();
     if (session) void call("session_close", session).catch(() => {});
+    activeAgent = null;
     session = null;
     graphView?.destroy();
     graphView = null;
@@ -109,9 +117,11 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
+    dependencyError = ""; dependencyReport = null;
+    dependenciesReady = !draft?.dependencies;
     agentChanges.clear();
     manualSource = Boolean(draft);
-    messages = []; history = []; trial = null; attachTrial = false;
+    turns = []; history = []; trial = null; attachTrial = false;
     for (const name of ["dialogue", "debug-result", "history-detail", "history"]) ui(name).replaceChildren();
     for (const name of ["request", "sample", "sample-audio", "sample-vision", "profile-name"]) ui(name).value = "";
     ui("debug-result").hidden = true;
@@ -124,6 +134,7 @@
     fillInput();
     await loadProfiles(saved?.profile);
     draw();
+    await refreshDependencies();
     if (id) await loadHistory();
     status(saved && !saved.registered ? "workflowShortcutUnavailable" : "", Boolean(saved && !saved.registered));
     ui("request").focus();
@@ -239,13 +250,32 @@
   function draw() {
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
     ui("no-draft").hidden = Boolean(draft);
-    for (const name of ["graph-tools", "debug-options", "publish"]) ui(name).hidden = !draft;
+    for (const name of ["graph-tools", "publish"]) ui(name).hidden = !draft;
     graph.hidden = !draft;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
-    ui("generate").textContent = say(draft ? "workflowRevise" : "workflowGenerate");
+    ui("generate").textContent = say("workflowAgentSend");
     showNodeDetail();
     drawParameters();
+    drawDependencies();
     if (draft) void renderGraph();
+  }
+
+  function drawDependencies() {
+    const dependencies = draft?.dependencies;
+    ui("dependencies").hidden = !dependencies;
+    if (!dependencies) return;
+    ui("dependency-list").replaceChildren(...Object.entries(dependencies.manifest.dependencies)
+      .map(([name, version]) => elem("li", `${name}@${version}`)));
+    const state = dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared";
+    const report = dependencyReport;
+    ui("dependency-state").textContent = report
+      ? `${say(state)} · ${say("workflowDependencyCache")} ${report.reused}/${report.packages} · ↓ ${(report.downloaded_bytes / 1024).toFixed(1)} KiB`
+      : say(state);
+  }
+
+  async function refreshDependencies() {
+    dependenciesReady = !draft?.dependencies || await call("dependencies_status", draft);
+    drawDependencies();
   }
 
   function updateGraph() {
@@ -295,6 +325,7 @@
     const dialogue = ui("dialogue");
     dialogue.append(node);
     dialogue.scrollTop = dialogue.scrollHeight;
+    return node;
   }
   function encode(file, limit) {
     if (!file) return Promise.resolve(null);
@@ -327,6 +358,11 @@
     const report = record.report;
     if (!report) { target.append(elem("p", say("workflowState_cancelled"))); return; }
     if (report.error) target.append(elem("p", say(report.error)));
+    if (record.sample_source) target.append(elem("p", say(record.sample_source === "generated"
+      ? "workflowAgentGeneratedSample" : "workflowAgentProvidedSample")));
+    if (typeof record.expectation_matched === "boolean") {
+      target.append(elem("p", say(record.expectation_matched ? "workflowAgentExpectationMatched" : "workflowAgentExpectationFailed")));
+    }
     if (report.delivery) target.append(elem("p", say("workflowState_" + report.delivery)));
     if (record.result) target.append(elem("pre", record.result));
     const list = elem("ol");
@@ -492,30 +528,101 @@
   });
   ui("history-refresh").addEventListener("click", () => void perform(loadHistory));
   ui("attach-trial").addEventListener("click", () => { attachTrial = !attachTrial; update(); });
+  window.__TAURI__.event?.listen("workflow-agent-progress", ({ payload }) => {
+    if (session !== payload.session || activeAgent?.id !== payload.request_id || activeAgent.cancelled) return;
+    activeAgent.progress.textContent = say(payload.key);
+    status(payload.key);
+  }).catch(() => {});
+  window.addEventListener("pagehide", closeSession);
+  ui("agent-cancel").addEventListener("click", () => {
+    if (!activeAgent || activeAgent.cancelled) return;
+    activeAgent.cancelled = true;
+    activeAgent.progress.textContent = say("workflowAgentCancelling");
+    status("workflowAgentCancelling");
+    update();
+    if (activeAgent.started) {
+      void call("agent_cancel", { session, request_id: activeAgent.id }).catch(() => {});
+    }
+  });
   ui("generate").addEventListener("click", () => void perform(async () => {
     const request = ui("request").value.trim();
     if (!request) return;
-    const next = [...messages, request];
-    status("workflowGenerating");
-    const result = await call("generate", {
-      request: { messages: next, draft, input_modalities: checked("input") },
-      session, id, profile: ui("profile").value || null,
-      history: ui("include-history").checked ? ui("history").value : null,
-      include_trial: attachTrial ? trial?.id : null, sample: await sample(),
-    });
-    messages = next;
-    message("user", request); message("agent", result.message);
+    const currentSession = session;
+    const recent = turns.slice(-4);
+    const turn = { id: turns.length + 1, user: request, assistant: null };
+    turns.push(turn);
+    message("user", request);
+    const operation = { id: crypto.randomUUID(), progress: message("agent", say("workflowGenerating")),
+      cancelled: false, started: false };
+    activeAgent = operation;
     ui("request").value = "";
-    ui("include-history").checked = false;
-    attachTrial = false;
-    if (result.draft) {
-      const previous = draft;
-      draft = result.draft;
-      if (manualSource) applyInput();
-      agentChanges = changesBetween(previous, draft);
-      fillInput(); draw();
+    status("workflowGenerating");
+    update();
+    try {
+      const input = await sample();
+      if (session !== currentSession || operation.cancelled) throw "workflowAgentCancelled";
+      operation.started = true;
+      const result = await call("generate", {
+        request: { instruction: request, turn: turn.id, recent, draft, input_modalities: checked("input"),
+          input_source: manualSource ? ui("source-type").value : null },
+        request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
+        history: ui("include-history").checked ? ui("history").value : null,
+        include_trial: attachTrial ? trial?.id : null, sample: input,
+        dependency_error: dependencyError || null,
+      });
+      if (session !== currentSession) return;
+      if (operation.cancelled) throw "workflowAgentCancelled";
+      turn.assistant = result.message || null;
+      if (turn.assistant && new TextEncoder().encode(turn.assistant).length > 8192) turn.assistant = null;
+      const resultDetails = [result.message, result.verification && say(result.verification),
+        result.verification_error && say(result.verification_error), result.notice && say(result.notice)].filter(Boolean);
+      operation.progress.textContent = resultDetails.join("\n") || say("workflowAgentDone");
+      ui("include-history").checked = false;
+      attachTrial = false;
+      if (result.draft) {
+        const previous = draft;
+        draft = result.draft;
+        dependencyError = ""; dependencyReport = null;
+        dependenciesReady = !draft.dependencies;
+        agentChanges = changesBetween(previous, draft);
+        fillInput(); draw();
+        await refreshDependencies();
+      }
+      if (result.trial) {
+        trial = result.trial;
+        renderReport(ui("debug-result"), trial, true);
+        ui("debug-result").hidden = false;
+      } else if (result.draft && trial) {
+        renderReport(ui("debug-result"), trial, true);
+        ui("debug-result").prepend(elem("p", say("workflowAgentPreviousTrial")));
+      }
+      status(result.notice || result.verification || (result.draft ? "workflowDraftReady" : ""),
+        Boolean(result.notice || result.verification === "workflowAgentPreviewFailed"));
+    } catch (error) {
+      if (session === currentSession) {
+        operation.progress.textContent = say(String(error));
+        if (error !== "workflowAgentCancelled" && !ui("request").value) ui("request").value = request;
+        status(String(error), error !== "workflowAgentCancelled");
+      }
+    } finally {
+      if (activeAgent === operation) activeAgent = null;
     }
-    status(result.draft ? "workflowDraftReady" : "");
+  }));
+  ui("prepare-dependencies").addEventListener("click", () => void perform(async () => {
+    if (!draft?.dependencies) return;
+    status("workflowDependenciesPreparing");
+    const result = await call("dependencies_prepare", draft.dependencies);
+    if (result.error || result.error_key) {
+      dependencyError = result.error || say(result.error_key);
+      dependencyReport = null;
+      await refreshDependencies();
+      status("workflowDependenciesFailed", true, dependencyError);
+      return;
+    }
+    draft.dependencies = result.dependencies;
+    dependencyError = ""; dependencyReport = result.report;
+    await refreshDependencies();
+    status(dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared", !dependenciesReady);
   }));
   ui("debug").addEventListener("click", () => void perform(async () => {
     status("workflowTesting");

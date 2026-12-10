@@ -11,6 +11,7 @@ pub enum Error {
     Authorization,
     AccessDenied,
     BadRequest,
+    ContextLimit,
     NotFound,
     RateLimited,
     ServiceUnavailable,
@@ -126,7 +127,13 @@ impl Client {
         let response = request.send().await.map_err(request_error)?;
         match response.status().as_u16() {
             200..=299 => {}
-            400 | 422 => return Err(Error::BadRequest),
+            status @ (400 | 413 | 422) => {
+                let context_limit = tokio::time::timeout(Duration::from_secs(2), read_json(response))
+                    .await.ok().and_then(Result::ok)
+                    .is_some_and(|body| context_limit_error(&body["error"]));
+                return Err(if context_limit { Error::ContextLimit }
+                    else if status == 413 { Error::Request } else { Error::BadRequest });
+            }
             401 => return Err(Error::Authorization),
             403 => return Err(Error::AccessDenied),
             404 => return Err(Error::NotFound),
@@ -158,7 +165,26 @@ async fn read_provider_response(
         return Err(Error::Output);
     }
     let result = read_json(response).await?;
+    if context_limit_error(&result["error"]) {
+        return Err(Error::ContextLimit);
+    }
     parse_completion(&result, provider).ok_or(Error::Output)
+}
+
+pub(crate) fn structured_request_bytes(settings: &Settings, prompt: StructuredRequest<'_>) -> usize {
+    let (_, payload) = request_with_media(settings, prompt, &[]);
+    payload.to_string().len()
+}
+
+fn context_limit_error(error: &Value) -> bool {
+    if ["code", "type"].into_iter().any(|field| matches!(error[field].as_str(),
+        Some("context_length_exceeded" | "context_window_exceeded" | "prompt_too_long" | "input_too_long")))
+    {
+        return true;
+    }
+    let message = error["message"].as_str().unwrap_or_default().to_ascii_lowercase();
+    message.contains("maximum context length") || message.contains("exceeds the context window")
+        || message.starts_with("prompt is too long")
 }
 
 #[cfg(test)]
@@ -434,7 +460,9 @@ impl EventStream {
                 | "response.incomplete"
                 | "response.refusal.delta"
                 | "response.refusal.done",
-            ) => return Err(Error::Request),
+            ) => return Err(if context_limit_error(&event) || context_limit_error(&event["error"])
+                || context_limit_error(&event["response"]["error"])
+            { Error::ContextLimit } else { Error::Request }),
             _ => {}
         }
         Ok(None)
@@ -476,7 +504,7 @@ struct ChatStream {
 impl ChatStream {
     fn event(&mut self, event: Value, on_text: &mut impl FnMut(&str)) -> Result<(), Error> {
         if truthy(&event["error"]) {
-            return Err(Error::Request);
+            return Err(if context_limit_error(&event["error"]) { Error::ContextLimit } else { Error::Request });
         }
         let choices = event["choices"].as_array().ok_or(Error::Output)?;
         if choices.is_empty() {
@@ -536,7 +564,7 @@ impl MessagesStream {
         let kind = event["type"].as_str().ok_or(Error::Output)?;
         let index = event["index"].as_u64();
         match kind {
-            "error" => return Err(Error::Request),
+            "error" => return Err(if context_limit_error(&event["error"]) { Error::ContextLimit } else { Error::Request }),
             "message_start" if !self.started => {
                 let message = &event["message"];
                 if message["type"] != "message"
@@ -772,6 +800,41 @@ mod tests {
     fn response_item(text: &str) -> Value {
         json!({"type":"message","id":"msg","role":"assistant","status":"completed",
                "content":[{"type":"output_text","text":json!({"text":text}).to_string()}]})
+    }
+
+    #[tokio::test]
+    async fn workflow_author_retries_context_errors_with_the_same_tool_result() {
+        use crate::modules::workflow::{author, AuthorKind, AuthorRequest, AuthorTurn, Requirements};
+
+        let (base, worker) = mock_server(|_, mut stream| {
+            let (_, first) = read_request(&mut stream);
+            let first: Value = serde_json::from_slice(&first).unwrap();
+            let decode = |payload: &Value| serde_json::from_str::<Value>(
+                payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(decode(&first)["recent"][0]["id"], 3);
+            let error = json!({"error":{"code":"context_length_exceeded"}}).to_string();
+            write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", error.len(), error).unwrap();
+            stream.flush().unwrap();
+            let (_, second) = read_request(&mut stream);
+            let second: Value = serde_json::from_slice(&second).unwrap();
+            let retried = decode(&second);
+            assert_eq!(retried["recent"], json!([]));
+            assert_eq!(retried["last_result"]["id"], "existing-report");
+            let reply = json!({"kind":"finish","message":"Use existing report","definition":"","scripts":[],"arguments":""});
+            let body = json!({"choices":[{"index":0,"finish_reason":"stop","message":{
+                "role":"assistant","content":reply.to_string()}}]}).to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let settings = compatible_settings(&base, 3);
+        let request = AuthorRequest {
+            instruction: "Debug".into(), turn: 4, draft: None, input_modalities: vec![], input_source: None,
+            recent: vec![AuthorTurn { id: 3, user: "Use the sample".into(), assistant: None }],
+        };
+        let reply = author(&Client::new().unwrap(), &settings, Some("loopback-test"), &request, &[],
+            &Requirements::new(), &json!({"state":{"revision":1},"last_result":{"id":"existing-report"}}))
+            .await.unwrap();
+        assert_eq!(reply.kind, AuthorKind::Finish);
+        worker.join().unwrap();
     }
 
     fn sse(events: &[Value]) -> String {

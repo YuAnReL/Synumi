@@ -102,6 +102,7 @@ pub fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 32768 && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+#[derive(Clone)]
 pub struct Settings {
     pub provider: String,
     pub model: String,
@@ -110,6 +111,7 @@ pub struct Settings {
     pub(crate) effort: Option<String>,
     pub(crate) timeout: u64,
     pub(crate) max_tokens: u64,
+    pub(crate) context_window: Option<usize>,
     pub(crate) format: String,
     pub(crate) key_env: String,
 }
@@ -149,6 +151,10 @@ impl Settings {
             None => None,
         };
         let timeout = integer(settings, "timeout_seconds", 60, 1, 120)?;
+        let context_window = settings.get("context_window_tokens")
+            .and_then(Value::as_u64)
+            .filter(|value| (8192..=2_000_000).contains(value))
+            .map(|value| value as usize);
         let mut result = Self {
             provider: provider.into(),
             model: model.into(),
@@ -157,6 +163,7 @@ impl Settings {
             effort,
             timeout,
             max_tokens: 16384,
+            context_window,
             format: "prompt".into(),
             key_env: String::new(),
         };

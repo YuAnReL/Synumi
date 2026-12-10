@@ -9,7 +9,7 @@ use std::{
 };
 use synumi_refinement::{
     api_provider,
-    modules::workflow::{self, AuthorReply, AuthorRequest, Data, Modality, Run, Workflow},
+    modules::workflow::{self, AuthorReply, AuthorRequest, Data, Modality, Requirements, Run, Workflow},
     Client, Error as ProviderError, Settings as ProviderSettings,
 };
 
@@ -18,7 +18,7 @@ fn connection_error(error: ProviderError) -> &'static str {
     match error {
         ProviderError::Authorization => "providerConnectionAuthorization",
         ProviderError::AccessDenied => "providerConnectionAccessDenied",
-        ProviderError::BadRequest => "providerConnectionBadRequest",
+        ProviderError::BadRequest | ProviderError::ContextLimit => "providerConnectionBadRequest",
         ProviderError::NotFound => "providerConnectionNotFound",
         ProviderError::RateLimited => "providerConnectionRateLimited",
         ProviderError::ServiceUnavailable => "providerConnectionUnavailable",
@@ -38,6 +38,7 @@ fn author_error(error: ProviderError) -> &'static str {
         ProviderError::ServiceUnavailable | ProviderError::Request => "workflowAgentUnavailable",
         ProviderError::Output => "workflowAgentInvalid",
         ProviderError::InvalidDraft => "workflowInvalidRequest",
+        ProviderError::ContextLimit => "workflowAgentContextLimit",
     }
 }
 
@@ -47,6 +48,8 @@ pub struct ModuleHost {
     account: Account,
     model_settings: ModelSettings,
     profile_directory: PathBuf,
+    dependency_directory: PathBuf,
+    dependency_lock: tokio::sync::Mutex<()>,
     settings_lock: tokio::sync::Mutex<()>,
 }
 
@@ -67,6 +70,8 @@ impl ModuleHost {
             client: Client::new().map_err(|_| Failure::Setup)?,
             account: Account::new(directory.clone(), legacy.clone()),
             profile_directory: directory.join("modules").join("providers"),
+            dependency_directory: directory.join("modules").join("npm-cache-v1"),
+            dependency_lock: tokio::sync::Mutex::new(()),
             model_settings: ModelSettings::new(directory, legacy, settings),
             settings_lock: tokio::sync::Mutex::new(()),
         })
@@ -160,6 +165,7 @@ impl ModuleHost {
         &self,
         request: &AuthorRequest,
         profile: Option<&str>,
+        notes: &Requirements,
         context: &Value,
     ) -> Result<AuthorReply, &'static str> {
         let (settings, secret) = self.provider().await.map_err(Failure::message_key)?;
@@ -170,6 +176,7 @@ impl ModuleHost {
             secret.as_deref(),
             request,
             &capabilities,
+            notes,
             context,
         )
         .await
@@ -184,6 +191,13 @@ impl ModuleHost {
         profile: Option<&str>,
         real_actions: bool,
     ) -> Run {
+        let prepared = match &workflow.dependencies {
+            Some(dependencies) => match workflow::prepared_dependencies(&self.dependency_directory, dependencies) {
+                Ok(prepared) => Some(prepared),
+                Err(_) => return Run::input_error(workflow, "workflowDependenciesNotPrepared"),
+            },
+            None => None,
+        };
         let selection = if workflow
             .nodes
             .iter()
@@ -207,7 +221,23 @@ impl ModuleHost {
                 secret: secret.as_deref(),
                 capabilities,
             });
-        workflow::execute(workflow, input, workspace, model, real_actions).await
+        workflow::execute_prepared(workflow, input, workspace, model, real_actions, prepared).await
+    }
+
+    pub fn dependencies_ready(&self, workflow: &Workflow) -> bool {
+        workflow.dependencies.as_ref().is_none_or(|dependencies| {
+            workflow::prepared_dependencies(&self.dependency_directory, dependencies).is_ok()
+        })
+    }
+
+    pub async fn prepare_dependencies(&self, dependencies: workflow::Dependencies) -> Value {
+        let _guard = self.dependency_lock.lock().await;
+        match tokio::time::timeout(std::time::Duration::from_secs(180),
+            workflow::prepare_dependencies(&self.dependency_directory, dependencies)).await {
+            Ok(Ok((dependencies, report))) => json!({"dependencies": dependencies, "report": report}),
+            Ok(Err(error)) => json!({"error": error}),
+            Err(_) => json!({"error_key": "workflowDependenciesTimeout"}),
+        }
     }
 
     pub fn workflow_capabilities(

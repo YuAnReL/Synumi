@@ -3,5 +3,5 @@
   "identifier": "settings",
   "description": "The dedicated local Settings window may manage desktop settings.",
   "windows": ["settings"],
-  "permissions": ["allow-desktop-settings"]
+  "permissions": ["allow-desktop-settings", "core:event:allow-listen", "core:event:allow-unlisten"]
 }
