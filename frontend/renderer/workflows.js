@@ -7,6 +7,9 @@
   const { text } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
+  const entryModes = { focused_text: ["text"], clipboard: ["text", "image"], file: Object.keys(modes) };
+  const entryLabels = { focused_text: "workflowInputFocusedEntry", clipboard: "workflowInputClipboardEntry", file: "workflowFile" };
+  const modeName = (kind) => say("workflow" + modes[kind], kind);
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
   let turns = [], history = [], trial = null, attachTrial = false, manualSource = false;
@@ -20,6 +23,8 @@
   let libraryButtons = [];
   let parameterInputs = [];
   let dependenciesReady = true, dependencyError = "", dependencyReport = null;
+  let entries = [], bindings = new Map(), bindingControls = [];
+  let entryPath = null, savedRevision = null, latestInput = null;
   const graph = ui("graph");
 
   function elem(tag, title) {
@@ -75,6 +80,12 @@
       }
     }
     for (const name of ["new", "import", "back", "profile-save", "history-refresh", "record-shortcut"]) ui(name).disabled = busy || !ready;
+    ui("entries-open").disabled = busy || !ready;
+    ui("entries-back").disabled = busy;
+    for (const input of bindingControls) input.disabled = busy;
+    const unbound = bindingControls.some((input) => !input.value);
+    ui("input-probe").disabled = busy || unbound;
+    updateEntryControls();
     for (const { id: workflowId, open } of libraryButtons) {
       open.disabled = busy;
       if (session && id === workflowId) open.setAttribute("aria-current", "true");
@@ -88,7 +99,7 @@
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
     ui("test-save").disabled = busy || !caseDirty;
-    ui("freeze").disabled = busy || invalidParameters || !draft || !dependenciesReady || !ui("shortcut").value.trim();
+    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || !ui("shortcut").value.trim();
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
@@ -128,6 +139,8 @@
     ui("list").replaceChildren(...items.map((item) => {
       const row = elem("li");
       const open = button(displayName(item.name, item.builtin), () => {
+        ui("entries-panel").hidden = true;
+        if (session && id === item.id) ui("editor").hidden = false;
         if (!session || id !== item.id) void perform(async () => openDraft(await call("read", item.id)));
       });
       open.className = "workflow-open";
@@ -147,6 +160,15 @@
       ...profiles.profiles.map((item) => new Option(item.name + " · " + item.model, item.id)));
     ui("profile").value = selected ?? "";
   }
+  function scriptedInput() {
+    return draft?.nodes.find((node) => node.type === "input" && node.script);
+  }
+  function entryName(entry) {
+    return entry.revision === "builtin" ? say(entryLabels[entry.kind]) : entry.name;
+  }
+  async function loadEntries() {
+    entries = await call("input_entries") ?? [];
+  }
   function fillInput() {
     const input = draft?.nodes.find((node) => node.type === "input");
     for (const kind of Object.keys(modes)) ui("input-" + kind).checked = (input?.modalities ?? ["text"]).includes(kind);
@@ -154,7 +176,7 @@
   }
   function applyInput() {
     const input = draft?.nodes.find((node) => node.type === "input");
-    if (!input) return;
+    if (!input || input.script) return;
     input.modalities = checked("input");
     if (manualSource) input.source = ui("source-type").value;
   }
@@ -164,6 +186,11 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
+    bindings = new Map(Object.entries(saved?.input_bindings ?? {}).map(([alias, entry]) => [alias, entry.id]));
+    savedRevision = saved?.revision ?? null;
+    latestInput = null;
+    ui("input-probe-result").replaceChildren();
+    ui("entries-panel").hidden = true;
     dependencyError = ""; dependencyReport = null;
     dependenciesReady = !draft?.dependencies;
     agentChanges.clear();
@@ -182,10 +209,15 @@
     fillInput();
     fillTestCase(id ? await call("test_case_get", caseAddress()) : null);
     await loadProfiles(saved?.profile);
+    if (scriptedInput()) {
+      await loadEntries();
+      await loadInputDiagnostic();
+    }
     draw();
     await refreshDependencies();
     if (id) await loadHistory();
-    status(saved && !saved.registered ? "workflowShortcutUnavailable" : "", Boolean(saved && !saved.registered));
+    status(saved && !saved.registered ? "workflowShortcutUnavailable"
+      : saved?.input_migration ? "workflowInputMigration" : "", Boolean(saved && !saved.registered));
     ui("request").focus({ preventScroll: true });
   }
 
@@ -226,11 +258,22 @@
   const localized = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
 
   function nodeInspector(workflow, node) {
-    const modeNames = (list) => list.map((kind) => say("workflow" + modes[kind], kind)).join(", ");
+    const modeNames = (list) => list.map(modeName).join(", ");
     const description = node.description ? localized(node.description) : say("workflowNode_" + node.type);
     const facts = [];
     let source, warning;
-    if (node.type === "input") {
+    if (node.type === "input" && node.script) {
+      facts.push([say("workflowNodeModalities"), modeNames(node.modalities)]);
+      if (node.requires.length) facts.push([say("workflowInputNeeds"), modeNames(node.requires)]);
+      for (const [alias, kind] of Object.entries(node.sources)) {
+        const entry = reportView ? null : entries.find((entry) => entry.id === bindings.get(alias));
+        facts.push([alias, entry ? entryName(entry) : say(entryLabels[kind])]);
+      }
+      if (!reportView && latestInput?.result) {
+        facts.push([say("workflowInputDiagnostics"), acquisitionStatus(latestInput.result)]);
+      }
+      source = { label: say("workflowNodeCode"), path: node.script, text: workflow.scripts?.[node.script] };
+    } else if (node.type === "input") {
       facts.push([say("workflowInputSource"), say({
         focused_text: "workflowFocusedText", clipboard: "workflowClipboard", file: "workflowFile",
       }[node.source])], [say("workflowNodeModalities"), modeNames(node.modalities)]);
@@ -260,6 +303,7 @@
   }
   function selectNode(node) {
     selectedNode = node;
+    if (!reportView && node?.type === "input" && node.script) ui("scripted-input").open = true;
     recordedNode = reportView && node ? { view: reportView, node } : null;
     if (recordedNode) void loadRecordedNode(recordedNode);
     if (graphView) updateGraph();
@@ -328,6 +372,142 @@
     });
     ui("parameter-fields").replaceChildren(...rows);
   }
+
+  function drawInputBindings() {
+    const node = scriptedInput();
+    ui("input-options").hidden = !draft || Boolean(node);
+    ui("scripted-input").hidden = !node;
+    bindingControls = [];
+    if (!node) return;
+    const sources = Object.entries(node.sources);
+    bindings = new Map([...bindings].filter(([alias, id]) =>
+      entries.some((entry) => entry.id === id && entry.kind === node.sources[alias])));
+    ui("entry-bindings").replaceChildren(...sources.map(([alias, kind]) => {
+      const available = entries.filter((entry) => entry.kind === kind);
+      if (!bindings.has(alias)) {
+        const builtinEntry = available.find((entry) => entry.revision === "builtin");
+        if (builtinEntry) bindings.set(alias, builtinEntry.id);
+      }
+      const row = elem("label");
+      row.className = "workflow-field";
+      const select = elem("select");
+      select.replaceChildren(new Option(say("workflowInputUnbound"), ""),
+        ...available.map((entry) => new Option(entryName(entry), entry.id)));
+      select.value = bindings.get(alias) ?? "";
+      select.addEventListener("change", () => {
+        if (select.value) bindings.set(alias, select.value);
+        else bindings.delete(alias);
+        ui("input-probe-result").replaceChildren();
+        if (graphView) updateGraph();
+        update();
+      });
+      bindingControls.push(select);
+      row.append(elem("span", alias + " · " + say(entryLabels[kind])), select);
+      return row;
+    }));
+    ui("input-required").textContent = node.requires.length
+      ? say("workflowInputNeeds") + " · " + node.requires.map(modeName).join(", ") : "";
+    ui("input-script").textContent = draft.scripts?.[node.script] ?? "";
+    showLatestInput();
+  }
+
+  function acquisitionStatus(result) {
+    if (result.status === "ready") return say("workflowInputReady");
+    if (result.status === "no_match") return say("workflowInputNoMatch");
+    return say("workflowInputFault_" + result.code, say("workflowOperationFailed"));
+  }
+  function renderAcquisition(target, result, preview = null) {
+    target.replaceChildren(elem("p", acquisitionStatus(result)));
+    if (result.status === "no_match") {
+      const missing = new Set(result.missingModalities);
+      const groups = new Map([...missing].map((kind) => [kind, []]));
+      for (const check of result.failedChecks) {
+        const key = check.modality ?? null;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(check);
+      }
+      for (const [kind, checks] of groups) {
+        const list = elem("ul");
+        for (const { source, condition, reason } of checks) {
+          list.append(elem("li", [source, condition, reason].filter(Boolean).join(" · ")));
+        }
+        if (kind) target.append(elem("h4", missing.has(kind)
+          ? say("workflowInputRequired") + " " + modeName(kind) : modeName(kind)));
+        target.append(list);
+      }
+    }
+    if (preview?.text != null) target.append(elem("pre", preview.text));
+    if (preview?.audio) target.append(elem("p", modeName("audio")));
+    if (preview?.vision) target.append(elem("p", say("workflowImage") + " / " + say("workflowVideo")));
+    if (preview?.image && window.createImageBitmap) {
+      const canvas = elem("canvas");
+      target.append(canvas);
+      const bytes = Uint8Array.from(atob(preview.image), (char) => char.charCodeAt(0));
+      void window.createImageBitmap(new Blob([bytes])).then((image) => {
+        const ratio = Math.min(1, 320 / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * ratio));
+        canvas.height = Math.max(1, Math.round(image.height * ratio));
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        image.close();
+      }).catch(() => canvas.remove());
+    }
+  }
+  function showLatestInput() {
+    const region = ui("input-last-result");
+    if (!latestInput) {
+      region.textContent = id ? say("workflowInputNoDiagnostic") : "";
+      return;
+    }
+    renderAcquisition(region, latestInput.result);
+    if (savedRevision && latestInput.revision !== savedRevision) {
+      region.append(elem("p", say("workflowInputPreviousRevision")));
+    }
+  }
+  async function loadInputDiagnostic() {
+    if (!id || !scriptedInput()) return;
+    const requestSession = session;
+    const result = await call("input_diagnostic", id);
+    if (session !== requestSession || (latestInput && result?.request_id < latestInput.request_id)) return;
+    latestInput = result;
+    showLatestInput();
+    if (graphView) updateGraph();
+  }
+  function updateEntryControls() {
+    const selected = entries.find((entry) => entry.id === ui("entry-id").value);
+    const fixed = selected?.revision === "builtin";
+    const kind = ui("entry-kind").value;
+    ui("entry-id").disabled = busy;
+    ui("entry-kind").disabled = busy || Boolean(selected);
+    for (const field of ["entry-name", "entry-selection", "entry-file"]) ui(field).disabled = busy || fixed;
+    ui("entry-save").disabled = busy || fixed || !ui("entry-name").value.trim()
+      || (kind === "file" && !entryPath);
+    ui("entry-probe").disabled = busy || !selected;
+    ui("entry-modality").disabled = busy || !selected;
+  }
+  function drawEntryKind() {
+    const kind = ui("entry-kind").value;
+    ui("entry-scope-row").hidden = kind !== "focused_text";
+    ui("entry-file-row").hidden = kind !== "file";
+    ui("entry-path").textContent = entryPath ?? "";
+    ui("entry-modality").replaceChildren(...(entryModes[kind] ?? []).map((mode) => new Option(modeName(mode), mode)));
+    ui("entry-modality").value = entryModes[kind]?.[0] ?? "";
+    update();
+  }
+  function populateEntryForm() {
+    const entry = entries.find((item) => item.id === ui("entry-id").value);
+    entryPath = entry?.path ?? null;
+    ui("entry-name").value = entry ? entryName(entry) : "";
+    ui("entry-kind").value = entry?.kind ?? "file";
+    ui("entry-selection").checked = Boolean(entry?.selected_only);
+    ui("entry-result").replaceChildren();
+    drawEntryKind();
+  }
+  function drawEntryList(selected) {
+    ui("entry-id").replaceChildren(new Option(say("workflowInputNewEntry"), ""),
+      ...entries.map((entry) => new Option(entryName(entry), entry.id)));
+    ui("entry-id").value = selected ?? "";
+    populateEntryForm();
+  }
   function draw() {
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
     ui("no-draft").hidden = Boolean(draft);
@@ -337,6 +517,7 @@
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
     ui("generate").textContent = say("workflowAgentSend");
     drawParameters();
+    drawInputBindings();
     drawDependencies();
     if (visibleWorkflow()) void renderGraph();
   }
@@ -606,6 +787,15 @@
     const report = record.report;
     if (!report) { target.append(elem("p", say("workflowState_cancelled"))); return; }
     if (report.error) target.append(elem("p", say(report.error)));
+    if (record.input_acquisition) {
+      for (const [scenario, key] of [["sample", "workflowInputSampleScenario"], ["empty", "workflowInputEmptyScenario"]]) {
+        const result = record.input_acquisition[scenario];
+        if (!result) continue;
+        const details = elem("div");
+        renderAcquisition(details, result);
+        target.append(elem("h4", say(key)), details);
+      }
+    }
     if (record.sample_source) target.append(elem("p", say(record.sample_source === "generated"
       ? "workflowAgentGeneratedSample" : "workflowAgentProvidedSample")));
     if (typeof record.expectation_matched === "boolean") {
@@ -677,9 +867,79 @@
     renderHistory();
   }
 
-  window.addEventListener("synumi-workflows-open", () => void perform(async () => { await loadList(); ready = true; }));
+  window.addEventListener("synumi-workflows-open", () => void perform(async () => {
+    await loadList();
+    ready = true;
+    if (session && scriptedInput()) drawInputBindings();
+    if (!ui("entries-panel").hidden) drawEntryList(ui("entry-id").value);
+  }));
+  window.__TAURI__.event?.listen("workflow-input-diagnostic", ({ payload }) => {
+    if (session && payload === id) void loadInputDiagnostic().catch(() => {});
+  });
   window.addEventListener("pagehide", closeSession);
   ui("new").addEventListener("click", () => void perform(() => openDraft()));
+  ui("entries-open").addEventListener("click", () => void perform(async () => {
+    await loadEntries();
+    ui("editor").hidden = true;
+    ui("welcome").hidden = true;
+    ui("entries-panel").hidden = false;
+    drawEntryList();
+    ui("entry-id").focus();
+  }));
+  ui("entries-back").addEventListener("click", () => {
+    ui("entry-result").replaceChildren();
+    ui("entries-panel").hidden = true;
+    ui("editor").hidden = !session;
+    ui("welcome").hidden = Boolean(session);
+    if (session && scriptedInput()) drawInputBindings();
+    ui("entries-open").focus();
+    update();
+  });
+  ui("entry-id").addEventListener("change", populateEntryForm);
+  ui("entry-kind").addEventListener("change", drawEntryKind);
+  ui("entry-name").addEventListener("input", update);
+  ui("entry-file").addEventListener("click", () => void perform(async () => {
+    const path = await call("input_entry_choose_file");
+    if (path) entryPath = path;
+    drawEntryKind();
+  }));
+  ui("entry-save").addEventListener("click", () => void perform(async () => {
+    const kind = ui("entry-kind").value;
+    const saved = await call("input_entry_save", {
+      id: ui("entry-id").value || null,
+      name: ui("entry-name").value,
+      kind,
+      path: kind === "file" ? entryPath : null,
+      selected_only: kind === "focused_text" && ui("entry-selection").checked,
+    });
+    await loadEntries();
+    drawEntryList(saved.id);
+    ui("entry-result").textContent = say("workflowInputEntrySaved");
+  }));
+  ui("entry-probe").addEventListener("click", () => void perform(async () => {
+    const target = ui("entry-result");
+    target.textContent = ui("entry-kind").value === "focused_text" ? say("workflowInputFocusPrompt") : "";
+    try {
+      const { result, preview } = await call("input_entry_probe", {
+        id: ui("entry-id").value, modality: ui("entry-modality").value,
+      });
+      renderAcquisition(target, result, preview);
+    } catch (error) {
+      target.textContent = say(String(error), say("workflowOperationFailed"));
+    }
+  }));
+  ui("input-probe").addEventListener("click", () => void perform(async () => {
+    const node = scriptedInput();
+    if (!node) return;
+    const target = ui("input-probe-result");
+    target.textContent = Object.values(node.sources).includes("focused_text") ? say("workflowInputFocusPrompt") : "";
+    try {
+      const { result, preview } = await call("input_probe", { workflow: draft, entry_bindings: Object.fromEntries(bindings) });
+      renderAcquisition(target, result, preview);
+    } catch (error) {
+      target.textContent = say(String(error), say("workflowOperationFailed"));
+    }
+  }));
   ui("tools-toggle").addEventListener("click", () => {
     const tools = ui("tools");
     tools.hidden = !tools.hidden;
@@ -694,6 +954,7 @@
     const active = libraryButtons.find((entry) => entry.id === id)?.open;
     closeSession();
     ui("editor").hidden = true;
+    ui("input-probe-result").replaceChildren();
     ui("welcome").hidden = false;
     status("");
     update();
@@ -865,12 +1126,14 @@
       if (session !== currentSession || operation.cancelled) throw "workflowAgentCancelled";
       operation.started = true;
       const result = await call("generate", {
-        request: { instruction: request, turn: turn.id, recent, draft, input_modalities: checked("input"),
-          input_source: manualSource ? ui("source-type").value : null },
+        request: { instruction: request, turn: turn.id, recent, draft,
+          input_modalities: draft && !scriptedInput() ? checked("input") : [],
+          input_source: manualSource && !scriptedInput() ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
         dependency_error: dependencyError || null,
+        ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}),
       });
       if (session !== currentSession) return;
       if (operation.cancelled) throw "workflowAgentCancelled";
@@ -892,6 +1155,8 @@
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;
         agentChanges = changesBetween(previous, draft);
+        ui("input-probe-result").replaceChildren();
+        if (scriptedInput()) await loadEntries();
         fillInput(); draw();
         await refreshDependencies();
       }
@@ -951,9 +1216,11 @@
   ui("freeze").addEventListener("click", () => void perform(async () => {
     await saveTestCase();
     const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
-      profile: ui("profile").value || null, source: ui("source").value.trim() || null });
+      profile: ui("profile").value || null, source: scriptedInput() ? null : ui("source").value.trim() || null,
+      ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}) });
     id = saved.id;
     builtin = saved.builtin;
+    savedRevision = saved.revision ?? null;
     ui("shortcut").value = saved.shortcut;
     draw();
     await loadHistory(); await loadList();

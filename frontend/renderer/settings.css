@@ -215,6 +215,11 @@ input::placeholder { color: var(--muted-text); }
 #workflow-tools summary { font-weight: 600; cursor: pointer; }
 #workflow-tools > details[open] > summary { margin-bottom: 7px; }
 #workflow-tools button:not(#workflow-freeze) { padding: 6px 8px; }
+#workflow-entries-panel .workflow-group { margin: 14px var(--settings-gutter); }
+#workflow-entry-path, #workflow-input-script, #workflow-input-probe-result, #workflow-entry-result { overflow-wrap: anywhere; }
+#workflow-input-script, #workflow-input-probe-result pre, #workflow-entry-result pre { white-space: pre-wrap; }
+#workflow-input-probe-result canvas, #workflow-entry-result canvas { max-width: 100%; height: auto; }
+#workflow-entry-file-row[hidden] { display: none; }
 #workflow-tools :is(#workflow-history, #workflow-test-add-rule, #workflow-debug, #workflow-attach-trial, #workflow-test-save) { margin-block-start: 4px; }
 #workflow-test-rules > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-block-end: 8px; }
 #workflow-test-rules > div > :first-child { grid-column: 1 / -1; }

@@ -61,7 +61,9 @@ extern "C" {
     fn wr_menu_language() -> i32;
     fn wr_pasteboard_version() -> isize;
     fn wr_pasteboard_read(version: isize, limit: usize, text: *mut Bytes) -> i32;
+    fn wr_pasteboard_read_image(version: isize, limit: usize, image: *mut Bytes) -> i32;
     fn wr_pasteboard_write(bytes: *const u8, length: usize) -> isize;
+    fn wr_choose_input_file(path: *mut Bytes) -> i32;
     fn wr_startup(request: i32) -> i32;
     fn wr_open_login_items();
     fn wr_secret_read(account: *const std::ffi::c_char, limit: usize, value: *mut Bytes) -> i32;
@@ -139,9 +141,24 @@ pub fn pasteboard_read(version: isize, limit: usize) -> Result<String, i32> {
     String::from_utf8(text.to_vec()).map_err(|_| 1)
 }
 
+pub fn pasteboard_read_image(version: isize, limit: usize) -> Result<Vec<u8>, i32> {
+    let mut image = Bytes::default();
+    let status = unsafe { wr_pasteboard_read_image(version, limit, &mut image) };
+    if status == 0 { Ok(image.to_vec()) } else { Err(status) }
+}
+
 pub fn pasteboard_write(text: &str) -> Option<isize> {
     let version = unsafe { wr_pasteboard_write(text.as_ptr(), text.len()) };
     (version >= 0).then_some(version)
+}
+
+pub fn choose_input_file() -> Result<Option<String>, ()> {
+    let mut path = Bytes::default();
+    match unsafe { wr_choose_input_file(&mut path) } {
+        0 => String::from_utf8(path.to_vec()).map(Some).map_err(|_| ()),
+        1 => Ok(None),
+        _ => Err(()),
+    }
 }
 
 pub fn startup(request: Option<bool>) -> i32 {

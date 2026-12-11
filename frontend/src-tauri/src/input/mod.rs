@@ -77,6 +77,10 @@ impl TextInput {
     }
 
     pub async fn capture(&self, original: isize) -> Result<Option<Snapshot>, Failure> {
+        self.capture_range(original, false).await
+    }
+
+    pub async fn capture_range(&self, original: isize, selected_only: bool) -> Result<Option<Snapshot>, Failure> {
         let capture = match self.connector.capture(original).await {
             Ok(capture) => capture,
             Err(InputError::Stale) => return Ok(None),
@@ -90,8 +94,13 @@ impl TextInput {
                 .iter()
                 .find(|(identity, _)| *identity == capture.identity)
                 .map(|(_, checkpoint)| checkpoint);
-            draft_range::select(&capture.text, capture.selection.as_ref(), checkpoint)
-                .filter(|range| draft_range::preserves_literals(&capture.text, range))
+            let range = if selected_only {
+                capture.selection.as_ref().filter(|selection| !selection.range.is_empty())
+                    .and_then(|selection| draft_range::select(&capture.text, Some(selection), None))
+            } else {
+                draft_range::select(&capture.text, capture.selection.as_ref(), checkpoint)
+            };
+            range.filter(|range| draft_range::preserves_literals(&capture.text, range))
         };
         let Some(range) = range else {
             return Ok(None);

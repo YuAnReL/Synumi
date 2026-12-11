@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const VERSION: u8 = 3;
 pub const DEPENDENCY_VERSION: u8 = 4;
+pub const SCRIPTED_INPUT_VERSION: u8 = 5;
 pub const MAX_TEXT: usize = 128 * 1024;
 pub const MAX_SCRIPT: usize = 64 * 1024;
 pub const MAX_NODES: usize = 64;
@@ -90,12 +91,43 @@ impl Data {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Input {
     FocusedText,
     Clipboard,
     File,
+}
+
+impl Input {
+    pub fn modalities(self) -> &'static [Modality] {
+        match self {
+            Self::FocusedText => &[Modality::Text],
+            Self::Clipboard => &[Modality::Text, Modality::Image],
+            Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedInput {
+    pub source: Input,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptedInput {
+    pub script: String,
+    pub sources: BTreeMap<String, Input>,
+    pub requires: Vec<Modality>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum InputSource {
+    Fixed(FixedInput),
+    Scripted(ScriptedInput),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -121,8 +153,9 @@ pub struct Node {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
     Input {
-        source: Input,
         modalities: Vec<Modality>,
+        #[serde(flatten)]
+        source: InputSource,
     },
     Llm {
         instructions: String,
@@ -303,7 +336,7 @@ impl TryFrom<ReadableWorkflow> for Workflow {
     fn try_from(value: ReadableWorkflow) -> Result<Self, Self::Error> {
         match value {
             ReadableWorkflow::Graph(graph)
-                if matches!(graph.version, VERSION | DEPENDENCY_VERSION) =>
+                if matches!(graph.version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION) =>
             {
                 let mut workflow = Self {
                     version: graph.version,
@@ -323,7 +356,7 @@ impl TryFrom<ReadableWorkflow> for Workflow {
                     }
                 }
                 let expose = legacy.len() == 1 && workflow.parameters.is_empty();
-                if workflow.version == DEPENDENCY_VERSION && !legacy.is_empty() {
+                if workflow.version != VERSION && !legacy.is_empty() {
                     return Err("workflowInvalidVersion");
                 }
                 for node in legacy {
@@ -380,7 +413,7 @@ impl Workflow {
             name: "Input".into(),
             description: None,
             kind: NodeKind::Input {
-                source: legacy.input,
+                source: InputSource::Fixed(FixedInput { source: legacy.input }),
                 modalities: vec![Modality::Text],
             },
         }];
@@ -430,8 +463,22 @@ impl Workflow {
     }
 
     pub fn input(&self) -> Option<(Input, &[Modality])> {
+        match self.input_spec()? {
+            (InputSource::Fixed(input), modalities) => Some((input.source, modalities)),
+            _ => None,
+        }
+    }
+
+    pub fn scripted_input(&self) -> Option<(&ScriptedInput, &[Modality])> {
+        match self.input_spec()? {
+            (InputSource::Scripted(input), modalities) => Some((input, modalities)),
+            _ => None,
+        }
+    }
+
+    pub fn input_spec(&self) -> Option<(&InputSource, &[Modality])> {
         self.nodes.iter().find_map(|node| match &node.kind {
-            NodeKind::Input { source, modalities } => Some((*source, modalities.as_slice())),
+            NodeKind::Input { source, modalities } => Some((source, modalities.as_slice())),
             _ => None,
         })
     }
@@ -444,6 +491,10 @@ impl Workflow {
     }
 
     pub fn script_paths(&self) -> impl Iterator<Item = &str> {
+        self.program_paths().chain(self.scripted_input().map(|(input, _)| input.script.as_str()))
+    }
+
+    pub(super) fn program_paths(&self) -> impl Iterator<Item = &str> {
         self.nodes.iter().filter_map(|node| match &node.kind {
             NodeKind::Program { script } => Some(script.as_str()),
             _ => None,
@@ -461,8 +512,9 @@ impl Workflow {
     pub fn validate(&self) -> Result<(), &'static str> {
         self.validate_graph()?;
         match (&self.dependencies, self.version) {
-            (None, VERSION) => {}
-            (Some(dependencies), DEPENDENCY_VERSION) if self.script_paths().next().is_some() => {
+            (None, VERSION | SCRIPTED_INPUT_VERSION) => {}
+            (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION)
+                if self.program_paths().next().is_some() => {
                 dependencies
                     .check()
                     .map_err(|_| "workflowDependenciesInvalid")?;
@@ -470,7 +522,7 @@ impl Workflow {
             _ => return Err("workflowDependenciesInvalid"),
         }
         let paths: HashSet<_> = self.script_paths().collect();
-        if self.version == DEPENDENCY_VERSION
+        if self.version != VERSION
             && paths
                 .iter()
                 .map(|path| path.to_ascii_lowercase())
@@ -493,7 +545,7 @@ impl Workflow {
     }
 
     pub fn validate_graph(&self) -> Result<(), &'static str> {
-        if !matches!(self.version, VERSION | DEPENDENCY_VERSION) {
+        if !matches!(self.version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION) {
             return Err("workflowInvalidVersion");
         }
         if !valid_name(&self.name) {
@@ -522,9 +574,32 @@ impl Workflow {
                 return Err("workflowInvalidNodeDescription");
             }
             match &node.kind {
-                NodeKind::Input { source, modalities } => {
+                NodeKind::Input { source: InputSource::Fixed(input), modalities } => {
+                    if self.version == SCRIPTED_INPUT_VERSION {
+                        return Err("workflowInvalidVersion");
+                    }
                     if !valid_modalities(modalities)
-                        || (*source != Input::File && modalities != &[Modality::Text])
+                        || (input.source != Input::File && modalities != &[Modality::Text])
+                    {
+                        return Err("workflowInputModalities");
+                    }
+                }
+                NodeKind::Input { source: InputSource::Scripted(input), modalities } => {
+                    if self.version != SCRIPTED_INPUT_VERSION {
+                        return Err("workflowInvalidVersion");
+                    }
+                    if !script_path(&input.script)
+                        || self.program_paths().any(|path| path.eq_ignore_ascii_case(&input.script))
+                    {
+                        return Err("workflowInvalidScript");
+                    }
+                    if !(1..=16).contains(&input.sources.len()) || !input.sources.keys().all(|key| identifier(key)) {
+                        return Err("workflowInputBindings");
+                    }
+                    if !valid_modalities(modalities)
+                        || input.requires.iter().collect::<HashSet<_>>().len() != input.requires.len()
+                        || !input.requires.iter().all(|kind| modalities.contains(kind))
+                        || (input.requires.contains(&Modality::Image) && input.requires.contains(&Modality::Video))
                     {
                         return Err("workflowInputModalities");
                     }
@@ -571,9 +646,12 @@ impl Workflow {
         {
             return Err("workflowEndpoints");
         }
-        if self.output() == Some(Output::WriteBack)
-            && self.input().map(|(source, _)| source) != Some(Input::FocusedText)
-        {
+        if self.output() == Some(Output::WriteBack) && !match self.input_spec() {
+            Some((InputSource::Fixed(input), _)) => input.source == Input::FocusedText,
+            Some((InputSource::Scripted(input), modalities)) => modalities.contains(&Modality::Text)
+                && input.sources.values().any(|kind| *kind == Input::FocusedText),
+            None => false,
+        } {
             return Err("workflowInvalidWriteBack");
         }
         let mut routes: HashMap<&str, Vec<&Route>> = HashMap::new();

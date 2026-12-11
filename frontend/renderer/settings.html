@@ -42,6 +42,7 @@
             <button id="workflow-import" type="button" class="secondary" data-i18n="workflowImport">Import</button>
             <input id="workflow-package" type="file" accept=".synumi" hidden>
           </div>
+          <button id="workflow-entries-open" type="button" class="secondary" data-i18n="workflowInputEntries">Data entries</button>
         </section>
       </aside>
       <div id="settings-content">
@@ -165,6 +166,32 @@
             <h2 class="dashboard-page-title" data-i18n="workflows">Workflows</h2>
             <p class="muted" data-i18n="workflowDashboardWelcome">Open a saved workflow from the sidebar or use + to create one.</p>
           </div>
+          <section id="workflow-entries-panel" class="dashboard-preferences" hidden>
+            <header class="workflow-editor-header">
+              <h2 data-i18n="workflowInputEntries">Data entries</h2>
+              <button id="workflow-entries-back" type="button" class="secondary" data-i18n="workflows">Workflows</button>
+            </header>
+            <section class="settings-group workflow-group">
+              <label class="workflow-field"><span data-i18n="workflowInputEntry">Entry</span><select id="workflow-entry-id"></select></label>
+              <label class="workflow-field"><span data-i18n="workflowInputEntryName">Name</span><input id="workflow-entry-name" maxlength="120"></label>
+              <label class="workflow-field"><span data-i18n="workflowInputSource">Source</span>
+                <select id="workflow-entry-kind">
+                  <option value="focused_text" data-i18n="workflowInputFocusedEntry">Focused text</option>
+                  <option value="clipboard" data-i18n="workflowInputClipboardEntry">Clipboard</option>
+                  <option value="file" data-i18n="workflowFile">File</option>
+                </select>
+              </label>
+              <label id="workflow-entry-scope-row" class="workflow-field"><span><input id="workflow-entry-selection" type="checkbox"> <span data-i18n="workflowInputSelectionOnly">Read selected text only</span></span></label>
+              <div id="workflow-entry-file-row" class="workflow-actions" hidden>
+                <button id="workflow-entry-file" type="button" class="secondary" data-i18n="workflowInputChooseFile">Choose file</button>
+                <span id="workflow-entry-path"></span>
+              </div>
+              <button id="workflow-entry-save" type="button" class="secondary" data-i18n="workflowInputSaveEntry">Save entry</button>
+              <label class="workflow-field"><span data-i18n="workflowNodeModalities">Modalities</span><select id="workflow-entry-modality"></select></label>
+              <button id="workflow-entry-probe" type="button" class="secondary" data-i18n="workflowInputProbe">Test acquisition</button>
+              <div id="workflow-entry-result" role="status"></div>
+            </section>
+          </section>
           <div id="workflow-editor" hidden>
             <header class="workflow-editor-header">
               <h2 id="workflow-name"></h2>
@@ -234,6 +261,19 @@
                   <label id="workflow-source-label" class="workflow-field" hidden><span data-i18n="workflowFilePath">Absolute input file path</span>
                     <input id="workflow-source" maxlength="4096" spellcheck="false" autocomplete="off">
                   </label>
+                </details>
+                <details id="workflow-scripted-input" hidden>
+                  <summary data-i18n="workflowInputSetup">Input configuration</summary>
+                  <div id="workflow-entry-bindings"></div>
+                  <p id="workflow-input-required" class="muted"></p>
+                  <details>
+                    <summary data-i18n="workflowNodeCode">Code</summary>
+                    <pre id="workflow-input-script"></pre>
+                  </details>
+                  <button id="workflow-input-probe" type="button" class="secondary" data-i18n="workflowInputProbe">Test acquisition</button>
+                  <div id="workflow-input-probe-result" role="status"></div>
+                  <h3 data-i18n="workflowInputDiagnostics">Acquisition diagnostics</h3>
+                  <div id="workflow-input-last-result" role="status"></div>
                 </details>
                 <details>
                   <summary data-i18n="workflowProvider">Workflow model configuration</summary>

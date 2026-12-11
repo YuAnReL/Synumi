@@ -66,7 +66,9 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 也可以把 Synumi 工作流 Skill 交给其他 Agent，让它生成 `.synumi` 文件，再从 **Dashboard → 工作流 → 导入** 打开。 [Synumi 工作流 Skill](skills/synumi-workflow/SKILL.md)
 
-带有 npm 依赖的版本 4 工作流导入后，先点 **准备依赖** 再试跑。Synumi 按锁文件获取兼容的 JavaScript ES 模块，保存到本地缓存，再用 QuickJS 执行。 [使用 npm 依赖的统计示例](skills/synumi-workflow/assets/statistics/workflow.json)
+在 **Dashboard → 工作流 → 数据入口** 管理可复用的来源。工作流的 Input 脚本决定读取哪些入口。快捷键没有启动工作流时，可以在 **输入配置 → 获取诊断** 查看缺失的模态和未满足的条件。
+
+带有 npm 依赖的工作流导入后，先点 **准备依赖** 再试跑。Synumi 按锁文件获取兼容的 JavaScript ES 模块，保存到本地缓存，再用 QuickJS 执行。 [使用 npm 依赖的统计示例](skills/synumi-workflow/assets/statistics/workflow.json)
 
 在 **润色风格** 中选择 **公司级别友善**，然后点击 **固化工作流**。这个风格会淡化抱怨和指责，用积极、主动的方式表达反馈，同时保留实际问题、请求和截止时间。
 

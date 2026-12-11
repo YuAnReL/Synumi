@@ -3,6 +3,7 @@ use std::{
     io,
     path::Path,
     ptr::{null, null_mut},
+    sync::atomic::{AtomicIsize, AtomicU64, Ordering},
 };
 use url::Url;
 use windows_sys::{
@@ -19,7 +20,48 @@ pub fn foreground() -> isize {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
 }
 
-pub fn focus_epoch() -> u64 { 0 }
+static FOCUS_EPOCH: AtomicU64 = AtomicU64::new(0);
+static LAST_EXTERNAL_FOCUS: AtomicIsize = AtomicIsize::new(0);
+
+pub fn focus_epoch() -> u64 {
+    FOCUS_EPOCH.load(Ordering::Acquire)
+}
+
+pub struct FocusListener(isize);
+
+impl FocusListener {
+    pub fn start() -> Option<Self> {
+        use windows_sys::Win32::UI::{
+            Accessibility::SetWinEventHook,
+            WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS},
+        };
+        LAST_EXTERNAL_FOCUS.store(foreground(), Ordering::Release);
+        let hook = unsafe { SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), Some(focus_changed),
+            0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        ) };
+        (!hook.is_null()).then_some(Self(hook as isize))
+    }
+
+    pub fn stop(&self) {
+        unsafe { windows_sys::Win32::UI::Accessibility::UnhookWinEvent(self.0 as _); }
+    }
+}
+
+unsafe extern "system" fn focus_changed(
+    _: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
+    _: u32,
+    window: windows_sys::Win32::Foundation::HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    let window = window as isize;
+    if window != 0 && LAST_EXTERNAL_FOCUS.swap(window, Ordering::AcqRel) != window {
+        FOCUS_EPOCH.fetch_add(1, Ordering::AcqRel);
+    }
+}
 
 pub fn review_focus(window: &tauri::WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|handle| handle.0 as isize)

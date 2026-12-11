@@ -130,8 +130,10 @@ pub async fn execute_recorded(
     if let Err(error) = workflow.validate() {
         return Run::input_error(workflow, error);
     }
-    if !input.validate() {
-        return Run::input_error(workflow, "workflowSampleRequired");
+    match super::validate_acquired_input(workflow, workspace, &input) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Run::input_error(workflow, "workflowInputRequired"),
+        Err(_) => return Run::input_error(workflow, "workflowSampleRequired"),
     }
     let modules = match (&workflow.dependencies, prepared) {
         (None, None) => None,
@@ -139,7 +141,9 @@ pub async fn execute_recorded(
             if dependencies.lock.as_ref() == Some(&prepared.lock) =>
         {
             Some(super::module_loader::ModuleSources::new(
-                workflow.scripts.clone(),
+                workflow.program_paths().filter_map(|path| {
+                    workflow.scripts.get(path).map(|source| (path.to_owned(), source.clone()))
+                }).collect(),
                 prepared,
             ))
         }

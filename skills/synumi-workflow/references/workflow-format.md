@@ -1,8 +1,8 @@
 # Synumi workflow format
 
-Author graph version 3 for standalone scripts or version 4 for npm dependencies. The root is `{"version":3,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
+Use version 5 for scripted Input. Older importers use version 3 for standalone programs or version 4 for npm dependencies. The root is `{"version":5,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
 
-Graph version 5 is planned for [scripted Input](scripted-input.md). Use the current versions below for packages intended for the current v0.2.0 importer.
+Use the [scripted Input contract](scripted-input.md) for version 5 entry bindings, asynchronous reads, required modalities, and acquisition diagnostics.
 
 ## Graph and data
 
@@ -17,9 +17,9 @@ Every node declares `id`, `name`, and `type`, with the following fields for its 
 
 | Type | Fields and behavior |
 |---|---|
-| `input` | `source` is `focused_text`, `clipboard`, or `file`. `modalities` is a non-empty array drawn from `text`, `audio`, `image`, and `video`. Focused text falls back to recently copied text and clipboard uses recently copied text. Both text sources require `["text"]`. File uses a local absolute path selected in Synumi and can allow text or media. An individual file yields one available field. Image and video share `vision`. |
+| `input` | Version 5 uses `script`, `sources`, `modalities`, and `requires`. Versions 3 and 4 use `source` and `modalities`. Their legacy `focused_text` falls back to recent clipboard text, `clipboard` reads recent text, and `file` uses a local file selected in Synumi. Image and video share `vision`. |
 | `llm` | `instructions` is the prompt. `modalities` lists the fields the model consumes, using `image` or `video` for the expected vision media. Wire all fields it requests. Check the actual provider and model support before using audio, pictures, or video. Route media to different nodes when their requirements differ. The node emits only `text`. Write its prompt for the shape the next node expects. |
-| `program` | `script` is a relative path such as `scripts/format.js`. The synchronous `run(input, parameters)` returns a dictionary with the fields it produces. Version 3 defines the function in a standalone script. Version 4 exports the function from an ES module and uses static imports for declared packages. |
+| `program` | `script` is a relative path such as `scripts/format.js`. The synchronous `run(input, parameters)` returns a dictionary with the fields it produces. Use a standalone script for workflows without npm dependencies. With npm dependencies, export the function from an ES module and use static imports. |
 | `branch` | `cases` is an ordered array of `{"when":condition,"exit":"name"}`. The first match wins. `default` names a separate exit used when all cases miss. At least one case is required. Branch can send on the data it receives, through explicit wires. |
 | `output` | `action` is `show`, `copy`, `write_back`, or `review`. Every path supplies non-blank `text`. `show` displays it and `copy` writes it to the clipboard. `write_back` requires writable focused input and user confirmation. `review` asks for confirmation and offers copy when the captured input cannot be edited. |
 
@@ -45,6 +45,6 @@ Use ordinary JavaScript for exact calculations, validation, and format changes. 
 
 A `.synumi` file is a ZIP containing one `workflow.json` at its root and the referenced `scripts/<name>.js` files. Keep JavaScript in the files and exclude inline `scripts` and `dependencies` maps, a parent directory, credentials, samples, editor sessions, and local configuration. The limit is 1 MiB for the definition, 64 KiB for each script, and 8 MiB for the archive.
 
-Version 4 adds `dependencies/package.json` and `dependencies/package-lock.json`. Declare exact direct versions. The lockfile uses npm lockfile version 3 and records registry URLs and SHA-512 integrity values for the full dependency tree. An external authoring tool can generate the lock in the dependencies directory with `npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org/`. The share file carries metadata and source. Synumi prepares local package files after import.
+Version 4 requires `dependencies/package.json` and `dependencies/package-lock.json`. Version 5 includes them when program nodes use npm. Declare exact direct versions. The lockfile uses npm lockfile version 3 and records registry URLs and SHA-512 integrity values for the full dependency tree. An external authoring tool can generate the lock in the dependencies directory with `npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org/`. The share file carries metadata and source. Synumi prepares local package files after import.
 
 Use pure JavaScript ES modules from the public npm registry. Give each program a synchronous `export function run(input, parameters)` and use static imports. Choose libraries with an explicit ESM entry, relative JavaScript modules, and portable dependencies. A workflow runs with the versions in its own lockfile. Synumi loads module source from the local cache, while the script accesses files through the workspace APIs above.

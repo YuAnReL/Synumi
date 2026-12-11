@@ -586,7 +586,15 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       if (action === "workflow_history") return [];
       if (action === "workflow_session_close") return null;
     }
-    if (workflowAction && action.startsWith("workflow_")) return workflowAction(action, value);
+    if (workflowAction && action.startsWith("workflow_")) {
+      const reply = await workflowAction(action, value);
+      if (reply !== undefined) return reply;
+    }
+    if (action === "workflow_input_entries") return [
+      { id: "focused_text", revision: "builtin", name: "Focused text", kind: "focused_text" },
+      { id: "clipboard", revision: "builtin", name: "Clipboard", kind: "clipboard" },
+    ];
+    if (action === "workflow_input_diagnostic") return null;
     if (action === "language_set") {
       if (value === "zh-CN") throw "Could not save your preferences.";
       general.ui_language = value;
@@ -1169,6 +1177,32 @@ test("custom polish style requires a description and keeps it when switching to 
   const { parameters } = requests.find(({ action }) => action === "workflow_freeze").value.workflow;
   assert.equal(parameters.style.value, "friendly");
   assert.equal(parameters.custom_style.value, description);
+});
+
+test("scripted Input binds entries and displays missing modalities with their conditions", async () => {
+  const failure = {
+    status: "no_match", missingModalities: ["text"], failedChecks: [
+      { source: "clipboard", modality: "text", condition: "Recent copy", reason: "The copy was 28 seconds ago." },
+    ],
+  };
+  const { byId, requests, settle, emit } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_input_diagnostic") return { request_id: 7, revision: "test", result: failure };
+    if (action === "workflow_input_probe") return { result: failure, preview: null };
+  });
+  assert.equal(byId("workflow-input-options").hidden, true);
+  assert.equal(byId("workflow-scripted-input").hidden, false);
+  const rows = byId("workflow-entry-bindings").children;
+  assert.deepEqual(Array.from(rows, (row) => row.children[1].value), ["focused_text", "clipboard"]);
+  const listText = (node) => [node.textContent, ...(node.children ?? []).map(listText)].filter(Boolean).join(" ");
+  assert.match(listText(byId("workflow-input-last-result")), /Text.*Recent copy.*28 seconds/);
+  byId("workflow-input-probe").dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(listText(byId("workflow-input-probe-result")), /Input did not match/);
+  assert.deepEqual({ ...requests.find(({ action }) => action === "workflow_input_probe").value.entry_bindings },
+    { focused: "focused_text", clipboard: "clipboard" });
+  await emit("workflow-input-diagnostic", "78469c4e-9346-4b89-a614-76c1f5a421b7");
+  await settle();
+  assert.equal(requests.filter(({ action }) => action === "workflow_input_diagnostic").length, 2);
 });
 
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {

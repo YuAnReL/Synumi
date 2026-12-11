@@ -11,6 +11,7 @@ const SAMPLE: Duration = Duration::from_millis(150);
 pub struct ReadSource {
     pressed_at: Instant,
     version: isize,
+    copy_age: Option<u64>,
 }
 
 #[derive(Default)]
@@ -39,13 +40,16 @@ impl Recent {
     }
 
     fn eligible(&self, source: ReadSource) -> bool {
-        source.version >= 0
-            && self.ignored != Some(source.version)
-            && self.last.is_some_and(|last| last.version == source.version)
-            && self
-                .earliest
-                .and_then(|earliest| source.pressed_at.checked_duration_since(earliest))
-                .is_some_and(|age| age <= FRESH)
+        self.age(source).is_some_and(|age| age <= FRESH)
+    }
+
+    fn age(&self, source: ReadSource) -> Option<Duration> {
+        if source.version < 0 || self.ignored == Some(source.version)
+            || self.last.is_none_or(|last| last.version != source.version)
+        {
+            return None;
+        }
+        source.pressed_at.checked_duration_since(self.earliest?)
     }
 }
 
@@ -58,15 +62,19 @@ static RECENT: Mutex<Recent> = Mutex::new(Recent {
 impl ReadSource {
     pub fn at_shortcut() -> Self {
         let version = system::pasteboard_version();
-        let source = Self {
+        let mut source = Self {
             pressed_at: Instant::now(),
             version,
+            copy_age: None,
         };
         if let Ok(mut recent) = RECENT.lock() {
             recent.observe(source);
+            source.copy_age = recent.age(source).map(|age| age.as_millis() as u64);
         }
         source
     }
+
+    pub fn copy_age(self) -> Option<u64> { self.copy_age }
 }
 
 pub struct Listener(tauri::async_runtime::JoinHandle<()>);
@@ -92,6 +100,7 @@ pub enum ReadError {
     Unavailable,
     NoText,
     TooLarge,
+    Changed,
 }
 
 pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
@@ -102,16 +111,37 @@ pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
     {
         return Err(ReadError::NoText);
     }
+    read_current_text(source)
+}
+
+pub fn read_current_text(source: ReadSource) -> Result<String, ReadError> {
+    if source.version < 0 || system::pasteboard_version() != source.version {
+        return Err(ReadError::Changed);
+    }
     let text =
         system::pasteboard_read(source.version, MAX_DRAFT_BYTES).map_err(|code| match code {
             3 => ReadError::NoText,
             4 => ReadError::TooLarge,
+            _ if system::pasteboard_version() != source.version => ReadError::Changed,
             _ => ReadError::Unavailable,
         })?;
     if text.trim().is_empty() || text.contains('\0') {
         return Err(ReadError::NoText);
     }
     Ok(text)
+}
+
+pub fn read_image(source: ReadSource, limit: usize) -> Result<Option<Vec<u8>>, ReadError> {
+    if source.version < 0 || system::pasteboard_version() != source.version {
+        return Err(ReadError::Changed);
+    }
+    match system::pasteboard_read_image(source.version, limit) {
+        Ok(image) => Ok(Some(image)),
+        Err(3) => Ok(None),
+        Err(4) => Err(ReadError::TooLarge),
+        Err(_) if system::pasteboard_version() != source.version => Err(ReadError::Changed),
+        Err(_) => Err(ReadError::Unavailable),
+    }
 }
 
 pub(crate) fn ignore_version(version: isize) {
@@ -134,6 +164,7 @@ mod tests {
         let source = |version, seconds| ReadSource {
             version,
             pressed_at: now + Duration::from_secs(seconds),
+            copy_age: None,
         };
         let mut recent = Recent::default();
         recent.observe(source(2, 0));

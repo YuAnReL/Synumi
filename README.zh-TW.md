@@ -66,7 +66,9 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 也可以把 Synumi 工作流程 Skill 交給其他 Agent，讓它產生 `.synumi` 檔案，再從 **Dashboard → 工作流程 → 匯入** 開啟。 [Synumi 工作流程 Skill](skills/synumi-workflow/SKILL.md)
 
-含 npm 相依套件的版本 4 工作流程匯入後，先選擇 **準備相依套件** 再試跑。Synumi 依照鎖定檔取得相容的 JavaScript ES 模組，儲存到本機快取，再用 QuickJS 執行。 [使用 npm 相依套件的統計範例](skills/synumi-workflow/assets/statistics/workflow.json)
+在 **Dashboard → 工作流程 → 資料入口** 管理可重用的來源。工作流程的 Input 指令碼決定讀取哪些入口。快速鍵未啟動工作流程時，可以在 **輸入設定 → 取得診斷** 查看缺少的模態和未符合的條件。
+
+含 npm 相依套件的工作流程匯入後，先選擇 **準備相依套件** 再試跑。Synumi 依照鎖定檔取得相容的 JavaScript ES 模組，儲存到本機快取，再用 QuickJS 執行。 [使用 npm 相依套件的統計範例](skills/synumi-workflow/assets/statistics/workflow.json)
 
 在 **潤飾風格** 中選擇 **公司級別友善**，然後點選 **固化工作流程**。這個風格會淡化抱怨和指責，用積極、主動的方式表達回饋，同時保留實際問題、請求和截止時間。
 

@@ -44,7 +44,7 @@ pub fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     super::workspace::read_limited(file, limit)
 }
 
-fn media_type(bytes: &[u8]) -> Option<(Modality, &'static str, &'static str)> {
+pub(super) fn media_type(bytes: &[u8]) -> Option<(Modality, &'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some((Modality::Image, "image/png", "png"))
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -153,6 +153,63 @@ pub fn file(workspace: &Path, path: &Path, allowed: &[Modality]) -> Result<Data,
         }
     }
     Err("workflowInvalidMedia")
+}
+
+pub fn acquire_file(
+    workspace: &Path,
+    path: &Path,
+    modality: Modality,
+) -> Result<super::InputRead, super::InputFault> {
+    let bytes = match read_bounded(path, MAX_MEDIA) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(super::InputRead::Unavailable(super::InputMiss::FileMissing));
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return Err(super::InputFault::PermissionDenied);
+        }
+        Err(_) => return Err(super::InputFault::ReadFailed),
+    };
+    acquire_bytes(workspace, bytes, modality)
+}
+
+pub fn acquire_bytes(
+    workspace: &Path,
+    bytes: Vec<u8>,
+    modality: Modality,
+) -> Result<super::InputRead, super::InputFault> {
+    use super::{InputFault, InputMiss, InputRead};
+    if bytes.is_empty() {
+        return Ok(InputRead::Unavailable(InputMiss::Empty));
+    }
+    if bytes.len() > MAX_MEDIA {
+        return Err(InputFault::ReadFailed);
+    }
+    if let Some((kind, _, extension)) = media_type(&bytes) {
+        if kind != modality {
+            return Ok(InputRead::Unavailable(InputMiss::FormatMissing));
+        }
+        let filename = format!("input-{}.{extension}", uuid::Uuid::new_v4());
+        fs::write(workspace.join(&filename), bytes).map_err(|_| InputFault::ReadFailed)?;
+        let value = Some(Media { path: filename });
+        return Ok(InputRead::Found(if kind == Modality::Audio {
+            Data { audio: value, ..Data::default() }
+        } else {
+            Data { vision: value, ..Data::default() }
+        }));
+    }
+    if modality == Modality::Text && bytes.len() <= MAX_TEXT {
+        if let Ok(text) = String::from_utf8(bytes) {
+            if !text.contains('\0') {
+                return Ok(if text.trim().is_empty() {
+                    InputRead::Unavailable(InputMiss::Empty)
+                } else {
+                    InputRead::Found(Data::text(text))
+                });
+            }
+        }
+    }
+    Ok(InputRead::Unavailable(InputMiss::FormatMissing))
 }
 
 pub fn capabilities(settings: &Settings, verified: &[Modality]) -> Vec<Modality> {

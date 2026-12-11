@@ -10,10 +10,13 @@ use crate::{
     output,
     review::{Gate, Phase},
     settings::{self, Settings},
-    workflows::{FormalRun, SavedWorkflow, Workflows},
+    workflows::{acquisition, FormalRun, SavedWorkflow, Workflows},
 };
 use serde_json::{json, Value};
-use synumi_refinement::modules::workflow::{self, Data, Input as WorkflowInput, Output as WorkflowOutput, Run};
+use synumi_refinement::modules::workflow::{
+    self, Data, Input as WorkflowInput, InputDiagnostic, InputFault, InputMiss, InputOutcome,
+    InputRead, Output as WorkflowOutput, Run,
+};
 use std::{
     cell::Cell,
     future::{pending, Future},
@@ -142,11 +145,14 @@ impl Review {
 struct Host {
     review: Mutex<Review>,
     origin_epoch: AtomicU64,
+    input_attempt: AtomicU64,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     module_host: Result<ModuleHost, Failure>,
     workflows: Result<Workflows, &'static str>,
     clipboard_listener: Option<clipboard::Listener>,
+    #[cfg(windows)]
+    focus_listener: Option<desktop::FocusListener>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -731,18 +737,33 @@ async fn run_shortcut(
         };
         draft
     };
-    if !live(app, id, original)
-        || !host.review.lock().unwrap().capture(id, draft.clone(), Instant::now())
-    {
-        return Ok(());
-    }
-    refresh(app);
     let input = match item.workflow.input() {
         Some((WorkflowInput::File, allowed)) => item.source.as_deref()
             .ok_or("workflowFileSourceRequired")
             .and_then(|path| workflow::file_input(&record.workspace, std::path::Path::new(path), allowed)),
         _ => Ok(Data::text(draft.text().to_owned())),
     };
+    run_workflow_input(app, id, original, item, record, draft, input).await
+}
+
+async fn run_workflow_input(
+    app: &AppHandle,
+    id: u64,
+    original: isize,
+    item: &SavedWorkflow,
+    record: &mut FormalRun<'_>,
+    draft: Draft,
+    input: Result<Data, &'static str>,
+) -> Result<(), Failure> {
+    let host = app.state::<Host>();
+    let module_host = host.module_host.as_ref().map_err(|error| *error)?;
+    let text_input = &module_host.input;
+    if !live(app, id, original)
+        || !host.review.lock().unwrap().capture(id, draft.clone(), Instant::now())
+    {
+        return Ok(());
+    }
+    refresh(app);
     let processing = async {
         match input {
             Ok(input) => module_host.run_workflow(
@@ -768,7 +789,7 @@ async fn run_shortcut(
         record.delivered(match result { Ok(true) => "executed", Ok(false) => "cancelled", Err(_) => "failed" });
         return result.map(|_| ());
     }
-    if action == Some(WorkflowOutput::WriteBack)
+    if action == Some(WorkflowOutput::WriteBack) && item.workflow.scripted_input().is_none()
         && draft.input().is_none_or(|snapshot| snapshot.copy_only)
     {
         return Err(Failure::Verify);
@@ -810,6 +831,28 @@ async fn run_shortcut(
         record.delivered(status);
     }
     Ok(())
+}
+
+pub(crate) async fn capture_workflow_focus(
+    app: &AppHandle, original: isize, selected_only: bool,
+) -> Result<(InputRead, Option<Snapshot>), InputFault> {
+    if original == 0 || app.get_webview_window(settings::WINDOW)
+        .and_then(|window| desktop::review_focus(&window)) == Some(original)
+    {
+        return Ok((InputRead::Unavailable(InputMiss::Unreadable), None));
+    }
+    #[cfg(target_os = "macos")]
+    if !crate::platform_input::system::accessibility_trusted() {
+        return Err(InputFault::PermissionDenied);
+    }
+    let host = app.state::<Host>();
+    let module = host.module_host.as_ref().map_err(|_| InputFault::ReadFailed)?;
+    match module.input.capture_range(original, selected_only).await {
+        Ok(Some(snapshot)) => Ok((InputRead::Found(Data::text(snapshot.text.clone())), Some(snapshot))),
+        Ok(None) => Ok((InputRead::Unavailable(InputMiss::Empty), None)),
+        Err(Failure::Capture) => Ok((InputRead::Unavailable(InputMiss::Unreadable), None)),
+        Err(_) => Err(InputFault::ReadFailed),
+    }
 }
 
 pub(crate) fn copy_workflow_sample(app: &AppHandle, text: &str) -> bool {
@@ -857,15 +900,39 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
         return;
     }
     let clipboard_source = ReadSource::at_shortcut();
+    let state = app.state::<Host>();
+    if guide_focused && matches!(state.review.lock().unwrap().notice, Notice::Welcome { .. }) {
+        return;
+    }
+    let attempt = state.input_attempt.fetch_add(1, Ordering::AcqRel) + 1;
+    if workflow.workflow.scripted_input().is_some() {
+        if state.review.lock().unwrap().gate.job().is_none() {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                scripted_shortcut(&app, &workflow, attempt, epoch, original, clipboard_source).await;
+            });
+        }
+        return;
+    }
+    let Some(id) = start_review(app, &workflow, epoch) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<Host>();
+        let Some(mut record) = state.workflows.as_ref().ok().and_then(|store| store.start(&workflow).ok()) else {
+            cancel(&app, Some(id), Notice::Problem(Failure::Setup));
+            return;
+        };
+        if let Err(error) = run_shortcut(&app, id, original, clipboard_source, &workflow, &mut record).await {
+            finish_shortcut_error(&app, id, original, error, &workflow, &mut record);
+        }
+    });
+}
+
+fn start_review(app: &AppHandle, workflow: &SavedWorkflow, epoch: u64) -> Option<u64> {
     let (id, had_notice) = {
         let host = app.state::<Host>();
         let mut review = host.review.lock().unwrap();
-        if guide_focused && matches!(review.notice, Notice::Welcome { .. }) {
-            return;
-        }
-        let Some(id) = review.gate.start() else {
-            return;
-        };
+        let id = review.gate.start()?;
         review.display_only = !matches!(workflow.workflow.output(), Some(WorkflowOutput::WriteBack | WorkflowOutput::Review));
         host.origin_epoch.store(epoch, Ordering::Release);
         let had_notice = !matches!(review.notice, Notice::Hidden);
@@ -875,30 +942,83 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
     if had_notice {
         refresh(app);
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let state = app.state::<Host>();
-        let Some(mut record) = state.workflows.as_ref().ok().and_then(|store| store.start(&workflow).ok()) else {
-            cancel(&app, Some(id), Notice::Problem(Failure::Setup));
-            return;
-        };
-        if let Err(error) = run_shortcut(&app, id, original, clipboard_source, &workflow, &mut record).await {
-            record.failed(&workflow.workflow, error.message_key());
-            let notice = {
-                let host = app.state::<Host>();
-                let review = host.review.lock().unwrap();
-                let draft = review.gate.job().filter(|job| job.id == id)
-                    .and_then(|job| job.snapshot.as_ref());
-                match draft {
-                    Some(Draft::Clipboard { origin: original, .. }) => Notice::DraftProblem {
-                        id, error, original: *original, bounds: None,
-                    },
-                    _ => Notice::for_failure(id, error, original, draft.and_then(Draft::input)),
-                }
-            };
-            cancel(&app, Some(id), notice);
+    Some(id)
+}
+
+async fn scripted_shortcut(
+    app: &AppHandle,
+    item: &SavedWorkflow,
+    attempt: u64,
+    epoch: u64,
+    original: isize,
+    clipboard: ReadSource,
+) {
+    let host = app.state::<Host>();
+    let Ok(store) = &host.workflows else { return };
+    let current = || host.input_attempt.load(Ordering::Acquire) == attempt
+        && desktop::focus_epoch() == epoch && desktop::foreground() == original;
+    if !current() {
+        return;
+    }
+    let Ok(workspace) = store.capture_workspace() else {
+        store.input_diagnostic(item, attempt, InputDiagnostic::Error { code: InputFault::ReadFailed });
+        let _ = app.emit_to(settings::WINDOW, "workflow-input-diagnostic", &item.id);
+        return;
+    };
+    let (outcome, draft) = {
+        let collect = acquisition::collect(app, original, clipboard, &item.workflow, item.input_bindings.clone(), workspace.clone());
+        tokio::pin!(collect);
+        loop {
+            tokio::select! {
+                result = &mut collect => break result,
+                _ = tokio::time::sleep(POLL) => if !current() { return },
+            }
         }
-    });
+    };
+    if !current() {
+        return;
+    }
+    let (InputOutcome::Ready { data, .. }, Some(draft)) = (&outcome, draft) else {
+        store.input_diagnostic(item, attempt, outcome.diagnostic());
+        let _ = app.emit_to(settings::WINDOW, "workflow-input-diagnostic", &item.id);
+        return;
+    };
+    let Some(id) = start_review(app, item, epoch) else { return };
+    if !current() {
+        cancel(app, Some(id), Notice::Hidden);
+        return;
+    }
+    let Ok(mut record) = store.start_with_workspace(item, Some(workspace.path())) else {
+        store.input_diagnostic(item, attempt, InputDiagnostic::Error { code: InputFault::ReadFailed });
+        let _ = app.emit_to(settings::WINDOW, "workflow-input-diagnostic", &item.id);
+        cancel(app, Some(id), Notice::Hidden);
+        return;
+    };
+    store.input_diagnostic(item, attempt, InputDiagnostic::Ready);
+    let _ = app.emit_to(settings::WINDOW, "workflow-input-diagnostic", &item.id);
+    if let Err(error) = run_workflow_input(app, id, original, item, &mut record, draft, Ok(data.clone())).await {
+        finish_shortcut_error(app, id, original, error, item, &mut record);
+    }
+}
+
+fn finish_shortcut_error(
+    app: &AppHandle, id: u64, original: isize, error: Failure,
+    workflow: &SavedWorkflow, record: &mut FormalRun<'_>,
+) {
+    record.failed(&workflow.workflow, error.message_key());
+    let notice = {
+        let host = app.state::<Host>();
+        let review = host.review.lock().unwrap();
+        let draft = review.gate.job().filter(|job| job.id == id)
+            .and_then(|job| job.snapshot.as_ref());
+        match draft {
+            Some(Draft::Clipboard { origin: original, .. }) => Notice::DraftProblem {
+                id, error, original: *original, bounds: None,
+            },
+            _ => Notice::for_failure(id, error, original, draft.and_then(Draft::input)),
+        }
+    };
+    cancel(app, Some(id), notice);
 }
 
 fn welcome(app: &AppHandle, first_launch: bool) {
@@ -1175,11 +1295,14 @@ pub fn run() {
             app.manage(Host {
                 review: Mutex::new(Review::new()),
                 origin_epoch: AtomicU64::new(0),
+                input_attempt: AtomicU64::new(0),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
                 workflows: Workflows::load(&directory, default_shortcut, refinement),
                 module_host: ModuleHost::new(directory, legacy),
                 clipboard_listener: clipboard::Listener::start(),
+                #[cfg(windows)]
+                focus_listener: desktop::FocusListener::start(),
             });
             app.manage(settings);
             let icon = tauri::image::Image::from_bytes(include_bytes!("../../renderer/synumi.png"))?;
@@ -1253,6 +1376,10 @@ pub fn run() {
                 api.prevent_exit();
             } else if matches!(event, RunEvent::Exit) {
                 if let Some(listener) = &app.state::<Host>().clipboard_listener {
+                    listener.stop();
+                }
+                #[cfg(windows)]
+                if let Some(listener) = &app.state::<Host>().focus_listener {
                     listener.stop();
                 }
             }

@@ -1,6 +1,6 @@
 # Scripted Input
 
-This is the planned graph version 5 contract. Draft against it when designing scripted Input. Create an importable version 5 package once both the target app and the packaging helper support version 5.
+Scripted Input uses graph version 5. Check version support before delivering a package to an older Synumi build.
 
 ## Author the node
 

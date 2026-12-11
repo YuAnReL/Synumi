@@ -1,6 +1,6 @@
 # 可编程工作流 Input 设计
 
-方案待实现。当前 v0.2.0 在 Input 节点保存 `source` 和 `modalities`，桌面宿主据此选择焦点文本、近期剪贴板或文件。新方案让同一个数据入口可以被多个工作流复用，并由工作流 Agent 编写 Input 脚本决定本次快捷键是否有足够的输入来运行。 [开发文档](2026-12-11-workflow-input-development.md) · [Agent 编写契约](../skills/synumi-workflow/references/scripted-input.md)
+工作流可复用同一个本机数据入口。工作流 Agent 编写 Input 脚本，决定本次快捷键能否获取启动所需的数据。版本 3 和 4 的固定来源继续兼容。 [开发计划](2026-12-11-workflow-input-development.md) · [实现与验收](2026-12-11-workflow-input-implementation.md) · [Agent 编写契约](../skills/synumi-workflow/references/scripted-input.md)
 
 ## 数据入口和 Input 脚本
 
@@ -17,7 +17,7 @@ Dashboard 提供「数据入口」管理和单个入口的试获取。点开工�
 
 ## 模态与启动条件
 
-拟在版本 5 的 Input 中增加 `script`、`sources` 和 `requires`。`sources` 把脚本别名映射到入口类型。`modalities` 是允许的输出，`requires` 是每次启动都必须具备的模态。`requires` 中的条件全部满足才可启动。任选一种的规则由 Agent 写在脚本里，宿主仍要求成功结果至少包含一项有效数据。
+版本 5 的 Input 包含 `script`、`sources` 和 `requires`。`sources` 把脚本别名映射到入口类型。`modalities` 是允许的输出，`requires` 是每次启动都必须具备的模态。`requires` 中的条件全部满足才可启动。任选一种的规则由 Agent 写在脚本里，宿主仍要求成功结果至少包含一项有效数据。
 
 图片工作流可以声明 `modalities: ["image", "text"]` 与 `requires: ["image"]`。图片必需，文字可选。运行数据继续使用 `text`、`audio` 和 `vision` 字段。同一个 `vision` 字段承载一张图片或一段视频，宿主根据实际内容校验类型。空白文本按缺失处理，传给下游的有效文本保留原样。 [现有图和数据定义](../backend/src/modules/workflow/definition.rs)
 
@@ -53,6 +53,8 @@ Agent 写每项条件和可读说明，脚本结合当次读到的状态返回�
 ```
 
 「获取诊断」显示最近一次快捷键尝试，以及用户主动发起的试获取结果。按模态列出缺失项，每项展示入口、条件和实际情况。权限和脚本故障显示对应错误及可操作的入口。诊断保留在本机当前会话内，普通诊断只保留摘要。试获取的内容预览随编辑会话释放，正式运行沿用现有的历史输入快照。 [工作流测试与复测设计](v0.2.0-workflow-testing-design.md)
+
+Input 脚本运行在 Rust 宿主内嵌的 QuickJS 中。脚本返回 JavaScript 对象，宿主校验后在内存中保存诊断。Dashboard 通过 Tauri IPC 接收事件和查询响应，消息使用 JSON 序列化。上面的 JSON 展示消息结构，诊断无须创建中转文件。
 
 ## 本机绑定、导入和写回
 

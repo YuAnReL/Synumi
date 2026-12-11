@@ -14,7 +14,7 @@ Put the cursor in a supported text input or select text, then press **Ctrl+Alt+R
 
 Drag the grip at the top center of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
 
-The shortcut reads the focused input first. If Synumi cannot read the input, it looks for clipboard text copied in the 15 seconds before the keypress. If no such text is available, it prompts you to copy text and press the shortcut again. The shortcut stays quiet when it verifies that the focused input has no text to refine. Notices close after about four seconds or when you switch away.
+The Polish text shortcut reads the focused input first. If Synumi cannot read the input, it looks for clipboard text copied in the 15 seconds before the keypress. With scripted Input, a shortcut press without usable input ends quietly. Open **Input configuration → Acquisition diagnostics** to see the last attempt.
 
 In an app whose focused input cannot be read, copy a draft and press the refinement shortcut within 15 seconds. The shortcut sends that text to the configured provider and streams the suggestion. When the suggestion is ready, edit it if needed, then press **Enter** or choose **Copy suggestion**. The card closes after a successful copy so you can paste the suggestion in the original app. **Esc** or switching apps also closes the card.
 
@@ -58,13 +58,13 @@ To preview the guide every time you open Synumi, add `--debug-guide` to a Window
 
 ## Workflows
 
-Open **Dashboard → Workflows** and select **+**. Choose the sources and modalities under **Configuration and tests → Input configuration**, then describe the workflow in the message box. A file source uses an absolute path on this device. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript. Drag the canvas to pan and use the zoom buttons to adjust the view. Collapse **Configuration and tests** to give the canvas more room.
+Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes an Input script and declares its entry aliases and required modalities. Create or edit reusable sources in **Data entries**. Use **Input configuration** to bind aliases to entries on this device. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
 
-Use **Test draft** with text or media samples, or with the configured file source. Tests run scripts and model steps, and can write temporary files inside the run workspace. Enable real actions in the test to send script network requests, copy results, or write outside the run workspace. Testing write-back shows a preview. A frozen write-back workflow uses the normal review and confirmation flow on the original input.
+Use **Test acquisition** to try the bound sources and inspect what matched. For focused text, switch to the source app within three seconds. Use **Test draft** to exercise the downstream logic with saved text or media, including historical inputs. Test runs can write temporary files inside their workspace. Enable real actions to allow script network requests and clipboard delivery. Testing write-back shows a preview. A frozen workflow only offers Apply for a verified original focus capture.
 
 Choose a shortcut and select **Freeze workflow**. The workflow inherits the global model configuration by default. To pin another configuration, save it in Model provider, then save a named copy from the workflow editor. Reopen a workflow to view its recent runs, inspect node results and intermediate files, and attach a selected report to an Agent message. Synumi keeps the ten most recent formal runs, including their temporary workspaces, per workflow.
 
-Export packages contain the workflow definition and its JavaScript files. Import opens a new draft. Choose local model settings, a file source if needed, and a shortcut before freezing the imported workflow.
+Export packages contain the workflow definition, entry requirements, and JavaScript files. Import opens a new draft. Choose local entries, model settings, and a shortcut before freezing it. Version 3 and 4 workflows continue to use their existing source setting.
 
 ## Build and package
 
@@ -110,6 +110,6 @@ Use `node --test frontend/test/bridge.test.cjs frontend/test/tray.test.cjs` to t
 
 The Rust host tests cover range selection, verified checkpoints and the review gate. The native connector tests exercise copy-only rejection and verify that a native Edit control preserves surrounding text and undo during range replacement.
 
-For clipboard review, run the mock provider and copy `I has a question.`. Press the shortcut in a supported text field with a different draft and verify that the field's draft is used. Cancel the review, focus an unsupported input and press the shortcut within 15 seconds of copying. Check that the card streams `I have a question.` and offers **Copy suggestion**. After 15 seconds, the same unsupported input should prompt you to copy text again. Open **How to refine** from the tray to check the cursor, selection, and clipboard instructions.
+For clipboard review, run the mock provider and copy `I has a question.`. Press the shortcut in a supported text field with a different draft and verify that the field's draft is used. Cancel the review, focus an unsupported input and press the shortcut within 15 seconds of copying. Check that the card streams `I have a question.` and offers **Copy suggestion**. After 15 seconds, the scripted Polish text workflow should end quietly in the same unsupported input. Check **Acquisition diagnostics** for the unmet clipboard condition. Open **How to refine** from the tray to check the cursor, selection, and clipboard instructions.
 
 Run `frontend/test/first-launch.ps1` in PowerShell 7 with `-Executable` set to the portable executable and `-TestDirectory` set to an existing scratch directory. The test uses an isolated profile to check normal, debug, second-instance, Dashboard, and Windows sign-in launches.

@@ -176,11 +176,14 @@ pub fn read_directory(directory: &Path) -> Result<Workflow, &'static str> {
         .map_err(|_| "workflowReadFailed")?;
     let mut workflow = Workflow::read_definition(&definition)?;
     workflow.validate_graph()?;
-    if workflow.version == super::DEPENDENCY_VERSION {
-        let manifest = super::read_workspace_file(directory, MANIFEST_FILE, MANIFEST_LIMIT)
-            .map_err(|_| "workflowDependenciesInvalid")?;
-        let lock = super::read_workspace_file(directory, LOCK_FILE, LOCK_LIMIT)
-            .map_err(|_| "workflowDependenciesInvalid")?;
+    let read_dependency = |name, limit| {
+        super::read_workspace_file(directory, name, limit).map_err(|_| "workflowDependenciesInvalid")
+    };
+    if workflow.version == super::DEPENDENCY_VERSION
+        || (workflow.version == super::SCRIPTED_INPUT_VERSION && directory.join("dependencies").exists())
+    {
+        let manifest = read_dependency(MANIFEST_FILE, MANIFEST_LIMIT)?;
+        let lock = read_dependency(LOCK_FILE, LOCK_LIMIT)?;
         workflow.dependencies = Some(read_dependencies(&manifest, &lock)?);
     }
     let paths = workflow

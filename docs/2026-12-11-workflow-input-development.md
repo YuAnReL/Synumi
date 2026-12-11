@@ -1,6 +1,6 @@
 # 可编程工作流 Input 开发计划
 
-方案待实现。本轮交付设计、开发计划和 Skill 契约。后续实现从入口预检到正式运行的完整路径，以「15 秒内复制的图片优先，固定文件回退」贯穿验证。 [产品设计](2026-12-11-workflow-input-design.md) · [Agent 编写契约与示例](../skills/synumi-workflow/references/scripted-input.md)
+四个里程碑覆盖入口预检、正式运行、诊断和 Agent 编写。以「15 秒内复制的图片优先，固定文件回退」贯穿验证。 [产品设计](2026-12-11-workflow-input-design.md) · [实现与验收](2026-12-11-workflow-input-implementation.md) · [Agent 编写契约与示例](../skills/synumi-workflow/references/scripted-input.md)
 
 ## 1. 定义、版本与导入导出
 
@@ -19,7 +19,7 @@
 ## 3. Dashboard、试获取与诊断接收
 
 - 在 Dashboard 提供可复用入口的列表和配置。工作流的 Input 节点详情展示绑定、脚本、必需模态和「获取诊断」，试获取调用同一套入口预检。试获取结果中的内容预览随编辑会话释放。
-- 在宿主增加诊断接收和读取接口，返回来源（快捷键或试获取）、工作流修订、结果、缺失模态、逐条件说明及宿主错误码。快捷键的最新诊断按工作流保存在内存中，试获取按编辑会话返回。过时请求的结果不能覆盖较新触发的诊断。界面按模态展示条件，通用条件单独显示，渲染使用文本字段。
+- 在宿主增加诊断接收和读取接口，返回来源（快捷键或试获取）、工作流修订、结果、缺失模态、逐条件说明及宿主错误码。快捷键的最新诊断按工作流保存在内存中，试获取按编辑会话返回。通过 Tauri IPC 传递 JSON 序列化的消息，无须创建中转文件。过时请求的结果不能覆盖较新触发的诊断。界面按模态展示条件，通用条件单独显示，渲染使用文本字段。
 - 正式运行和已有复测使用现有报告。已有测试用例和历史复测直接提供保存的输入快照并通过模态校验，避免重新读取用户当下的剪贴板或文件。Input 脚本本身可用模拟入口和触发上下文测试。 [Dashboard](../frontend/renderer/settings.html) · [工作流编辑](../frontend/renderer/workflows.js) · [历史复测](../frontend/src-tauri/src/workflows/records.rs)
 
 ## 4. Agent、Skill 和迁移
@@ -42,4 +42,4 @@
 
 实现阶段从仓库根目录运行 `cargo test --manifest-path backend/Cargo.toml`、`cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml` 和 `node --test frontend/test/bridge.test.cjs frontend/test/tray.test.cjs frontend/test/workflow-graph.test.mjs`。执行锁定依赖的 Windows Cargo 检查和嵌入式 WebView2 验证。连接器改动还需运行对应平台的连接器测试。Windows 与 macOS 实机验证快捷键、剪贴板图片、系统权限和原编辑器写回，模型请求使用本地模拟服务。 [Windows 验证指南](../frontend/README.md#build-and-package) · [macOS 验证指南](../frontend/README.macos.md#build-and-package)
 
-本轮已检查文档相对链接和 JSON 示例，用模拟入口运行脚本的七种场景，并通过 Skill 校验及版本 3、4 示例打包。应用运行行为留待实现后验收。
+实际执行的检查和待补验收记录在 [实现与验收](2026-12-11-workflow-input-implementation.md)。

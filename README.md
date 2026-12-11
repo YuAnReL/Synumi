@@ -66,7 +66,9 @@ In the workflow editor, use the same message box to describe a new workflow, req
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
-For version 4 workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
+Manage reusable sources under **Dashboard → Workflows → Data entries**. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
+
+For workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
 
 Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 

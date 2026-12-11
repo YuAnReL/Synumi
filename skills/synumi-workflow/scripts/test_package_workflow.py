@@ -1,0 +1,69 @@
+import io
+import json
+import shutil
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from package_workflow import create_package
+
+
+class ScriptedInputPackageTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/input.js").write_text(
+            "async function run(input) { return {status:'ready',data:(await input.read('source')).data}; }",
+            encoding="utf-8",
+        )
+        self.definition = {
+            "version": 5,
+            "name": "Image input",
+            "nodes": [
+                {
+                    "id": "input", "type": "input", "name": "Image",
+                    "script": "scripts/input.js", "sources": {"source": "file"},
+                    "modalities": ["image"], "requires": ["image"],
+                },
+                {"id": "format", "type": "program", "name": "Format", "script": "scripts/format.js"},
+                {"id": "output", "type": "output", "name": "Output", "action": "show"},
+            ],
+            "routes": [{"from": "input", "to": "format"}, {"from": "format", "to": "output"}],
+            "wires": [
+                {"from": "input", "to": "format", "field": "vision"},
+                {"from": "format", "to": "output", "field": "text"},
+            ],
+        }
+        (self.root / "scripts/format.js").write_text(
+            "function run(input) { return {text: input.vision.path}; }", encoding="utf-8",
+        )
+
+    def package(self):
+        (self.root / "workflow.json").write_text(json.dumps(self.definition), encoding="utf-8")
+        with zipfile.ZipFile(io.BytesIO(create_package(self.root))) as archive:
+            return set(archive.namelist())
+
+    def test_packs_scripted_input_and_ignores_local_bindings(self):
+        (self.root / "input-entries.json").write_text('{"local_file":"/tmp/example.png"}', encoding="utf-8")
+        self.assertEqual(self.package(), {"workflow.json", "scripts/input.js", "scripts/format.js"})
+
+    def test_packs_scripted_input_with_locked_program_dependencies(self):
+        assets = Path(__file__).resolve().parents[1] / "assets" / "statistics"
+        shutil.copytree(assets / "dependencies", self.root / "dependencies")
+        self.assertIn("dependencies/package-lock.json", self.package())
+
+    def test_rejects_nonportable_bindings_and_missing_script(self):
+        self.definition["nodes"][0]["sources"]["source"] = {"path": "/tmp/example.png"}
+        with self.assertRaisesRegex(ValueError, "entry aliases and types"):
+            self.package()
+        self.definition["nodes"][0]["sources"]["source"] = "file"
+        (self.root / "scripts/input.js").unlink()
+        with self.assertRaisesRegex(ValueError, "input.js must be a file"):
+            self.package()
+
+
+if __name__ == "__main__":
+    unittest.main()

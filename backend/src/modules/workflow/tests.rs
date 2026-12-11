@@ -42,6 +42,167 @@ fn branch_workflow() -> Workflow {
     })).unwrap()
 }
 
+fn scripted_workflow() -> serde_json::Value {
+    let mut definition = serde_json::to_value(branch_workflow()).unwrap();
+    definition["version"] = json!(SCRIPTED_INPUT_VERSION);
+    definition["nodes"][0] = json!({
+        "id":"source", "name":"Input", "type":"input",
+        "script":"scripts/input.js", "sources":{"clipboard":"clipboard", "file":"file"},
+        "modalities":["image","text"], "requires":["image"]
+    });
+    definition["scripts"]["scripts/input.js"] = json!("async function run(input) { return input.read('clipboard', 'image'); }");
+    definition
+}
+
+#[test]
+fn scripted_input_round_trips_in_packages_and_frozen_definitions() {
+    let workflow: Workflow = serde_json::from_value(scripted_workflow()).unwrap();
+    let check = |workflow: Workflow| {
+        let (input, allowed) = workflow.scripted_input().unwrap();
+        assert_eq!(input.requires, [Modality::Image]);
+        assert_eq!(allowed, [Modality::Image, Modality::Text]);
+        assert_eq!(input.sources["file"], Input::File);
+        assert!(workflow.scripts.contains_key(&input.script));
+    };
+    check(bundle::import(&bundle::export(&workflow).unwrap()).unwrap());
+    let workspace = Workspace::new();
+    let definition = workspace.0.join("revision");
+    bundle::write_directory(&workflow, &definition).unwrap();
+    check(bundle::read_directory(&definition).unwrap());
+
+    let document: serde_json::Value =
+        serde_json::from_slice(&fs::read(definition.join("workflow.json")).unwrap()).unwrap();
+    assert!(document.get("scripts").is_none());
+    assert_eq!(document["nodes"][0]["sources"]["file"], "file");
+}
+
+#[test]
+fn rejects_mixed_or_impossible_scripted_inputs() {
+    let mut definition = scripted_workflow();
+    definition["nodes"][0]["source"] = json!("clipboard");
+    assert!(serde_json::from_value::<Workflow>(definition).is_err());
+    let mut definition = scripted_workflow();
+    definition["nodes"][0]["sources"]["file"] = json!({ "path": "/tmp/private.png" });
+    assert!(serde_json::from_value::<Workflow>(definition).is_err());
+    let mut definition = scripted_workflow();
+    definition["nodes"][0]["requires"] = json!(["image", "video"]);
+    definition["nodes"][0]["modalities"] = json!(["image", "video"]);
+    let workflow: Workflow = serde_json::from_value(definition).unwrap();
+    assert_eq!(workflow.validate(), Err("workflowInputModalities"));
+    let mut definition = scripted_workflow();
+    definition["version"] = json!(VERSION);
+    let workflow: Workflow = serde_json::from_value(definition).unwrap();
+    assert_eq!(workflow.validate(), Err("workflowInvalidVersion"));
+}
+
+#[tokio::test]
+async fn scripted_acquisition_only_reads_matching_sources_and_explains_misses() {
+    let workspace = Workspace::new();
+    let mut definition = scripted_workflow();
+    definition["scripts"]["scripts/input.js"] = json!(r#"
+        async function run(input) {
+            const failedChecks = [];
+            if (input.lastCopyAgeMs !== null && input.lastCopyAgeMs <= 15000) {
+                const copied = await input.read("clipboard", "image");
+                if (copied.status === "ok") return { status: "ready", data: copied.data };
+                failedChecks.push({ source: "clipboard", modality: "image", condition: "Image on clipboard", reason: copied.reason });
+            } else {
+                failedChecks.push({ source: "clipboard", modality: "image", condition: "Recent copy", reason: input.lastCopyAgeMs === null ? "No copy observed" : "Copy too old" });
+            }
+            const file = await input.read("file", "image");
+            if (file.status === "ok") return { status: "ready", data: file.data };
+            failedChecks.push({ source: "file", modality: "image", condition: "File is an image", reason: file.reason });
+            return { status: "no_match", missingModalities: ["image"], failedChecks };
+        }
+    "#);
+    let workflow: Workflow = serde_json::from_value(definition).unwrap();
+    for (age, fallback_valid, expected_calls) in [
+        (Some(14_999), true, vec!["clipboard"]),
+        (Some(15_000), true, vec!["clipboard"]),
+        (Some(15_001), true, vec!["file"]),
+        (None, false, vec!["file"]),
+    ] {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let result = acquire_input(&workflow, &workspace.0, age, {
+            let calls = calls.clone();
+            let dir = workspace.0.clone();
+            move |alias, _, mode| {
+                calls.lock().unwrap().push(alias);
+                let dir = dir.clone();
+                async move {
+                    if fallback_valid {
+                        acquire_bytes(&dir, b"\x89PNG\r\n\x1a\n".to_vec(), mode)
+                    } else {
+                        Ok(InputRead::Unavailable(InputMiss::FormatMissing))
+                    }
+                }
+            }
+        }).await;
+        assert_eq!(*calls.lock().unwrap(), expected_calls);
+        if fallback_valid {
+            assert!(matches!(result, InputOutcome::Ready { data, original_source: None } if data.vision.is_some()));
+        } else {
+            let diagnostic = json!(result.diagnostic());
+            assert_eq!(diagnostic["status"], "no_match");
+            assert_eq!(diagnostic["missingModalities"], json!(["image"]));
+            assert_eq!(diagnostic["failedChecks"][0]["condition"], "Recent copy");
+            assert_eq!(diagnostic["failedChecks"][0]["reason"], "No copy observed");
+            assert_eq!(diagnostic["failedChecks"][1]["source"], "file");
+        }
+    }
+
+    let denied = acquire_input(&workflow, &workspace.0, Some(0), |_, _, _| async {
+        Err(InputFault::PermissionDenied)
+    }).await;
+    assert!(matches!(denied, InputOutcome::Error(InputFault::PermissionDenied)));
+}
+
+#[tokio::test]
+async fn readiness_checks_media_and_focus_provenance_after_script_execution() {
+    let workspace = Workspace::new();
+    let mut definition = scripted_workflow();
+    definition["nodes"][0]["sources"] = json!({"active":"focused_text"});
+    definition["nodes"][0]["modalities"] = json!(["text","image"]);
+    for (script, requires, originated) in [
+        ("return {status:'ready', data:(await input.read('active')).data};", vec!["text"], true),
+        ("const {data}=await input.read('active'); return {status:'ready', data:{...data}};", vec!["text"], false),
+        ("return {status:'ready', data:(await input.read('active')).data};", vec!["image"], false),
+    ] {
+        definition["nodes"][0]["requires"] = json!(requires);
+        definition["scripts"]["scripts/input.js"] = json!(format!("async function run(input) {{ {script} }}"));
+        let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+        let outcome = acquire_input(&workflow, &workspace.0, None, |_, _, _| async {
+            Ok(InputRead::Found(Data::text("Keep the selected draft".into())))
+        }).await;
+        if requires == ["image"] {
+            assert_eq!(json!(outcome.diagnostic())["missingModalities"], json!(["image"]));
+        } else {
+            assert!(matches!(outcome, InputOutcome::Ready { original_source, .. } if original_source.is_some() == originated));
+        }
+    }
+}
+
+#[tokio::test]
+async fn scripted_acquisition_bounds_execution_and_reports_faults() {
+    let workspace = Workspace::new();
+    let mut definition = scripted_workflow();
+    for (script, expected) in [
+        ("throw new Error('test failure');", InputFault::ScriptFailed),
+        ("return {status:'unexpected'};", InputFault::InvalidResult),
+        ("return await input.read('unbound', 'image');", InputFault::InvalidRead),
+        ("return await input.read('clipboard', 'image');", InputFault::BindingMissing),
+        ("while (true) {}", InputFault::Timeout),
+    ] {
+        definition["scripts"]["scripts/input.js"] =
+            json!(format!("async function run(input) {{ {script} }}"));
+        let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+        let outcome = acquire_input(&workflow, &workspace.0, None, |_, _, _| async {
+            Err(InputFault::BindingMissing)
+        }).await;
+        assert!(matches!(outcome, InputOutcome::Error(code) if code == expected));
+    }
+}
+
 #[test]
 fn legacy_graphs_preserve_input_prompts_and_output() {
     for (definition, count) in [

@@ -1,5 +1,5 @@
 use super::test_cases::{CaseAddress, CaseSource, TestCase};
-use super::{read_report, reports, valid_id, AppHandle, DebugRun, Generate, ModuleHost, Workflows};
+use super::{acquisition, read_report, reports, valid_id, AppHandle, DebugRun, Generate, ModuleHost, Workflows};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorArguments, AuthorKind, AuthorRequest, Modality, Requirements, Sample, Workflow,
+    self, AuthorArguments, AuthorKind, AuthorRequest, Input, Modality, Requirements, Sample, Workflow,
 };
 use tauri::Emitter;
 use tokio::sync::watch;
@@ -315,15 +315,21 @@ impl Workflows {
             .or(turn.previous_trial.as_deref())
             .and_then(|id| self.trial_directory(&generate.session, id).ok())
             .and_then(|path| read_report(&path).ok());
+        let entry_capabilities = [Input::FocusedText, Input::Clipboard, Input::File].map(|kind|
+            json!({"kind":kind,"modalities":kind.modalities()}));
         let mut context = json!({
             "selected_run":selected_run.as_ref().map(report_summary),
             "selected_trial":selected_trial.as_ref().map(report_summary),
             "dependency_error":generate.dependency_error.as_deref().map(|error| clipped(error, 1024)),
             "previous_activity":(!turn.previous_activity.is_empty()).then_some(&turn.previous_activity),
+            "input_entry_capabilities":entry_capabilities,
         });
         let mut message = String::new();
         let mut notice = None;
         while !turn.cancelled() {
+            context["input_bindings"] = self.entries.as_ref().ok().zip(generate.request.draft.as_ref())
+                .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings))
+                .unwrap_or_default();
             context["test_case"] = turn
                 .sample
                 .as_ref()
@@ -514,7 +520,7 @@ impl Workflows {
     ) -> Result<(), &'static str> {
         if turn.limits.trials != 0
             || !workflow
-                .input()
+                .input_spec()
                 .is_some_and(|(_, modes)| modes == [Modality::Text])
             || !args.one_off
                 && !args.replace_sample
@@ -651,6 +657,23 @@ impl Workflows {
     ) -> Value {
         if let Some(record) = turn.current_trial() {
             return report_summary(record);
+        }
+        if let Some(candidate) = generate.request.draft.as_ref().filter(|draft| draft.scripted_input().is_some()) {
+            if turn.sample.as_ref().is_none_or(|case| !supports_sample(candidate, &case.sample)) {
+                turn.verification_error = Some("workflowSampleRequired");
+                if turn.cancelled() || !turn.limits.take_trial(automatic) {
+                    return json!({"error":"workflowAgentActionLimit","revision":turn.revision});
+                }
+                if let Ok(workspace) = self.capture_workspace() {
+                    let result = tokio::select! {
+                        biased;
+                        _ = turn.cancel.changed() => return json!({"error":"workflowAgentCancelled"}),
+                        result = acquisition::simulate(candidate, workspace.path(), None) => result,
+                    };
+                    return json!({"input_acquisition":{"empty":result.diagnostic()},"error":"workflowSampleRequired",
+                        "revision":turn.revision});
+                }
+            }
         }
         let trial = async {
             let candidate = generate.request.draft.as_ref().ok_or("workflowMissing")?;
@@ -827,7 +850,7 @@ pub(super) fn draft_revision(workflow: Option<&Workflow>, profile: Option<&str>)
 }
 
 fn supports_sample(workflow: &Workflow, sample: &Sample) -> bool {
-    workflow.input().is_some_and(|(_, modes)| {
+    workflow.input_spec().is_some_and(|(_, modes)| {
         let accepts_vision = modes.contains(&Modality::Image) || modes.contains(&Modality::Video);
         (sample.text.is_none() || modes.contains(&Modality::Text))
             && (sample.audio.is_none() || modes.contains(&Modality::Audio))
@@ -863,6 +886,7 @@ fn report_summary(record: &Value) -> Value {
         "sample_source":record["sample_source"],"path":path,"delivery":report["delivery"],
         "error":report["error"],"expectation_matched":record["expectation_matched"],
         "test_case":record["test_case"]["revision"],"test_evaluation":record["test_evaluation"],
+        "input_acquisition":record["input_acquisition"],
         "result":record["result"].as_str().map(|text| clipped(text, 512)),
     })
 }

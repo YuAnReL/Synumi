@@ -108,6 +108,31 @@ int wr_pasteboard_read(intptr_t expected, size_t limit, WRBytes *bytes) {
     return result;
 }
 
+int wr_pasteboard_read_image(intptr_t expected, size_t limit, WRBytes *bytes) {
+    __block int result = WRUnavailable;
+    onMain(^{ @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        if (board.changeCount != expected) return;
+        NSData *png = [board dataForType:NSPasteboardTypePNG];
+        if (!png) {
+            NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+            if (!tiff) { result = WRUnsupported; return; }
+            if (tiff.length > limit) { result = WRWriteUnknown; return; }
+            NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiff];
+            if (!bitmap) { result = WRUnsupported; return; }
+            if ((double)bitmap.pixelsWide * (double)bitmap.pixelsHigh > 16 * 1024 * 1024) {
+                result = WRWriteUnknown;
+                return;
+            }
+            png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        if (board.changeCount != expected) return;
+        if (png.length > limit) { result = WRWriteUnknown; return; }
+        if (wr_bytes(png, limit, bytes)) result = 0;
+    }});
+    return result;
+}
+
 intptr_t wr_pasteboard_write(const uint8_t *bytes, size_t length) {
     __block NSInteger result = -1;
     onMain(^{ @autoreleasepool {
@@ -117,6 +142,19 @@ intptr_t wr_pasteboard_write(const uint8_t *bytes, size_t length) {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         NSInteger version = [board clearContents];
         if ([board writeObjects:@[item]] && board.changeCount == version) result = version;
+    }});
+    return result;
+}
+
+int wr_choose_input_file(WRBytes *path) {
+    __block int result = 1;
+    onMain(^{ @autoreleasepool {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseDirectories = NO;
+        panel.allowsMultipleSelection = NO;
+        if ([panel runModal] == NSModalResponseOK) {
+            result = wr_bytes([panel.URL.path dataUsingEncoding:NSUTF8StringEncoding], 4096, path) ? 0 : 2;
+        }
     }});
     return result;
 }

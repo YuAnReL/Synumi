@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "name": "Polish text",
   "nodes": [
     {
@@ -7,7 +7,9 @@
       "name": "Input",
       "description": { "en": "Read the text from the active app, or use recently copied text when the field is unavailable.", "zh-CN": "读取当前应用中的文本，无法读取时使用最近复制的文本。", "zh-TW": "讀取目前應用程式中的文字，無法讀取時使用最近複製的文字。" },
       "type": "input",
-      "source": "focused_text",
+      "script": "scripts/polish_input.js",
+      "sources": { "focused": "focused_text", "clipboard": "clipboard" },
+      "requires": ["text"],
       "modalities": [
         "text"
       ]

@@ -7,6 +7,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -19,6 +20,7 @@ use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use uuid::Uuid;
 
+pub(crate) mod acquisition;
 mod authoring;
 mod records;
 mod test_cases;
@@ -37,6 +39,7 @@ pub(crate) struct SavedWorkflow {
     pub profile: Option<String>,
     pub workflow: Workflow,
     pub shortcut: String,
+    pub input_bindings: acquisition::Bindings,
     registered: Option<Shortcut>,
 }
 
@@ -44,12 +47,18 @@ impl SavedWorkflow {
     fn value(&self) -> Value {
         let builtin = self.id == DEFAULT_WORKFLOW_ID;
         let draft = if builtin { workflow::upgrade_polish_draft(&self.workflow) } else { None };
-        json!({"id":self.id,"shortcut":self.shortcut,"workflow":draft.as_ref().unwrap_or(&self.workflow),"source":self.source,
-            "profile":self.profile,"registered":self.registered.is_some(),"builtin":builtin})
+        let draft = draft.as_ref().unwrap_or(&self.workflow);
+        let scripted = if builtin { workflow::upgrade_polish_input(draft) } else { None };
+        json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":scripted.as_ref().unwrap_or(draft),
+            "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,
+            "registered":self.registered.is_some(),"builtin":builtin,"input_migration":scripted.is_some()})
     }
 
     fn stored(&self) -> Value {
         let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile});
+        if !self.input_bindings.is_empty() {
+            value["input_bindings"] = json!(self.input_bindings);
+        }
         if self.revision.is_empty() {
             value["workflow"] = json!(self.workflow);
         } else {
@@ -68,6 +77,8 @@ struct Stored {
     profile: Option<String>,
     source: Option<String>,
     workflow: Option<Workflow>,
+    #[serde(default)]
+    input_bindings: acquisition::Bindings,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +90,8 @@ struct Freeze {
     source: Option<String>,
     profile: Option<String>,
     workflow: Workflow,
+    #[serde(default)]
+    entry_bindings: acquisition::BindingIds,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +127,8 @@ struct Generate {
     include_trial: Option<String>,
     #[serde(default)]
     dependency_error: Option<String>,
+    #[serde(default)]
+    entry_bindings: acquisition::BindingIds,
 }
 
 pub struct Workflows {
@@ -124,6 +139,8 @@ pub struct Workflows {
     history: Mutex<()>,
     test_cases: Mutex<()>,
     authoring: authoring::AuthorSessions,
+    entries: Result<acquisition::InputEntries, &'static str>,
+    input_diagnostics: Mutex<HashMap<String, acquisition::ShortcutDiagnostic>>,
 }
 
 impl Workflows {
@@ -157,6 +174,9 @@ impl Workflows {
                 _ => return Err("workflowReadFailed"),
             };
             workflow.validate()?;
+            if !acquisition::bindings_valid(&workflow, &record.input_bindings) {
+                return Err("workflowInputBindings");
+            }
             saved.push(SavedWorkflow {
                 id: record.id,
                 shortcut: record.shortcut,
@@ -164,6 +184,7 @@ impl Workflows {
                 revision,
                 profile: record.profile,
                 source: record.source,
+                input_bindings: record.input_bindings,
                 registered: None,
             });
         }
@@ -178,6 +199,8 @@ impl Workflows {
             settings::replace(&root.join("workflows.json"), &bytes).map_err(|_| "workflowSaveFailed")?;
         }
         let store = Self {
+            entries: acquisition::InputEntries::load(&root),
+            input_diagnostics: Default::default(),
             root,
             saved: Mutex::new(saved.into_iter().map(Arc::new).collect()),
             freeze: Default::default(),
@@ -235,6 +258,19 @@ impl Workflows {
             .cloned()
     }
 
+    pub(crate) fn capture_workspace(&self) -> Result<Arc<acquisition::CaptureWorkspace>, &'static str> {
+        acquisition::CaptureWorkspace::create(&self.root)
+    }
+
+    pub(crate) fn input_diagnostic(&self, item: &SavedWorkflow, request_id: u64, result: workflow::InputDiagnostic) {
+        let mut diagnostics = self.input_diagnostics.lock().unwrap();
+        if diagnostics.get(&item.id).is_none_or(|prior| prior.request_id < request_id) {
+            diagnostics.insert(item.id.clone(), acquisition::ShortcutDiagnostic {
+                request_id, revision: item.revision.clone(), result,
+            });
+        }
+    }
+
     pub async fn invoke(
         &self,
         app: &AppHandle,
@@ -248,6 +284,24 @@ impl Workflows {
                     "builtin":item.id == DEFAULT_WORKFLOW_ID})
             }).collect())),
             "workflow_read" => self.saved(value.as_str().ok_or("workflowMissing")?).map(|item| item.value()),
+            "workflow_input_entries" => Ok(json!(self.entries.as_ref().map_err(|error| *error)?.list())),
+            "workflow_input_entry_save" => {
+                let edit = serde_json::from_value(value).map_err(|_| "workflowInputEntryInvalid")?;
+                self.entries.as_ref().map_err(|error| *error)?.save(edit).map(|entry| json!(entry))
+            }
+            "workflow_input_entry_choose_file" => acquisition::choose_file(app).await,
+            "workflow_input_entry_probe" => {
+                let probe = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+                self.entries.as_ref().map_err(|error| *error)?.probe_entry(app, self.capture_workspace()?, probe).await
+            }
+            "workflow_input_probe" => {
+                let probe = serde_json::from_value(value).map_err(|_| "workflowInvalidDraft")?;
+                self.entries.as_ref().map_err(|error| *error)?.probe_workflow(app, self.capture_workspace()?, probe).await
+            }
+            "workflow_input_diagnostic" => {
+                let item = self.saved(value.as_str().ok_or("workflowMissing")?)?;
+                Ok(json!(self.input_diagnostics.lock().unwrap().get(&item.id)))
+            }
             "workflow_profiles" => module_host?.workflow_profiles(),
             "workflow_profile_save" => module_host?.save_workflow_profile(value),
             "workflow_test_case_get" => {
@@ -334,12 +388,42 @@ impl Workflows {
         let workspace = directory.join("workspace");
         let trace = directory.join("trace");
         fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
-        let (source, modalities) = run.workflow.input().ok_or("workflowEndpoints")?;
-        let input = match (source, run.source.as_deref()) {
-            (Input::File, Some(path)) if Path::new(path).is_absolute() => {
+        let simulated_input = run.author.is_some() && run.replay_of.is_none() && run.workflow.scripted_input().is_some();
+        let no_data_diagnostic = if simulated_input {
+            Some(acquisition::simulate(&run.workflow, &workspace, None).await.diagnostic())
+        } else { None };
+        let (_, modalities) = run.workflow.input_spec().ok_or("workflowEndpoints")?;
+        let input = match (run.workflow.input(), run.source.as_deref()) {
+            (Some((Input::File, _)), Some(path)) if Path::new(path).is_absolute() => {
                 workflow::file_input(&workspace, Path::new(path), modalities)
             }
             _ => workflow::sample_input(&workspace, run.sample, modalities),
+        };
+        let mut sample_diagnostic = None;
+        let input = match input {
+            Ok(data) if simulated_input => {
+                let result = acquisition::simulate(&run.workflow, &workspace, Some(data)).await;
+                sample_diagnostic = Some(result.diagnostic());
+                match result {
+                    workflow::InputOutcome::Ready { data, .. } => Ok(data),
+                    workflow::InputOutcome::NoMatch(_) => Err("workflowInputNoMatch"),
+                    workflow::InputOutcome::Error(_) => Err("workflowInputFault_script_failed"),
+                }
+            }
+            Ok(data) if run.workflow.scripted_input().is_some() => {
+                match workflow::validate_acquired_input(&run.workflow, &workspace, &data) {
+                    Ok(None) => Ok(data),
+                    Ok(Some(details)) => {
+                        sample_diagnostic = Some(workflow::InputDiagnostic::NoMatch(details));
+                        Err("workflowInputRequired")
+                    }
+                    Err(code) => {
+                        sample_diagnostic = Some(workflow::InputDiagnostic::Error { code });
+                        Err("workflowInvalidMedia")
+                    }
+                }
+            }
+            input => input,
         };
         let mut result = match input {
             Ok(data) => {
@@ -386,6 +470,9 @@ impl Workflows {
             "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref()),
             "trace_available":trace.join("input.json").is_file(),
             "result":output,"artifacts":artifacts(&workspace)});
+        if no_data_diagnostic.is_some() || sample_diagnostic.is_some() {
+            record["input_acquisition"] = json!({"sample":sample_diagnostic,"empty":no_data_diagnostic});
+        }
         if let Some(author) = run.author {
             record["revision"] = json!(author.revision);
             record["request_id"] = json!(author.request);
@@ -436,11 +523,25 @@ impl Workflows {
     }
 
     pub fn start(&self, item: &SavedWorkflow) -> Result<FormalRun<'_>, &'static str> {
+        self.start_with_workspace(item, None)
+    }
+
+    pub(crate) fn start_with_workspace(
+        &self, item: &SavedWorkflow, captured: Option<&Path>,
+    ) -> Result<FormalRun<'_>, &'static str> {
         let id = Uuid::new_v4().to_string();
         let root = self.root.join("runs").join(&item.id);
         let directory = root.join(&id);
         let workspace = directory.join("workspace");
-        fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
+        if let Some(captured) = captured {
+            fs::create_dir_all(&directory).map_err(|_| "workflowWorkspaceFailed")?;
+            if fs::rename(captured, &workspace).is_err() {
+                let _ = fs::remove_dir(&directory);
+                return Err("workflowWorkspaceFailed");
+            }
+        } else {
+            fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
+        }
         Ok(FormalRun {
             store: self,
             root,
@@ -461,6 +562,11 @@ impl Workflows {
         freeze: Freeze,
     ) -> Result<Value, &'static str> {
         freeze.workflow.validate()?;
+        let input_bindings = if freeze.workflow.scripted_input().is_some() {
+            self.entries.as_ref().map_err(|error| *error)?.resolve(&freeze.workflow, &freeze.entry_bindings)?
+        } else {
+            acquisition::Bindings::new()
+        };
         if !host.dependencies_ready(&freeze.workflow) {
             return Err("workflowDependenciesNotPrepared");
         }
@@ -519,6 +625,7 @@ impl Workflows {
             revision: Uuid::new_v4().to_string(),
             shortcut,
             workflow: freeze.workflow,
+            input_bindings,
             source,
             profile: freeze.profile,
             registered: Some(binding),
@@ -589,10 +696,12 @@ fn evaluate_test_case(record: &mut Value, case: &test_cases::TestCase) {
 fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &'static str> {
     let workflow = workflow::default_polish(&options);
     workflow.validate()?;
+    let input_bindings = acquisition::default_bindings(&workflow);
     Ok(SavedWorkflow {
         id: DEFAULT_WORKFLOW_ID.into(),
         revision: String::new(),
         workflow,
+        input_bindings,
         shortcut,
         source: None,
         profile: None,

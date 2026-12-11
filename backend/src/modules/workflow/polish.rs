@@ -1,8 +1,10 @@
-use super::{Field, Modality, Node, NodeKind, Parameters, Route, Wire, Workflow};
+use super::{Field, Input, InputSource, Modality, Node, NodeKind, Parameters, Route, Wire, Workflow, SCRIPTED_INPUT_VERSION};
 use serde_json::{json, Value};
 
 const PROTECT_SCRIPT: &str = include_str!("builtins/polish-protect.js");
 const RESTORE_SCRIPT: &str = include_str!("builtins/polish-restore.js");
+const INPUT_SCRIPT: &str = include_str!("builtins/polish-input.js");
+const INPUT_PATH: &str = "scripts/polish_input.js";
 
 pub fn default_polish(legacy: &Value) -> Workflow {
     let mut workflow: Workflow = serde_json::from_str(include_str!("builtins/polish.json"))
@@ -13,8 +15,24 @@ pub fn default_polish(legacy: &Value) -> Workflow {
     workflow
         .scripts
         .insert("scripts/polish_restore.js".into(), RESTORE_SCRIPT.into());
+    workflow.scripts.insert(INPUT_PATH.into(), INPUT_SCRIPT.into());
     apply_legacy_values(&mut workflow.parameters, legacy);
     workflow
+}
+
+pub fn upgrade_polish_input(workflow: &Workflow) -> Option<Workflow> {
+    if workflow.input()? != (Input::FocusedText, &[Modality::Text]) || workflow.scripts.contains_key(INPUT_PATH) {
+        return None;
+    }
+    let mut draft = workflow.clone();
+    let template = default_polish(&Value::Null);
+    let (script, _) = template.scripted_input()?;
+    let input = draft.nodes.iter_mut().find(|node| matches!(node.kind, NodeKind::Input { .. }))?;
+    input.kind = NodeKind::Input { source: InputSource::Scripted(script.clone()), modalities: vec![Modality::Text] };
+    draft.version = SCRIPTED_INPUT_VERSION;
+    draft.scripts.insert(INPUT_PATH.into(), INPUT_SCRIPT.into());
+    draft.validate().ok()?;
+    Some(draft)
 }
 
 fn apply_legacy_values(parameters: &mut Parameters, legacy: &Value) {
