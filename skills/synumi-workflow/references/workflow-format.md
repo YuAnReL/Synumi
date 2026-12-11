@@ -29,6 +29,8 @@ Each entry in the root `parameters` object has a stable key, `type`, `label`, an
 
 Types are `boolean`, `text`, `number`, and `choice`. Only `choice` defines `choices`, an array of `{"value":"key","label":"Display name"}` entries. The default must be one of the listed values. Omit `value` for a new setting. A saved `value` overrides the default even when it is false, zero, or an empty string. Preserve existing values unless the user asks to change them. For an explicit reset, set `value` to the default.
 
+For multi-line text, include `"multiline":{"max_chars":1000}`. The limit supports 1–1,024 characters, and leading and trailing whitespace is trimmed for execution. An optional `when` object such as `{"parameter":"style","equals":"custom"}` makes the field visible and required when the named choice parameter has the specified choice value. While hidden, the workflow keeps the stored value and omits the key from the execution parameters.
+
 In JavaScript, the second argument contains the resolved values. An LLM receives them in the `parameters` object alongside its input text. Reference the keys in its prompt so the values have a defined effect. Keep parameters independent of provider credentials.
 
 ## JavaScript and testing

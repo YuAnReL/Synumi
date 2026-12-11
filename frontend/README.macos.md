@@ -24,6 +24,8 @@ When Synumi cannot read the focused input, copy the text with **⌘C** after lau
 
 Change the interface language and appearance in **General**. Change the shortcut in **Workflows → Polish text**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
+To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Freeze workflow**. The description can contain line breaks and up to 1,000 characters.
+
 The Accessibility row in **Dashboard → General** has separate **Open System Settings** and **Check again** actions. Add the current Synumi from **Applications** if it is missing from the system list. If the system switch is on and Synumi still needs permission after an ad hoc update, remove the old entry and add the current app.
 
 If login startup is waiting for approval, choose **Open Login Items**, allow Synumi, then return to the Dashboard to check the updated status.

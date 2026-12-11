@@ -18,11 +18,67 @@ pub fn default_polish(legacy: &Value) -> Workflow {
 }
 
 fn apply_legacy_values(parameters: &mut Parameters, legacy: &Value) {
-    for (key, parameter) in parameters {
+    for (key, parameter) in parameters.iter_mut() {
         if let Some(value) = legacy.get(key).filter(|value| parameter.accepts(value)) {
-            parameter.value = Some(value.clone());
+            parameter.value = Some(if key == "custom_style" {
+                json!(value.as_str().unwrap_or_default().trim())
+            } else {
+                value.clone()
+            });
         }
     }
+    if parameters["style"].selected().as_str() == Some("custom")
+        && parameters["custom_style"].selected().as_str() == Some("")
+    {
+        parameters
+            .get_mut("style")
+            .expect("bundled style parameter")
+            .value = None;
+    }
+}
+
+/// Upgrades stock drafts on open. The next Freeze saves a separate revision.
+pub fn upgrade_polish_draft(workflow: &Workflow) -> Option<Workflow> {
+    if workflow.parameters.contains_key("custom_style")
+        || workflow
+            .parameters
+            .get("style")?
+            .choices
+            .iter()
+            .any(|choice| choice.value == "custom")
+    {
+        return None;
+    }
+    let index = workflow.nodes.iter().position(|node| node.id == "polish")?;
+    let NodeKind::Llm { instructions, .. } = &workflow.nodes[index].kind else {
+        return None;
+    };
+    let template = default_polish(&Value::Null);
+    let updated = template.nodes.iter().find_map(|node| match &node.kind {
+        NodeKind::Llm { instructions, .. } => Some(instructions),
+        _ => None,
+    })?;
+    if instructions.as_str() != updated.rsplit_once('\n')?.0 {
+        return None;
+    }
+    let choice = template.parameters["style"]
+        .choices
+        .iter()
+        .find(|choice| choice.value == "custom")?;
+    let mut draft = workflow.clone();
+    draft
+        .parameters
+        .get_mut("style")?
+        .choices
+        .push(choice.clone());
+    draft.parameters.insert(
+        "custom_style".into(),
+        template.parameters["custom_style"].clone(),
+    );
+    if let NodeKind::Llm { instructions, .. } = &mut draft.nodes[index].kind {
+        instructions.clone_from(updated);
+    }
+    Some(draft)
 }
 
 /// Converts historical definitions to ordinary LLM and JavaScript nodes on read.
@@ -45,12 +101,13 @@ pub(super) fn upgrade_step(
     if expose {
         workflow.parameters = template.parameters;
     } else {
+        let mut settings = template.parameter_values();
+        if settings.remove("custom_style").is_some() {
+            settings.insert("style".into(), template.parameters["style"].default.clone());
+        }
         instructions = instructions.replace(
             "Use the workflow parameters.",
-            &format!(
-                "Use these fixed editing settings {}.",
-                json!(template.parameter_values())
-            ),
+            &format!("Use these fixed editing settings {}.", json!(settings)),
         );
     }
     add_protection(workflow, &id);

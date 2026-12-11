@@ -123,6 +123,69 @@ fn upgrades_old_polish_nodes_to_ordinary_steps_and_parameters() {
     assert_eq!(imported.scripts.len(), 2);
 }
 
+#[test]
+fn custom_polish_style_is_required_only_when_selected_and_stays_saved() {
+    let style = "用短句。\nKeep the wording direct.";
+    let mut workflow = default_polish(&json!({
+        "style": "custom", "custom_style": format!("  {style}\n "),
+        "translate": true, "target_language": "ja"
+    }));
+    workflow.validate().unwrap();
+    assert_eq!(
+        json!(workflow.parameter_values()),
+        json!({
+            "style": "custom", "custom_style": style, "translate": true, "target_language": "ja"
+        })
+    );
+    workflow.parameters.get_mut("style").unwrap().value = Some(json!("concise"));
+    let mut reopened = bundle::import(&bundle::export(&workflow).unwrap()).unwrap();
+    assert!(!reopened.parameter_values().contains_key("custom_style"));
+    reopened.parameters.get_mut("style").unwrap().value = Some(json!("custom"));
+    assert_eq!(reopened.parameter_values()["custom_style"], style);
+    for (value, error) in [
+        (" \n ".into(), "workflowParameterTextRequired"),
+        ("界".repeat(1001), "workflowInvalidParameters"),
+    ] {
+        reopened.parameters.get_mut("custom_style").unwrap().value = Some(json!(value));
+        assert_eq!(reopened.validate(), Err(error));
+    }
+
+    let bad_legacy = default_polish(&json!({
+        "style":"custom", "custom_style":" ", "translate":true, "target_language":"ja"
+    }));
+    bad_legacy.validate().unwrap();
+    assert_eq!(bad_legacy.parameter_values()["style"], "preserve");
+    assert_eq!(bad_legacy.parameter_values()["target_language"], "ja");
+}
+
+#[test]
+fn opening_a_stock_polish_workflow_upgrades_the_draft_without_changing_the_saved_graph() {
+    let mut old =
+        default_polish(&json!({"style":"technical", "translate":true, "target_language":"ja"}));
+    old.parameters.remove("custom_style");
+    old.parameters
+        .get_mut("style")
+        .unwrap()
+        .choices
+        .retain(|choice| choice.value != "custom");
+    let NodeKind::Llm { instructions, .. } = &mut old.nodes[2].kind else {
+        panic!("missing polish step")
+    };
+    instructions.truncate(instructions.rfind('\n').unwrap());
+    let previous = old.parameter_values();
+    let upgraded = upgrade_polish_draft(&old).unwrap();
+    upgraded.validate().unwrap();
+    assert_eq!(upgraded.parameter_values(), previous);
+    assert!(upgraded.parameters.contains_key("custom_style"));
+    assert!(!old.parameters.contains_key("custom_style"));
+    assert!(upgrade_polish_draft(&upgraded).is_none());
+
+    if let NodeKind::Llm { instructions, .. } = &mut old.nodes[2].kind {
+        instructions.push_str("\nUse Australian spelling.");
+    }
+    assert!(upgrade_polish_draft(&old).is_none());
+}
+
 #[tokio::test]
 async fn program_parameters_are_validated_and_resolved_on_execution() {
     let mut definition = serde_json::to_value(branch_workflow()).unwrap();

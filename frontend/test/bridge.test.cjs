@@ -610,7 +610,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   } }, event: { async listen(name, callback) { tauriEvents.set(name, callback); } } };
   const document = new class extends EventTarget {
     getElementById = byId;
-    createElement = () => new Element();
+    createElement = (tag) => Object.assign(new Element(), { tagName: tag.toUpperCase() });
     querySelector = () => controls;
     documentElement = { lang: "en", dataset: {} };
     body = new Element();
@@ -1125,11 +1125,50 @@ test("the built-in workflow saves its values through the generic parameters pane
   byId("workflow-freeze").dispatchEvent(new Event("click"));
   await settle();
   const { value } = requests.find(({ action }) => action === "workflow_freeze");
-  const saved = Object.fromEntries(Object.entries(value.workflow.parameters).map(([key, parameter]) => [key, parameter.value]));
+  const saved = Object.fromEntries(Object.entries(value.workflow.parameters)
+    .filter(([, parameter]) => parameter.value !== undefined)
+    .map(([key, parameter]) => [key, parameter.value]));
   assert.deepEqual(saved, {
     translate: true, target_language: "ja", style: "workplace_friendly",
   });
   assert.equal(value.shortcut, "Ctrl+Alt+R");
+});
+
+test("custom polish style requires a description and keeps it when switching to a preset", async () => {
+  const { byId, requests, settle } = await openBuiltInPolish();
+  const rows = byId("workflow-parameter-fields").children;
+  const style = rows.find((row) => row.children[1].id === "workflow-param-style").children[1];
+  const row = rows.find((item) => item.children[1].id === "workflow-param-custom_style");
+  const [caption, input, error] = row.children;
+  const freeze = byId("workflow-freeze");
+  const debug = byId("workflow-debug");
+  assert.match(caption.textContent, /Style description/);
+  assert.equal(input.tagName, "TEXTAREA");
+  assert.equal(row.hidden, true);
+  style.value = "custom";
+  style.dispatchEvent(new Event("change"));
+  assert.equal(row.hidden, false);
+  assert.equal(freeze.disabled, true);
+  assert.equal(debug.disabled, true);
+  assert.match(error.textContent, /Enter text/);
+  input.value = "界".repeat(1001);
+  input.dispatchEvent(new Event("input"));
+  assert.equal(freeze.disabled, true);
+  assert.match(error.textContent, /1000/);
+
+  const description = "Use short sentences.\nKeep a calm tone.";
+  input.value = " " + description + "\n ";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(freeze.disabled, false);
+  assert.equal(debug.disabled, false);
+  style.value = "friendly";
+  style.dispatchEvent(new Event("change"));
+  assert.equal(row.hidden, true);
+  freeze.dispatchEvent(new Event("click"));
+  await settle();
+  const { parameters } = requests.find(({ action }) => action === "workflow_freeze").value.workflow;
+  assert.equal(parameters.style.value, "friendly");
+  assert.equal(parameters.custom_style.value, description);
 });
 
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {

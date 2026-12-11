@@ -28,6 +28,8 @@ In Windows Terminal, select the text, press the shortcut, and choose **Copy sugg
 
 The Dashboard opens on **Workflows**. Use the sidebar to select a workflow, create one with **+**, or open **General** to change the interface theme, language, and Windows startup preference. Open the built-in **Polish text** workflow to configure its shortcut, writing style, and target language. Pass `--dashboard` to the executable to open the Dashboard directly. Existing shortcuts that pass `--settings` also open it.
 
+To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Freeze workflow**. The description can contain line breaks and up to 1,000 characters.
+
 Choose **Follow system**, **Light**, or **Dark** under **Interface theme**. Synumi saves the setting immediately and applies it to the Dashboard, the tray menu, the shortcut guide and Review. **Follow system** updates the interface when the Windows app appearance changes. Existing profiles without a saved theme follow the system.
 
 Choose English, Simplified Chinese or Traditional Chinese under **Interface language** to update the Dashboard, the tray menu, the shortcut guide and Review. The selection is saved immediately. **System language** uses the preferred languages from Windows WebView2 and falls back to English when none is supported. To change the draft language, enable **Convert to a target language** under **Workflow parameters** in the **Polish text** workflow, then select **Freeze workflow**.

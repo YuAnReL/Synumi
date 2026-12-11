@@ -42,8 +42,10 @@ pub(crate) struct SavedWorkflow {
 
 impl SavedWorkflow {
     fn value(&self) -> Value {
-        json!({"id":self.id,"shortcut":self.shortcut,"workflow":self.workflow,"source":self.source,
-            "profile":self.profile,"registered":self.registered.is_some(),"builtin":self.id == DEFAULT_WORKFLOW_ID})
+        let builtin = self.id == DEFAULT_WORKFLOW_ID;
+        let draft = if builtin { workflow::upgrade_polish_draft(&self.workflow) } else { None };
+        json!({"id":self.id,"shortcut":self.shortcut,"workflow":draft.as_ref().unwrap_or(&self.workflow),"source":self.source,
+            "profile":self.profile,"registered":self.registered.is_some(),"builtin":builtin})
     }
 
     fn stored(&self) -> Value {

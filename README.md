@@ -70,6 +70,8 @@ For version 4 workflows that use compatible npm ES modules, choose **Prepare dep
 
 Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 
+Choose **Custom style** to describe your preferred wording and tone in up to 1,000 characters, then select **Freeze workflow**. Switching to a preset keeps your description available for next time.
+
 Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 
 ## Architecture

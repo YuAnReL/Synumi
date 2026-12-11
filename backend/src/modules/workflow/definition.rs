@@ -357,19 +357,7 @@ impl Workflow {
     }
 
     pub fn parameter_values(&self) -> ParameterValues {
-        self.parameters
-            .iter()
-            .map(|(key, parameter)| {
-                (
-                    key.clone(),
-                    parameter
-                        .value
-                        .as_ref()
-                        .unwrap_or(&parameter.default)
-                        .clone(),
-                )
-            })
-            .collect()
+        parameters::values(&self.parameters)
     }
 
     fn migrate(legacy: Legacy) -> Result<Self, &'static str> {

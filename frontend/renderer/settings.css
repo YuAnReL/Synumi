@@ -241,6 +241,7 @@ input::placeholder { color: var(--muted-text); }
 #workflow-parameters h3 { margin: 0 0 8px; font-size: 13px; }
 #workflow-parameter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px 12px; }
 #workflow-parameter-fields .muted { display: block; font-size: 12px; }
+#workflow-parameter-fields .muted[hidden] { display: none; }
 .workflow-parameter-toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .workflow-modalities { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 8px 0; }
 .workflow-modalities label { font-weight: normal; }

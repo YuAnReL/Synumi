@@ -20,7 +20,7 @@ pub use dependencies::{
 pub use executor::{check_model, execute, execute_prepared, execute_recorded, Model, Report, Run};
 pub use media::{capabilities, file as file_input, read_bounded, sample as sample_input, Sample, MAX_SAMPLE_MEDIA};
 pub use parameters::{Parameter, Parameters};
-pub use polish::default_polish;
+pub use polish::{default_polish, upgrade_polish_draft};
 pub use testing::{TestExpectation, TestRule};
 pub use trace::{trace_node, trace_sample, trace_workflow, RunTrace};
 pub use workspace::read_workspace_file;

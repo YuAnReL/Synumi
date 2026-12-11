@@ -44,9 +44,36 @@
   function checked(prefix) {
     return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
   }
+  function parameterEnabled(multiline) {
+    const when = multiline?.when;
+    if (!when) return true;
+    const controller = draft.parameters[when.parameter];
+    return (controller?.value ?? controller?.default) === when.equals;
+  }
+  function multilineValid(value, multiline) {
+    return !value.includes("\0") && Array.from(value).length <= multiline.max_chars;
+  }
   function update() {
-    const invalidParameters = parameterInputs.some((input) => input.validity?.valid === false);
-    for (const input of parameterInputs) input.disabled = busy;
+    let invalidParameters = false;
+    for (const { input, row, multiline, error } of parameterInputs) {
+      const active = parameterEnabled(multiline);
+      row.hidden = !active;
+      input.disabled = busy || !active;
+      if (multiline) {
+        const value = input.value.trim();
+        const missing = Boolean(multiline.when && !value);
+        const valid = multilineValid(value, multiline);
+        const invalid = active && (missing || !valid);
+        input.required = active && Boolean(multiline.when);
+        input.setAttribute("aria-invalid", String(invalid));
+        error.hidden = !invalid;
+        error.textContent = !invalid ? "" : missing ? say("workflowParameterTextRequired")
+          : say("workflowParameterTextLimit").replace("{max}", multiline.max_chars);
+        invalidParameters ||= invalid;
+      } else {
+        invalidParameters ||= input.validity?.valid === false;
+      }
+    }
     for (const name of ["new", "import", "back", "profile-save", "history-refresh", "record-shortcut"]) ui(name).disabled = busy || !ready;
     for (const { id: workflowId, open } of libraryButtons) {
       open.disabled = busy;
@@ -243,16 +270,28 @@
     ui("parameters-empty").hidden = entries.length > 0;
     ui("parameters-hint").hidden = entries.length === 0;
     parameterInputs = [];
-    const rows = entries.map(([key, parameter]) => {
-      const { type, label, description, choices } = parameter;
+    const ordered = entries.filter(([, parameter]) => !parameter.multiline?.when)
+      .flatMap((entry) => [entry, ...entries.filter(([, parameter]) => parameter.multiline?.when?.parameter === entry[0])]);
+    const rows = ordered.map(([key, parameter]) => {
+      const { type, label, description, choices, multiline } = parameter;
       const value = parameter.value ?? parameter.default;
       const row = elem("label");
       row.className = type === "boolean" ? "workflow-parameter-toggle" : "workflow-field";
+      row.hidden = !parameterEnabled(multiline);
       const caption = elem("span", localized(label));
-      const input = elem(type === "choice" ? "select" : "input");
+      const input = elem(multiline ? "textarea" : type === "choice" ? "select" : "input");
       input.id = "workflow-param-" + key;
+      const describedBy = [];
+      let error;
       if (type === "choice") {
         input.replaceChildren(...choices.map((choice) => new Option(localized(choice.label), choice.value)));
+      } else if (multiline) {
+        input.rows = 3;
+        error = elem("span");
+        error.className = "muted";
+        error.id = input.id + "-error";
+        error.hidden = true;
+        describedBy.push(error.id);
       } else {
         input.type = { boolean: "checkbox", number: "number", text: "text" }[type];
         if (type === "number") {
@@ -267,11 +306,15 @@
         const detail = elem("span", localized(description));
         detail.className = "muted";
         detail.id = input.id + "-description";
-        input.setAttribute("aria-describedby", detail.id);
+        describedBy.unshift(detail.id);
         caption.append(detail);
       }
+      if (describedBy.length) input.setAttribute("aria-describedby", describedBy.join(" "));
       const change = () => {
-        if (input.validity?.valid !== false) {
+        if (multiline) {
+          const value = input.value.trim();
+          if (multilineValid(value, multiline)) parameter.value = value;
+        } else if (input.validity?.valid !== false) {
           parameter.value = type === "boolean" ? input.checked : type === "number" ? Number(input.value) : input.value;
         }
         update();
@@ -279,7 +322,8 @@
       input.addEventListener("input", change);
       input.addEventListener("change", change);
       row.append(caption, input);
-      parameterInputs.push(input);
+      if (error) row.append(error);
+      parameterInputs.push({ input, row, multiline, error });
       return row;
     });
     ui("parameter-fields").replaceChildren(...rows);
