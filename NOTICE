@@ -1,2 +1,19 @@
 Synumi
 Copyright 2026 YuAnReL
+
+The Synumi source code is licensed under the Apache License, Version 2.0.
+
+Synumi artwork
+Copyright 2026 YuAnReL. All rights reserved.
+
+The Synumi logo, mascot artwork, app and tray icons, standalone interface
+artwork, and original demo recordings and stills are reserved separately
+from the Apache-licensed source code. This notice covers Synumi's own
+artwork. Third-party material shown in demos retains its own terms.
+
+Before building a fork for local use or distribution, replace the Synumi
+icons and replace or omit the other reserved artwork from the build unless
+you have prior written permission from YuAnReL. Other reuse of the artwork
+also requires prior written permission where copyright applies. Rights
+under applicable law and GitHub's terms for viewing and forking public
+repositories still apply.
