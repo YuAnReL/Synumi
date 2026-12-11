@@ -76,6 +76,31 @@ fn legacy_graphs_preserve_input_prompts_and_output() {
 }
 
 #[test]
+fn node_descriptions_survive_packaging_and_remain_optional() {
+    let mut definition = serde_json::to_value(default_polish(&json!({}))).unwrap();
+    let nodes = definition["nodes"].as_array_mut().unwrap();
+    nodes[0].as_object_mut().unwrap().remove("description");
+    nodes[1]["description"] = json!("Protect code and links in the draft.");
+    let translated = nodes[2]["description"].clone();
+    let workflow: Workflow = serde_json::from_value(definition).unwrap();
+    let imported = bundle::import(&bundle::export(&workflow).unwrap()).unwrap();
+    let mut exported = serde_json::to_value(imported).unwrap();
+    assert!(exported["nodes"][0].get("description").is_none());
+    assert_eq!(
+        exported["nodes"][1]["description"],
+        "Protect code and links in the draft."
+    );
+    assert_eq!(exported["nodes"][2]["description"], translated);
+
+    exported["nodes"][1]["description"] = json!(" ");
+    let invalid: Workflow = serde_json::from_value(exported).unwrap();
+    assert!(matches!(
+        invalid.validate(),
+        Err("workflowInvalidNodeDescription")
+    ));
+}
+
+#[test]
 fn upgrades_old_polish_nodes_to_ordinary_steps_and_parameters() {
     let legacy = json!({
         "version":3,"name":"Polish text",

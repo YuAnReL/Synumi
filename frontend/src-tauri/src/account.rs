@@ -354,10 +354,10 @@ impl Account {
         let index = vault
             .data
             .active()
-            .ok_or("Connect a ChatGPT account in Settings first.")?;
+            .ok_or("Connect a ChatGPT account in the Dashboard first.")?;
         let profile = &mut vault.data.profiles[index];
         if !profile.sharing() {
-            return Err("Allow ChatGPT plan usage in Settings to refine drafts.");
+            return Err("Allow ChatGPT plan usage in the Dashboard to refine drafts.");
         }
         if profile
             .expires_at
@@ -692,7 +692,7 @@ async fn wait_for_callback(listener: TcpListener, host: String, state: String) -
                 }
             }
         }
-    }).await.map_err(|_| "ChatGPT sign-in timed out. Start again from Settings.")?
+    }).await.map_err(|_| "ChatGPT sign-in timed out. Start again from the Dashboard.")?
 }
 
 #[cfg(test)]

@@ -133,7 +133,7 @@ impl Review {
             }
             Notice::ShortcutUnavailable => {
                 json!({"phase":"setup-error", "message_key":"shortcutUnavailable",
-                    "message":"The refinement shortcut is already in use. Choose another shortcut in Settings."})
+                    "message":"The refinement shortcut is already in use. Choose another shortcut in the Dashboard."})
             }
         }
     }
@@ -421,11 +421,17 @@ async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     let window = if let Some(window) = app.get_webview_window(settings::WINDOW) {
         window
     } else {
+        let (width, height) = app.primary_monitor().ok().flatten().map_or((1440.0, 870.0), |monitor| {
+            let work = monitor.work_area().size;
+            let scale = monitor.scale_factor();
+            ((f64::from(work.width) / scale - 24.0).clamp(400.0, 1440.0),
+             (f64::from(work.height) / scale - 24.0).clamp(430.0, 870.0))
+        });
         WebviewWindowBuilder::new(app, settings::WINDOW, WebviewUrl::App("settings.html".into()))
             .theme(app.state::<Settings>().window_theme())
-            .title("Synumi Settings")
-            .inner_size(590.0, 655.0)
-            .min_inner_size(400.0, 430.0)
+            .title("Synumi Dashboard")
+            .inner_size(width, height)
+            .min_inner_size(width.min(700.0), height.min(520.0))
             .visible(false)
             .focused(false)
             .decorations(false)
@@ -446,9 +452,9 @@ async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
 #[tauri::command]
 async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
     if window.label() != settings::WINDOW {
-        return Err("Settings window required.");
+        return Err("Dashboard window required.");
     }
-    let failed = |_| "Could not update the Settings window.";
+    let failed = |_| "Could not update the Dashboard window.";
     match action.as_str() {
         "state" => return window.is_maximized().map_err(failed),
         "drag" => window.start_dragging(),
@@ -468,7 +474,7 @@ async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, 
     let value = value.unwrap_or(Value::Null);
     if action.starts_with("workflow_") {
         if window.label() != settings::WINDOW {
-            return Err("Settings window required.");
+            return Err("Dashboard window required.");
         }
         return host.workflows.as_ref().map_err(|error| *error)?.invoke(
             &app, host.module_host.as_ref().map_err(|error| error.message_key()), &action, value,
@@ -734,13 +740,13 @@ async fn run_shortcut(
     let input = match item.workflow.input() {
         Some((WorkflowInput::File, allowed)) => item.source.as_deref()
             .ok_or("workflowFileSourceRequired")
-            .and_then(|path| workflow::file_input(&record.directory, std::path::Path::new(path), allowed)),
+            .and_then(|path| workflow::file_input(&record.workspace, std::path::Path::new(path), allowed)),
         _ => Ok(Data::text(draft.text().to_owned())),
     };
     let processing = async {
         match input {
             Ok(input) => module_host.run_workflow(
-                &item.workflow, input, &record.directory, item.profile.as_deref(), true,
+                &item.workflow, input, &record.workspace, &record.directory.join("trace"), item.profile.as_deref(), true,
             ).await,
             Err(error) => Run::input_error(&item.workflow, error),
         }
@@ -1135,7 +1141,7 @@ async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<b
 pub fn run() {
     let application = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
-            if arguments.iter().any(|argument| argument == "--settings") {
+            if arguments.iter().any(|argument| matches!(argument.as_str(), "--dashboard" | "--settings")) {
                 request_settings(app);
             } else if arguments.iter().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
                 welcome(app, false);
@@ -1202,7 +1208,7 @@ pub fn run() {
             if !registered && !startup {
                 cancel(app.handle(), None, Notice::ShortcutUnavailable);
             }
-            if std::env::args_os().any(|argument| argument == "--settings") {
+            if std::env::args_os().skip(1).any(|argument| argument == "--dashboard" || argument == "--settings") {
                 request_settings(app.handle());
             } else if std::env::args_os().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
                 welcome(app.handle(), false);

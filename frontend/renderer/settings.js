@@ -37,7 +37,7 @@ const errorKeys = new Map([
   ["Could not read or change login settings.", "startupFailed"],
   ["Could not read or save encrypted Windows credentials.", "providerKeyStorage"],
   ["Could not read or save credentials in the macOS Keychain.", "providerKeyStorage"],
-  ["Open Settings to configure the provider and credentials.", "workerSetup"],
+  ["Open the Dashboard to configure the provider and credentials.", "workerSetup"],
 ]);
 const providerErrorKeys = new Set([
   "baseUrlRequired", "baseUrlInvalid", "baseUrlHttpsRequired", "baseUrlExtraParts",
@@ -52,8 +52,12 @@ function setError(id, error) {
 }
 
 function renderLanguage(preference) {
+  const before = document.documentElement.lang;
   uiLanguage = languagePicker.value = preference;
   useLanguage(uiLanguage);
+  if (before !== document.documentElement.lang && tabs[tab]?.id === "workflows-tab") {
+    window.dispatchEvent(new Event("synumi-workflows-open"));
+  }
   if (byId("model-status").dataset.i18n === "providerConnected") renderConnectionSuccess();
 }
 
@@ -111,7 +115,7 @@ const startup = byId("start-at-login");
 const startupApprove = byId("startup-approve");
 const accessibilityButton = byId("accessibility-permission");
 const accessibilityRecheck = byId("accessibility-recheck");
-let tab = 0, model, general, account, startupState, accountBusy = true, saving = false;
+let tab, model, general, account, startupState, accountBusy = true, saving = false;
 let accountModels, accountModel = "";
 let accessibilityFeedback, accessibilityRequest = 0;
 let startupRequest = 0, changingStartup = false;
@@ -149,11 +153,13 @@ window.addEventListener("resize", syncWindowState);
 syncWindowState();
 
 function showTab(index, focus = false) {
-  if (index !== tab) byId("settings-content").scrollTop = 0;
+  const switched = index !== tab;
+  if (switched) byId("settings-content").scrollTop = 0;
   tab = index;
   const onModel = tabs[tab] === modelTab;
   const onWorkflows = tabs[tab].id === "workflows-tab";
-  if (!onWorkflows) window.dispatchEvent(new Event("synumi-workflows-hidden"));
+  byId("workflow-library").hidden = !onWorkflows;
+  if (switched && !onWorkflows) window.dispatchEvent(new Event("synumi-workflows-hidden"));
   tabs.forEach((button, position) => {
     button.setAttribute("aria-selected", String(position === index));
     button.tabIndex = position === index ? 0 : -1;
@@ -169,14 +175,14 @@ function showTab(index, focus = false) {
   byId("settings-footer").hidden = onWorkflows || (!onModel && !byId("config-status").textContent);
   if (focus) tabs[index].focus();
   if (onModel && chatgpt && accountModels === undefined) void loadAccountModels();
-  if (onWorkflows) window.dispatchEvent(new Event("synumi-workflows-open"));
+  if (switched && onWorkflows) window.dispatchEvent(new Event("synumi-workflows-open"));
 }
 
 tabs.forEach((button, index) => button.addEventListener("click", () => showTab(index)));
 tabList.addEventListener("keydown", (event) => {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  const direction = ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 1;
   showTab(event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (tab + direction + tabs.length) % tabs.length, true);
 });
 
@@ -514,7 +520,7 @@ async function initialize() {
       if (startupState) renderStartup(startupState);
       void checkAccessibility();
       setInterval(() => {
-        if (tab === 0 && document.visibilityState === "visible") void checkAccessibility();
+        if (tabs[tab].id === "refine-tab" && document.visibilityState === "visible") void checkAccessibility();
       }, 2000);
     }
   }, (error) => setError("config-status", error)).finally(() => showTab(tab));

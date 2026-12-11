@@ -1,7 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildGraph, topologyKey } from "../workflow-graph/model.mjs";
+import { buildGraph, positionInspector, runPath, topologyKey } from "../workflow-graph/model.mjs";
 import fixture from "./workflow-graph-fixture.cjs";
+
+test("the node inspector flips horizontally and stays within the canvas", () => {
+  const canvas = { width: 650, height: 330 };
+  const right = positionInspector({ left: 18, right: 200, top: 242, bottom: 305 }, canvas, 298);
+  assert.equal(right.side, "right");
+  assert.ok(right.left > 200 && right.left + right.width <= canvas.width);
+  assert.ok(right.top + 298 <= canvas.height);
+  const left = positionInspector({ left: 470, right: 620, top: 22, bottom: 83 }, canvas, 200);
+  assert.equal(left.side, "left");
+  assert.ok(left.left >= 0 && left.left + left.width < 470);
+});
+
+test("a narrow canvas places the inspector below or above the selected node", () => {
+  const canvas = { width: 350, height: 340 };
+  const below = positionInspector({ left: 85, right: 265, top: 20, bottom: 80 }, canvas, 300);
+  assert.equal(below.side, "below");
+  assert.ok(below.top > 80 && below.top + below.maxHeight <= canvas.height);
+  const above = positionInspector({ left: 85, right: 265, top: 234, bottom: 300 }, canvas, 300);
+  assert.equal(above.side, "above");
+  assert.ok(above.top >= 0 && above.top + above.maxHeight < 234);
+  assert.equal(positionInspector({ left: 380, right: 560, top: 20, bottom: 80 }, canvas, 110), null);
+});
+
+test("the report highlights only control pairs actually visited until the failure", () => {
+  const steps = [
+    { id: "input", status: "ok" }, { id: "branch", status: "ok" },
+    { id: "notes", status: "failed" }, { id: "summary", status: "skipped" },
+    { id: "output", status: "skipped" },
+  ];
+  assert.deepEqual([...runPath(steps)].map(JSON.parse), [["input", "branch"], ["branch", "notes"]]);
+});
 
 test("the workflow graph draws one connection for all data going to the same target", () => {
   const { edges, positions } = buildGraph(fixture.workflowGraphFixture("initial"));

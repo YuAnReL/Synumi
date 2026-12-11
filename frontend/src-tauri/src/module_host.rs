@@ -188,9 +188,11 @@ impl ModuleHost {
         workflow: &Workflow,
         input: Data,
         workspace: &Path,
+        trace_directory: &Path,
         profile: Option<&str>,
         real_actions: bool,
     ) -> Run {
+        let trace = workflow::RunTrace::start(workspace, trace_directory, workflow, &input).ok();
         let prepared = match &workflow.dependencies {
             Some(dependencies) => match workflow::prepared_dependencies(&self.dependency_directory, dependencies) {
                 Ok(prepared) => Some(prepared),
@@ -221,7 +223,7 @@ impl ModuleHost {
                 secret: secret.as_deref(),
                 capabilities,
             });
-        workflow::execute_prepared(workflow, input, workspace, model, real_actions, prepared).await
+        workflow::execute_recorded(workflow, input, workspace, model, real_actions, prepared, trace.as_ref()).await
     }
 
     pub fn dependencies_ready(&self, workflow: &Workflow) -> bool {

@@ -553,10 +553,10 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     byId(id).setAttribute("aria-controls", /\baria-controls="([^"]+)"/.exec(button)[1]);
     return id;
   });
-  assert.deepEqual(tabIds, ["refine-tab", "model-tab", "workflows-tab"]);
-  const [generalTab, providerTab, workflowsTab] = tabIds.map(byId);
+  assert.deepEqual(tabIds, ["workflows-tab", "refine-tab", "model-tab"]);
+  const [workflowsTab, generalTab, providerTab] = tabIds.map(byId);
   const tabList = new Element();
-  tabList.querySelectorAll = () => [generalTab, providerTab, workflowsTab];
+  tabList.querySelectorAll = () => [workflowsTab, generalTab, providerTab];
   const form = byId("configuration");
   form.querySelector = () => tabList;
   const controls = new Element();
@@ -631,8 +631,8 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       }
     }, crypto, TextEncoder, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
   });
-  vm.runInContext(renderer, context);
   if (workflow) vm.runInContext(rendererSource("workflows.js"), context);
+  vm.runInContext(renderer, context);
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
   return { byId, requests, window, document, generalTab, providerTab, workflowsTab, tabList, themeOptions,
@@ -643,7 +643,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
 test("Mac Settings opens Accessibility and confirms permission independently", async () => {
   let status = false;
   let canOpen = true;
-  const { byId, requests, window, settle, tick } = settingsFixture({ macAction(action) {
+  const { byId, requests, window, settle, tick, generalTab } = settingsFixture({ macAction(action) {
     if (action === "startup_get") return { available: true, enabled: false };
     if (action === "accessibility_open") {
       if (!canOpen) throw "Synthetic System Settings failure";
@@ -656,6 +656,7 @@ test("Mac Settings opens Accessibility and confirms permission independently", a
   const button = byId("accessibility-permission");
   const recheck = byId("accessibility-recheck");
   await settle();
+  generalTab.dispatchEvent(new Event("click"));
   assert.equal(label.dataset.i18n, "accessibilityHelp");
   button.dispatchEvent(new Event("click"));
   assert.equal(label.dataset.i18n, "accessibilityOpening");
@@ -730,18 +731,20 @@ test("Mac login startup can be enabled, approved externally, then disabled", asy
   assert.equal(startup.checked, false);
 });
 
-test("Settings opens on General and saves the active settings tab", async () => {
+test("the Dashboard opens Workflows and saves the active model page", async () => {
   const accountAction = (action) => action === "account_models" ? ["example-model"] :
     { active: "example", connected: true, sharing: true };
-  const { byId, requests, generalTab, providerTab, tabList, focused, settle, submit } =
+  const { byId, requests, generalTab, providerTab, workflowsTab, tabList, focused, settle, submit } =
     settingsFixture({ accountAction });
   const save = byId("save-settings");
   const content = byId("settings-content");
   assert.equal(save.disabled, true);
   await settle();
 
-  assert.equal(generalTab.getAttribute("aria-selected"), "true");
-  assert.equal(byId("refine-panel").hidden, false);
+  assert.equal(workflowsTab.getAttribute("aria-selected"), "true");
+  assert.equal(byId("workflows-panel").hidden, false);
+  assert.equal(byId("workflow-library").hidden, false);
+  assert.equal(byId("refine-panel").hidden, true);
   assert.equal(byId("model-panel").hidden, true);
   assert.equal(save.hidden, true);
   content.scrollTop = 120;
@@ -751,10 +754,10 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(content.scrollTop, 120);
 
   const press = (key) => tabList.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
+  press("ArrowDown");
+  assert.equal(focused(), generalTab);
+  assert.equal(byId("workflow-library").hidden, true);
   press("End");
-  assert.equal(focused(), byId("workflows-tab"));
-  assert.equal(byId("settings-footer").hidden, true);
-  press("ArrowLeft");
   assert.equal(focused(), providerTab);
   assert.equal(byId("model-panel").hidden, false);
   assert.equal(content.scrollTop, 0);
@@ -767,8 +770,9 @@ test("Settings opens on General and saves the active settings tab", async () => 
   assert.equal(content.scrollTop, 180);
 
   press("Home");
-  assert.equal(focused(), generalTab);
+  assert.equal(focused(), workflowsTab);
   assert.equal(byId("model-panel").hidden, true);
+  assert.equal(byId("settings-footer").hidden, true);
   assert.equal(content.scrollTop, 0);
 });
 
@@ -1074,6 +1078,33 @@ async function openBuiltInPolish(custom, workflowAction) {
   await settle();
   return fixture;
 }
+
+test("the Dashboard keeps the workflow library and toggles the tools independently of the editor", async () => {
+  const { byId, generalTab, workflowsTab, requests, settle, focused } = await openBuiltInPolish();
+  const active = byId("workflow-list").children[0].children[0];
+  assert.equal(active.getAttribute("aria-current"), "true");
+  assert.equal(byId("workflow-library").hidden, false);
+  active.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(requests.filter(({ action }) => action === "workflow_read").length, 1);
+  const toggle = byId("workflow-tools-toggle");
+  toggle.dispatchEvent(new Event("click"));
+  assert.equal(byId("workflow-tools").hidden, true);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  toggle.dispatchEvent(new Event("click"));
+  assert.equal(byId("workflow-tools").hidden, false);
+
+  generalTab.dispatchEvent(new Event("click"));
+  workflowsTab.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("workflow-editor").hidden, false);
+  assert.equal(byId("workflow-welcome").hidden, true);
+
+  byId("workflow-back").dispatchEvent(new Event("click"));
+  assert.equal(byId("workflow-editor").hidden, true);
+  assert.equal(byId("workflow-welcome").hidden, false);
+  assert.equal(focused(), byId("workflow-list").children[0].children[0]);
+});
 
 test("the built-in workflow saves its values through the generic parameters panel", async () => {
   const { byId, requests, settle } = await openBuiltInPolish();

@@ -283,7 +283,7 @@ impl Settings {
         window: &WebviewWindow,
     ) -> Result<Value, &'static str> {
         if window.label() != WINDOW {
-            return Err("Settings window required.");
+            return Err("Dashboard window required.");
         }
         match action {
             "general_get" => Ok(self.state()),
@@ -333,7 +333,7 @@ impl Settings {
                 let login = Arc::new(Notify::new());
                 let module_host = module_host?;
                 if !window.is_visible().unwrap_or(false) {
-                    return Err("Open Settings to sign in.");
+                    return Err("Open the Dashboard to sign in.");
                 }
                 {
                     let mut current = self.login.lock().unwrap();
@@ -355,7 +355,7 @@ impl Settings {
             }
             "model_get" | "model_save" | "model_test" | "account_status" | "account_models" | "account_select"
             | "account_signout" | "account_usage" => module_host?.desktop_settings(action, value).await,
-            _ => Err("Invalid Settings action."),
+            _ => Err("Invalid Dashboard action."),
         }
     }
 }

@@ -5,6 +5,7 @@
     {
       "id": "input",
       "name": "Input",
+      "description": { "en": "Read the text from the active app, or use recently copied text when the field is unavailable.", "zh-CN": "读取当前应用中的文本，无法读取时使用最近复制的文本。", "zh-TW": "讀取目前應用程式中的文字，無法讀取時使用最近複製的文字。" },
       "type": "input",
       "source": "focused_text",
       "modalities": [
@@ -14,12 +15,14 @@
     {
       "id": "protect",
       "name": "Protect code and links",
+      "description": { "en": "Protect code, links, and other literal content before sending the draft to the model.", "zh-CN": "发给模型前，先保护代码、链接等需要保留原样的内容。", "zh-TW": "傳送給模型前，先保護程式碼、連結等需要保留原樣的內容。" },
       "type": "program",
       "script": "scripts/polish_protect.js"
     },
     {
       "id": "polish",
       "name": "Polish or translate",
+      "description": { "en": "Polish or translate the draft according to the workflow settings while preserving its meaning.", "zh-CN": "按工作流设置润色或翻译文本，并保留原意。", "zh-TW": "依工作流程設定潤飾或翻譯文字，並保留原意。" },
       "type": "llm",
       "modalities": [
         "text"
@@ -29,12 +32,14 @@
     {
       "id": "restore",
       "name": "Restore protected content",
+      "description": { "en": "Put the protected content back into the edited draft.", "zh-CN": "将之前保护的内容还原到编辑后的文本中。", "zh-TW": "將先前保護的內容還原到編輯後的文字中。" },
       "type": "program",
       "script": "scripts/polish_restore.js"
     },
     {
       "id": "output",
       "name": "Review suggestion",
+      "description": { "en": "Show the edited text for approval before writing it back or copying it.", "zh-CN": "显示编辑后的文本，确认后再写回或复制。", "zh-TW": "顯示編輯後的文字，確認後再寫回或複製。" },
       "type": "output",
       "action": "review"
     }

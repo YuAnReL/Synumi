@@ -6,6 +6,51 @@ const rowGap = 46;
 const fields = ["text", "audio", "vision"];
 const executionPort = "execution";
 
+export function positionInspector(node, canvas, contentHeight) {
+  const { left, right, top, bottom } = node;
+  const { width, height } = canvas;
+  const inset = 10;
+  const gap = 11;
+  const maxWidth = 340;
+  const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+  if (width <= inset * 2 || height <= inset * 2 || right < 0 || left > width || bottom < 0 || top > height) return null;
+
+  const maxHeight = Math.min(360, height - 2 * inset);
+  const centerX = (left + right) / 2;
+  const centerY = (top + bottom) / 2;
+  const roomRight = width - inset - right - gap;
+  const roomLeft = left - inset - gap;
+  if (Math.max(roomRight, roomLeft) >= 196) {
+    const side = roomRight >= Math.min(maxWidth, roomLeft) ? "right" : "left";
+    const panelWidth = Math.min(maxWidth, side === "right" ? roomRight : roomLeft);
+    const panelHeight = Math.min(contentHeight || 180, maxHeight);
+    const y = clamp(centerY - 32, inset, height - inset - panelHeight);
+    return { side, width: panelWidth, maxHeight, top: y,
+      left: side === "right" ? right + gap : left - gap - panelWidth,
+      arrow: clamp(centerY - y, 13, panelHeight - 13) };
+  }
+
+  const panelWidth = Math.min(maxWidth, width - 2 * inset);
+  const x = clamp(centerX - panelWidth / 2, inset, width - inset - panelWidth);
+  const roomBelow = height - inset - bottom - gap;
+  const roomAbove = top - inset - gap;
+  const available = Math.max(roomBelow, roomAbove);
+  if (available < 120) {
+    return { side: "overlay", width: panelWidth, maxHeight, top: inset, left: x };
+  }
+  const side = roomBelow >= roomAbove ? "below" : "above";
+  const limit = Math.min(maxHeight, available);
+  return { side, width: panelWidth, maxHeight: limit, left: x,
+    top: side === "below" ? bottom + gap : top - gap - Math.min(contentHeight || 180, limit),
+    arrow: clamp(centerX - x, 13, panelWidth - 13) };
+}
+
+export function runPath(steps = []) {
+  const visited = steps.filter((step) => step.status !== "skipped");
+  return new Set(visited.slice(0, -1).map((step, index) =>
+    JSON.stringify([step.id, visited[index + 1].id])));
+}
+
 export function topologyKey({ nodes, routes, wires }) {
   return JSON.stringify([
     nodes.map(({ id }) => id).sort(),
@@ -69,6 +114,8 @@ export function buildGraph({ nodes, routes, wires }) {
       const outputs = sortedPorts(card.outputs);
       positions.set(card.id, {
         position: { x, y: depth * (cardHeight + rowGap) },
+        initialWidth: sizes[index],
+        initialHeight: cardHeight,
         style: { width: sizes[index], height: cardHeight },
         inputs, outputs,
       });

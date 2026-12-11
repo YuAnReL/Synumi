@@ -1,6 +1,6 @@
 use super::{
     definition::valid_text, media, parameters::ParameterValues, program, Data, Modality, NodeKind,
-    Output, Workflow, MAX_TEXT,
+    Output, RunTrace, Workflow, MAX_TEXT,
 };
 use crate::{providers::StructuredRequest, Client, Settings};
 use serde::Serialize;
@@ -115,6 +115,18 @@ pub async fn execute_prepared(
     real_actions: bool,
     prepared: Option<super::PreparedDependencies>,
 ) -> Run {
+    execute_recorded(workflow, input, workspace, model, real_actions, prepared, None).await
+}
+
+pub async fn execute_recorded(
+    workflow: &Workflow,
+    input: Data,
+    workspace: &Path,
+    model: Option<Model<'_>>,
+    real_actions: bool,
+    prepared: Option<super::PreparedDependencies>,
+    recorder: Option<&RunTrace>,
+) -> Run {
     if let Err(error) = workflow.validate() {
         return Run::input_error(workflow, error);
     }
@@ -147,11 +159,13 @@ pub async fn execute_prepared(
     loop {
         let started = Instant::now();
         let mut step = NodeReport::new(&node.id, &node.name);
+        let mut recorded_input = None;
         let result = async {
             if matches!(node.kind, NodeKind::Input { .. }) {
                 return Ok(input.clone());
             }
             let incoming = gather(workflow, &node.id, &values)?;
+            recorded_input = recorder.and_then(|trace| trace.capture(&incoming).ok());
             step.input = Some(trace(&incoming));
             match &node.kind {
                 NodeKind::Llm {
@@ -222,6 +236,10 @@ pub async fn execute_prepared(
         }
         .await;
         step.elapsed_ms = started.elapsed().as_millis() as u64;
+        if let Some(trace) = recorder {
+            let recorded_output = result.as_ref().ok().and_then(|value| trace.capture(value).ok());
+            let _ = trace.write_node(&node.id, recorded_input, recorded_output);
+        }
         match result {
             Ok(value) => {
                 step.status = "ok";

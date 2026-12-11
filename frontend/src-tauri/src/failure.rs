@@ -22,7 +22,7 @@ impl Failure {
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::Setup => "Open Settings to configure the provider and credentials.",
+            Self::Setup => "Open the Dashboard to configure the provider and credentials.",
             Self::Capture => "Could not read the input. Copy the draft and press the refinement shortcut again.",
             Self::Verify => "The original input could not be verified. Review the current draft again.",
             Self::Model => "Could not refine the draft. Check the preview's API settings and connection.",

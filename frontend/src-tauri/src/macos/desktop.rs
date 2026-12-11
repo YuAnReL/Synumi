@@ -37,9 +37,9 @@ impl TrayMenu {
             language
         };
         match language {
-            "zh-CN" => ["设置…", "如何润色", "退出"],
-            "zh-TW" => ["設定…", "如何潤飾", "結束"],
-            _ => ["Settings…", "How to refine", "Quit"],
+            "zh-CN" => ["Dashboard…", "如何润色", "退出"],
+            "zh-TW" => ["Dashboard…", "如何潤飾", "結束"],
+            _ => ["Dashboard…", "How to refine", "Quit"],
         }
     }
 }

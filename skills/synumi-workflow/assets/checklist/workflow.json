@@ -19,17 +19,18 @@
     }
   },
   "nodes": [
-    {"id": "input", "name": "Read text", "type": "input", "source": "focused_text", "modalities": ["text"]},
+    {"id": "input", "name": "Read text", "description": "Collect text from the active app or recent clipboard.", "type": "input", "source": "focused_text", "modalities": ["text"]},
     {
       "id": "check",
       "name": "Is the text blank?",
+      "description": "Send blank input to the explanation and other text to the formatter.",
       "type": "branch",
       "cases": [{"when": {"op": "empty_text"}, "exit": "blank"}],
       "default": "format"
     },
-    {"id": "format", "name": "Format list", "type": "program", "script": "scripts/format.js"},
-    {"id": "empty", "name": "Explain empty input", "type": "program", "script": "scripts/empty.js"},
-    {"id": "output", "name": "Show list", "type": "output", "action": "show"}
+    {"id": "format", "name": "Format list", "description": "Turn the text into a checklist using the selected style and item limit.", "type": "program", "script": "scripts/format.js"},
+    {"id": "empty", "name": "Explain empty input", "description": "Tell the user why no checklist was created.", "type": "program", "script": "scripts/empty.js"},
+    {"id": "output", "name": "Show list", "description": "Display the checklist or the blank-input explanation.", "type": "output", "action": "show"}
   ],
   "routes": [
     {"from": "input", "to": "check"},

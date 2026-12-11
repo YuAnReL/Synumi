@@ -20,6 +20,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use uuid::Uuid;
 
 mod authoring;
+mod records;
+mod test_cases;
 
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -70,6 +72,7 @@ struct Stored {
 #[serde(deny_unknown_fields)]
 struct Freeze {
     id: Option<String>,
+    session: Option<String>,
     shortcut: String,
     source: Option<String>,
     profile: Option<String>,
@@ -80,6 +83,7 @@ struct Freeze {
 #[serde(deny_unknown_fields)]
 struct DebugRun {
     session: String,
+    workflow_id: Option<String>,
     profile: Option<String>,
     source: Option<String>,
     workflow: Workflow,
@@ -88,6 +92,10 @@ struct DebugRun {
     real_actions: bool,
     #[serde(skip)]
     author: Option<authoring::TrialMetadata>,
+    #[serde(skip)]
+    test_case: Option<Arc<test_cases::TestCase>>,
+    #[serde(skip)]
+    replay_of: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +120,7 @@ pub struct Workflows {
     saved: Mutex<Vec<Arc<SavedWorkflow>>>,
     freeze: tokio::sync::Mutex<()>,
     history: Mutex<()>,
+    test_cases: Mutex<()>,
     authoring: authoring::AuthorSessions,
 }
 
@@ -171,6 +180,7 @@ impl Workflows {
             saved: Mutex::new(saved.into_iter().map(Arc::new).collect()),
             freeze: Default::default(),
             history: Default::default(),
+            test_cases: Default::default(),
             authoring: Default::default(),
         };
         store.close_trials();
@@ -238,6 +248,19 @@ impl Workflows {
             "workflow_read" => self.saved(value.as_str().ok_or("workflowMissing")?).map(|item| item.value()),
             "workflow_profiles" => module_host?.workflow_profiles(),
             "workflow_profile_save" => module_host?.save_workflow_profile(value),
+            "workflow_test_case_get" => {
+                let address = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+                Ok(json!(self.load_test_case(&address)?.map(|case| case.view())))
+            }
+            "workflow_test_case_save" => {
+                let edit = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+                self.edit_test_case(edit)
+            }
+            "workflow_report_view" => self.report_view(&value),
+            "workflow_report_node" => self.report_node(&value),
+            "workflow_report_media" => self.report_media(&value),
+            "workflow_replay" => self.replay(app, module_host?, value).await,
+            "workflow_test_case_adopt" => self.adopt_test_case(value),
             "workflow_dependencies_status" => {
                 let workflow = serde_json::from_value(value).map_err(|_| "workflowInvalidDraft")?;
                 Ok(json!(module_host?.dependencies_ready(&workflow)))
@@ -252,7 +275,7 @@ impl Workflows {
             }
             "workflow_debug" => {
                 let request = serde_json::from_value(value).map_err(|_| "workflowInvalidDraft")?;
-                self.debug(app, module_host?, request).await
+                self.manual_debug(app, module_host?, request).await
             }
             "workflow_history" => {
                 let item = self.saved(value.as_str().ok_or("workflowMissing")?)?;
@@ -294,25 +317,35 @@ impl Workflows {
         &self,
         app: &AppHandle,
         host: &ModuleHost,
-        run: DebugRun,
+        mut run: DebugRun,
     ) -> Result<Value, &'static str> {
         run.workflow.validate()?;
+        if run.test_case.is_none() && run.sample.is_empty() && run.source.is_none() {
+            let address = test_cases::CaseAddress { session: run.session.clone(), workflow: run.workflow_id.clone() };
+            if let Some(case) = self.load_test_case(&address)?.filter(|case| !case.sample.is_empty()) {
+                run.sample = case.sample.clone();
+                run.test_case = Some(Arc::new(case));
+            }
+        }
         let id = Uuid::new_v4().to_string();
         let directory = self.trial_directory(&run.session, &id)?;
-        fs::create_dir_all(&directory).map_err(|_| "workflowWorkspaceFailed")?;
+        let workspace = directory.join("workspace");
+        let trace = directory.join("trace");
+        fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
         let (source, modalities) = run.workflow.input().ok_or("workflowEndpoints")?;
         let input = match (source, run.source.as_deref()) {
             (Input::File, Some(path)) if Path::new(path).is_absolute() => {
-                workflow::file_input(&directory, Path::new(path), modalities)
+                workflow::file_input(&workspace, Path::new(path), modalities)
             }
-            _ => workflow::sample_input(&directory, run.sample, modalities),
+            _ => workflow::sample_input(&workspace, run.sample, modalities),
         };
         let mut result = match input {
             Ok(data) => {
                 host.run_workflow(
                     &run.workflow,
                     data,
-                    &directory,
+                    &workspace,
+                    &trace,
                     run.profile.as_deref(),
                     run.real_actions,
                 )
@@ -347,16 +380,19 @@ impl Workflows {
             });
         }
         let output = result.data.and_then(|data|data.text);
-        let mut record = json!({"id":id,"started":now(),"report":result.report,
-            "result":output,"artifacts":artifacts(&directory)});
+        let mut record = json!({"id":id,"started":now(),"report":result.report,"replay_of":run.replay_of,
+            "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref()),
+            "trace_available":trace.join("input.json").is_file(),
+            "result":output,"artifacts":artifacts(&workspace)});
         if let Some(author) = run.author {
-            let comparison = result.report.error.is_none().then(|| author.expected.as_ref())
-                .flatten().map(|expected| output.as_ref() == Some(expected));
             record["revision"] = json!(author.revision);
             record["request_id"] = json!(author.request);
-            record["sample_id"] = json!(author.sample);
-            record["sample_source"] = json!(author.sample_source);
-            record["expectation_matched"] = json!(comparison);
+        }
+        if let Some(case) = run.test_case {
+            record["test_case"] = case.snapshot();
+            record["sample_id"] = json!(case.id);
+            record["sample_source"] = json!(if case.input_source == test_cases::CaseSource::Agent { "generated" } else { "provided" });
+            evaluate_test_case(&mut record, &case);
         }
         save_report(&directory, &record)?;
         Ok(record)
@@ -387,6 +423,7 @@ impl Workflows {
             let item = self.saved(value["workflow"].as_str().ok_or("workflowMissing")?)?;
             self.root.join("runs").join(&item.id).join(id)
         };
+        let directory = artifact_workspace(&directory);
         let name = value["name"].as_str().ok_or("workflowMissing")?;
         if !artifacts(&directory).iter().any(|item| item == name) {
             return Err("workflowMissing");
@@ -400,11 +437,13 @@ impl Workflows {
         let id = Uuid::new_v4().to_string();
         let root = self.root.join("runs").join(&item.id);
         let directory = root.join(&id);
-        fs::create_dir_all(&directory).map_err(|_| "workflowWorkspaceFailed")?;
+        let workspace = directory.join("workspace");
+        fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
         Ok(FormalRun {
             store: self,
             root,
             directory,
+            workspace,
             id,
             revision: item.revision.clone(),
             started: now(),
@@ -450,6 +489,12 @@ impl Workflows {
         let (binding, shortcut) =
             settings::shortcut(&freeze.shortcut).ok_or("workflowInvalidShortcut")?;
         let _guard = self.freeze.lock().await;
+        let _test_guard = self.test_cases.lock().unwrap();
+        let staged_case = if freeze.id.is_none() {
+            freeze.session.as_ref().map(|session| self.load_test_case(&test_cases::CaseAddress {
+                session: session.clone(), workflow: None,
+            })).transpose()?.flatten()
+        } else { None };
         let mut next = self.saved.lock().unwrap().clone();
         let index = match &freeze.id {
             Some(id) => next
@@ -498,12 +543,19 @@ impl Workflows {
             let _ = fs::remove_dir_all(&directory);
             return Err("workflowShortcutUnavailable");
         }
-        if settings::replace(&self.root.join("workflows.json"), &bytes).is_err() {
+        let case_path = self.saved_case_path(&item.id);
+        let saved = staged_case.as_ref().map(|case| test_cases::write_case(&case_path, case)).transpose()
+            .and_then(|_| settings::replace(&self.root.join("workflows.json"), &bytes)
+                .map_err(|_| "workflowSaveFailed"));
+        if let Err(error) = saved {
             if changed {
                 let _ = app.global_shortcut().unregister(binding);
             }
+            if staged_case.is_some() {
+                let _ = fs::remove_file(case_path);
+            }
             let _ = fs::remove_dir_all(&directory);
-            return Err("workflowSaveFailed");
+            return Err(error);
         }
         *self.saved.lock().unwrap() = next;
         if let Some(old) = old.filter(|_| changed) {
@@ -511,6 +563,25 @@ impl Workflows {
         }
         Ok(item.value())
     }
+}
+
+fn evaluate_test_case(record: &mut Value, case: &test_cases::TestCase) {
+    let Some(expectation) = &case.expectation else { return };
+    let result = expectation.evaluate(record["result"].as_str(), &record["report"]);
+    record["expectation_matched"] = json!(match result["status"].as_str() {
+        Some("passed") => Some(true), Some("failed") => Some(false), _ => None,
+    });
+    let evaluation = json!({"case_revision":case.revision, "expectation":expectation,
+        "source":case.expectation_source, "result":result});
+    if let Some(previous) = record.get("test_evaluation").cloned() {
+        if record["previous_evaluations"].is_null() {
+            record["previous_evaluations"] = json!([]);
+        }
+        if let Some(items) = record["previous_evaluations"].as_array_mut() {
+            items.push(previous);
+        }
+    }
+    record["test_evaluation"] = evaluation;
 }
 
 fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &'static str> {
@@ -531,6 +602,7 @@ pub(crate) struct FormalRun<'a> {
     store: &'a Workflows,
     root: PathBuf,
     pub directory: PathBuf,
+    pub workspace: PathBuf,
     id: String,
     revision: String,
     started: u64,
@@ -568,7 +640,8 @@ impl Drop for FormalRun<'_> {
     fn drop(&mut self) {
         let _guard = self.store.history.lock().unwrap();
         let record = json!({"id":self.id,"started":self.started,"revision":self.revision,"status":self.outcome,
-            "report":self.report,"artifacts":artifacts(&self.directory)});
+            "trace_available":self.directory.join("trace").join("input.json").is_file(),
+            "report":self.report,"artifacts":artifacts(&self.workspace)});
         if save_report(&self.directory, &record).is_err() {
             let _ = fs::remove_dir_all(&self.directory);
             return;
@@ -579,6 +652,11 @@ impl Drop for FormalRun<'_> {
             }
         }
     }
+}
+
+fn artifact_workspace(directory: &Path) -> PathBuf {
+    let workspace = directory.join("workspace");
+    if workspace.is_dir() { workspace } else { directory.to_owned() }
 }
 
 fn definition_path(root: &Path, id: &str, revision: &str) -> PathBuf {

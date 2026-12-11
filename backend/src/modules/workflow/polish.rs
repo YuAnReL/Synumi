@@ -57,6 +57,7 @@ pub(super) fn upgrade_step(
     workflow.nodes.push(Node {
         id,
         name,
+        description: None,
         kind: NodeKind::Llm {
             instructions,
             modalities: vec![Modality::Text],
@@ -130,6 +131,7 @@ fn add_protection(workflow: &mut Workflow, id: &str) {
     workflow.nodes.push(Node {
         id: protect,
         name: "Protect code and links".into(),
+        description: None,
         kind: NodeKind::Program {
             script: protect_script,
         },
@@ -137,6 +139,7 @@ fn add_protection(workflow: &mut Workflow, id: &str) {
     workflow.nodes.push(Node {
         id: restore,
         name: "Restore protected content".into(),
+        description: None,
         kind: NodeKind::Program {
             script: restore_script,
         },

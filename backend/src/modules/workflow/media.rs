@@ -1,13 +1,14 @@
 use super::{Data, Media, Modality};
 use crate::{providers::MediaPart, Settings};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
-const MAX_MEDIA: usize = 16 * 1024 * 1024;
+pub const MAX_SAMPLE_MEDIA: usize = 16 * 1024 * 1024;
+const MAX_MEDIA: usize = MAX_SAMPLE_MEDIA;
 const MAX_TEXT: usize = super::MAX_TEXT;
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sample {
     pub text: Option<String>,
@@ -15,6 +16,26 @@ pub struct Sample {
     pub vision: Option<String>,
 }
 
+impl Sample {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_none() && self.audio.is_none() && self.vision.is_none()
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.text.as_ref().is_some_and(|text| text.len() > MAX_TEXT || text.contains('\0')) {
+            return Err("workflowSampleRequired");
+        }
+        for (encoded, field) in [(&self.audio, super::Field::Audio), (&self.vision, super::Field::Vision)] {
+            if let Some(encoded) = encoded {
+                let bytes = decode(encoded)?;
+                if media_type(&bytes).is_none_or(|(kind, _, _)| kind.field() != field) {
+                    return Err("workflowInvalidMedia");
+                }
+            }
+        }
+        Ok(())
+    }
+}
 pub fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {

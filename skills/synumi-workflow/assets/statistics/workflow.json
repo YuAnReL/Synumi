@@ -2,9 +2,9 @@
   "version": 4,
   "name": "Summarize numbers",
   "nodes": [
-    {"id":"input","name":"Read numbers","type":"input","source":"focused_text","modalities":["text"]},
-    {"id":"stats","name":"Calculate statistics","type":"program","script":"scripts/statistics.js"},
-    {"id":"output","name":"Show statistics","type":"output","action":"show"}
+    {"id":"input","name":"Read numbers","description":"Collect text containing numbers from the active app or recent clipboard.","type":"input","source":"focused_text","modalities":["text"]},
+    {"id":"stats","name":"Calculate statistics","description":"Extract numbers and summarize their distribution.","type":"program","script":"scripts/statistics.js"},
+    {"id":"output","name":"Show statistics","description":"Display the calculated statistics.","type":"output","action":"show"}
   ],
   "routes": [{"from":"input","to":"stats"},{"from":"stats","to":"output"}],
   "wires": [{"from":"input","to":"stats","field":"text"},{"from":"stats","to":"output","field":"text"}]

@@ -1,3 +1,4 @@
+use super::test_cases::{CaseAddress, CaseSource, TestCase};
 use super::{read_report, reports, valid_id, AppHandle, DebugRun, Generate, ModuleHost, Workflows};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
@@ -8,11 +9,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorArguments, AuthorKind, Modality, Requirements, Sample, Workflow,
+    self, AuthorArguments, AuthorKind, AuthorRequest, Modality, Requirements, Sample, Workflow,
 };
 use tauri::Emitter;
 use tokio::sync::watch;
-use uuid::Uuid;
 
 const TOOL_LIMIT: usize = 6;
 const TRIAL_LIMIT: usize = 2;
@@ -25,7 +25,6 @@ pub(super) struct AuthorSessions(Mutex<HashMap<String, AuthorSession>>);
 #[derive(Default)]
 struct AuthorSession {
     notes: Requirements,
-    sample: Option<Arc<TrialSample>>,
     last_trial: Option<String>,
     activity: Vec<Value>,
     active: Option<(String, watch::Sender<bool>)>,
@@ -33,20 +32,9 @@ struct AuthorSession {
     closed: bool,
 }
 
-#[derive(Clone)]
-struct TrialSample {
-    id: String,
-    source: &'static str,
-    sample: Sample,
-    expected: Option<String>,
-}
-
 pub(super) struct TrialMetadata {
     pub request: String,
     pub revision: String,
-    pub sample: String,
-    pub sample_source: &'static str,
-    pub expected: Option<String>,
 }
 
 impl AuthorSessions {
@@ -116,7 +104,9 @@ impl Limits {
 struct Turn {
     cancel: watch::Receiver<bool>,
     notes: Requirements,
-    sample: Option<Arc<TrialSample>>,
+    sample: Option<Arc<TestCase>>,
+    uses_default: bool,
+    replay_of: Option<String>,
     previous_trial: Option<String>,
     previous_activity: Vec<Value>,
     activity: Vec<Value>,
@@ -133,43 +123,6 @@ impl Turn {
         *self.cancel.borrow()
     }
 
-    fn select_sample(&mut self, workflow: &Workflow, args: &AuthorArguments) {
-        if self.limits.trials == 0 {
-            if let Some(expected) = args
-                .expected_text
-                .as_ref()
-                .filter(|text| text.len() <= SAMPLE_BYTES)
-            {
-                if let Some(sample) = self.sample.as_mut() {
-                    Arc::make_mut(sample).expected = Some(expected.clone());
-                }
-            }
-        }
-        if self.sample.is_none()
-            && workflow
-                .input()
-                .is_some_and(|(_, modes)| modes == [Modality::Text])
-        {
-            if let Some(text) = args.sample_text.as_ref().filter(|text| {
-                !text.trim().is_empty() && text.len() <= SAMPLE_BYTES && !text.contains('\0')
-            }) {
-                self.sample = Some(Arc::new(TrialSample {
-                    id: Uuid::new_v4().to_string(),
-                    source: "generated",
-                    sample: Sample {
-                        text: Some(text.clone()),
-                        ..Default::default()
-                    },
-                    expected: args
-                        .expected_text
-                        .as_ref()
-                        .filter(|text| text.len() <= SAMPLE_BYTES)
-                        .cloned(),
-                }));
-            }
-        }
-    }
-
     fn current_trial(&self) -> Option<&Value> {
         self.trial
             .as_ref()
@@ -178,6 +131,92 @@ impl Turn {
 }
 
 impl Workflows {
+    pub(super) async fn manual_debug(
+        &self,
+        app: &AppHandle,
+        host: &ModuleHost,
+        run: DebugRun,
+    ) -> Result<Value, &'static str> {
+        let address = CaseAddress {
+            session: run.session.clone(),
+            workflow: run.workflow_id.clone(),
+        };
+        let case = self
+            .load_test_case(&address)?
+            .filter(|case| !case.sample.is_empty() && case.expectation.is_none());
+        let draft = case.as_ref().map(|_| run.workflow.clone());
+        let profile = run.profile.clone();
+        let mut record = self.debug(app, host, run).await?;
+        if let (Some(case), Some(draft)) = (case, draft) {
+            if record["test_case"]["revision"] == case.revision.as_str() {
+                if let Err(error) = self
+                    .suggest_manual_expectation(
+                        host,
+                        &address,
+                        profile.as_deref(),
+                        case,
+                        draft,
+                        &mut record,
+                    )
+                    .await
+                {
+                    record["test_expectation_notice"] = json!(error);
+                }
+            }
+        }
+        Ok(record)
+    }
+
+    async fn suggest_manual_expectation(
+        &self,
+        host: &ModuleHost,
+        address: &CaseAddress,
+        profile: Option<&str>,
+        mut case: TestCase,
+        draft: Workflow,
+        record: &mut Value,
+    ) -> Result<(), &'static str> {
+        let notes = self
+            .authoring
+            .0
+            .lock()
+            .unwrap()
+            .get(&address.session)
+            .map(|session| session.notes.clone())
+            .unwrap_or_default();
+        let request = AuthorRequest {
+            instruction: "Review this completed first test. Propose the intended expected result with set_expectation if the workflow requirements establish one. Treat the observed result as evidence, including missing items or errors.".into(),
+            turn: 1, recent: Vec::new(), draft: Some(draft), input_modalities: Vec::new(),
+            input_source: None,
+        };
+        let mut test_case = case.snapshot();
+        test_case["text"] = json!(case.sample.text.as_deref().map(|text| clipped(text, 4096)));
+        let context = json!({"state":{"test_case_revision":case.revision,"has_expectation":false,
+            "sample_available":true,"tool_calls_remaining":1,"trial_runs_remaining":0},
+            "test_case":test_case,"last_result":report_summary(record)});
+        let reply = host
+            .author_workflow(&request, profile, &notes, &context)
+            .await?;
+        if reply.kind != AuthorKind::SetExpectation {
+            return Ok(());
+        }
+        let args = reply.arguments()?;
+        if args.case_revision.as_deref() != Some(case.revision.as_str()) {
+            return Err("workflowTestCaseChanged");
+        }
+        let expectation = args.expectation.ok_or("workflowTestExpectationInvalid")?;
+        expectation.validate()?;
+        let revision = case.revision.clone();
+        case.set_expectation(Some(expectation), CaseSource::Agent);
+        case.revise();
+        self.update_test_case(address, Some(&revision), &case)?;
+        super::evaluate_test_case(record, &case);
+        let id = record["id"].as_str().ok_or("workflowMissing")?;
+        super::save_report(&self.trial_directory(&address.session, id)?, record)?;
+        record["default_test_case"] = case.view();
+        Ok(())
+    }
+
     pub(super) async fn generate(
         &self,
         app: &AppHandle,
@@ -188,6 +227,13 @@ impl Workflows {
         if !valid_id(&generate.session) || !valid_id(&generate.request_id) {
             return Err("workflowInvalidRequest");
         }
+        let address = case_address(&generate);
+        let saved_case = self.load_test_case(&address)?.map(Arc::new);
+        let supplied = generate.sample.take().filter(|sample| !sample.is_empty());
+        let uses_default = supplied.is_none();
+        let sample = supplied
+            .map(|sample| Arc::new(TestCase::new(sample, CaseSource::User)))
+            .or(saved_case);
         let (sender, cancel) = watch::channel(false);
         let mut turn = {
             let mut sessions = self.authoring.0.lock().unwrap();
@@ -199,26 +245,12 @@ impl Workflows {
                 return Err("workflowAgentCancelled");
             }
             session.active = Some((generate.request_id.clone(), sender));
-            let supplied = generate.sample.take().map(|sample| {
-                Arc::new(TrialSample {
-                    id: Uuid::new_v4().to_string(),
-                    source: "provided",
-                    sample,
-                    expected: None,
-                })
-            });
-            let sample = supplied
-                .or_else(|| session.sample.clone())
-                .map(|mut sample| {
-                    if sample.expected.is_some() {
-                        Arc::make_mut(&mut sample).expected = None;
-                    }
-                    sample
-                });
             Turn {
                 cancel,
                 notes: session.notes.clone(),
                 sample,
+                uses_default,
+                replay_of: None,
                 previous_trial: session.last_trial.clone(),
                 previous_activity: session.activity.clone(),
                 activity: Vec::new(),
@@ -250,7 +282,6 @@ impl Workflows {
                 return Err("workflowAgentCancelled");
             }
             session.notes = turn.notes;
-            session.sample = turn.sample;
             if !turn.activity.is_empty() {
                 session.activity = turn.activity;
             }
@@ -293,13 +324,26 @@ impl Workflows {
         let mut message = String::new();
         let mut notice = None;
         while !turn.cancelled() {
+            context["test_case"] = turn
+                .sample
+                .as_ref()
+                .map(|case| {
+                    let mut summary = case.snapshot();
+                    summary["text"] =
+                        json!(case.sample.text.as_deref().map(|text| clipped(text, 1024)));
+                    summary["default"] = json!(turn.uses_default);
+                    summary
+                })
+                .unwrap_or_default();
             context["state"] = json!({
                 "revision":turn.revision,
                 "profile":generate.profile,
                 "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
                 "trial_runs_remaining":TRIAL_LIMIT - turn.limits.trials,
-                "sample_available":turn.sample.is_some(),
-                "sample_source":turn.sample.as_ref().map(|sample| sample.source),
+                "sample_available":turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
+                "sample_source":turn.sample.as_ref().map(|case| case.input_source),
+                "test_case_revision":turn.sample.as_ref().map(|case| &case.revision),
+                "has_expectation":turn.sample.as_ref().is_some_and(|case| case.expectation.is_some()),
                 "verification":turn.verification,
                 "saved_workflow":selected.is_some(),
                 "selected_run_id":selected_run.as_ref().map(|record| &record["id"]),
@@ -378,7 +422,7 @@ impl Workflows {
                             generate.request.draft.as_ref(),
                             &candidate,
                         );
-                        turn.select_sample(&candidate, &args);
+                        let sample_result = self.select_sample(generate, turn, &candidate, &args);
                         workflow::merge_requirements(
                             &mut turn.notes,
                             args.requirements,
@@ -396,7 +440,10 @@ impl Workflows {
                         if !fallback.trim().is_empty() {
                             message = fallback;
                         }
-                        if run {
+                        if let Err(error) = sample_result {
+                            turn.verification_error = Some(error);
+                            json!({"error":error})
+                        } else if run {
                             self.preview(app, host, generate, turn, true).await
                         } else {
                             json!({"revision":turn.revision,"status":turn.verification})
@@ -415,10 +462,27 @@ impl Workflows {
                     .read_author_evidence(generate, draft, selected_run.as_ref(), args)
                     .unwrap_or_else(|error| json!({"error":error}));
             } else if kind == AuthorKind::DebugWorkflow {
-                if let Some(draft) = &generate.request.draft {
-                    turn.select_sample(draft, &args);
-                }
-                context["last_result"] = self.preview(app, host, generate, turn, false).await;
+                let sample_result = if let Some(report) =
+                    args.report.as_deref().filter(|_| turn.limits.trials == 0)
+                {
+                    self.select_replay(generate, turn, selected_run.as_ref(), report)
+                } else {
+                    generate
+                        .request
+                        .draft
+                        .as_ref()
+                        .map(|draft| self.select_sample(generate, turn, draft, &args))
+                        .transpose()
+                        .map(|_| ())
+                };
+                context["last_result"] = match sample_result {
+                    Ok(_) => self.preview(app, host, generate, turn, false).await,
+                    Err(error) => json!({"error":error}),
+                };
+            } else if kind == AuthorKind::SetExpectation {
+                context["last_result"] = self
+                    .set_test_expectation(generate, turn, args)
+                    .unwrap_or_else(|error| json!({"error":error}));
             }
             let outcome = &context["last_result"];
             turn.activity.push(json!({
@@ -437,7 +501,144 @@ impl Workflows {
             "verification": if turn.changed || turn.trial.is_some() { Some(turn.verification) } else { None },
             "verification_error":turn.verification_error,
             "revision":turn.revision, "trial":turn.current_trial(),
+            "test_case":self.load_test_case(&case_address(generate))?.map(|case| case.view()),
         }))
+    }
+
+    fn select_sample(
+        &self,
+        generate: &Generate,
+        turn: &mut Turn,
+        workflow: &Workflow,
+        args: &AuthorArguments,
+    ) -> Result<(), &'static str> {
+        if turn.limits.trials != 0
+            || !workflow
+                .input()
+                .is_some_and(|(_, modes)| modes == [Modality::Text])
+            || !args.one_off
+                && !args.replace_sample
+                && turn
+                    .sample
+                    .as_ref()
+                    .is_some_and(|case| !case.sample.is_empty())
+        {
+            return Ok(());
+        }
+        let Some(text) = args.sample_text.as_ref().filter(|text| {
+            !text.trim().is_empty() && text.len() <= SAMPLE_BYTES && !text.contains('\0')
+        }) else {
+            return Ok(());
+        };
+        let sample = Sample {
+            text: Some(text.clone()),
+            ..Default::default()
+        };
+        if args.one_off {
+            turn.sample = Some(Arc::new(TestCase::new(sample, CaseSource::User)));
+            turn.uses_default = false;
+            return Ok(());
+        }
+        let prior = turn.sample.as_deref();
+        if args.replace_sample
+            && (!turn.uses_default
+                || prior.map(|case| case.revision.as_str()) != args.case_revision.as_deref())
+        {
+            return Err("workflowTestCaseChanged");
+        }
+        let mut candidate = prior
+            .cloned()
+            .unwrap_or_else(|| TestCase::new(Sample::default(), CaseSource::Agent));
+        candidate.sample = sample;
+        candidate.input_source = if args.replace_sample {
+            CaseSource::User
+        } else {
+            CaseSource::Agent
+        };
+        candidate.revise();
+        self.update_test_case(
+            &case_address(generate),
+            prior.map(|case| case.revision.as_str()),
+            &candidate,
+        )?;
+        turn.sample = Some(Arc::new(candidate));
+        turn.uses_default = true;
+        Ok(())
+    }
+
+    fn select_replay(
+        &self,
+        generate: &Generate,
+        turn: &mut Turn,
+        selected: Option<&Value>,
+        report: &str,
+    ) -> Result<(), &'static str> {
+        let record = self.author_report(generate, selected, report)?;
+        let id = record["id"].as_str().ok_or("workflowMissing")?;
+        let trial = self.trial_directory(&generate.session, id)?;
+        let workflow = if trial.join(".synumi-run.json").is_file() {
+            None
+        } else {
+            Some(generate.id.clone().ok_or("workflowMissing")?)
+        };
+        let address = super::records::ReportAddress {
+            id: id.into(),
+            session: generate.session.clone(),
+            workflow,
+        };
+        turn.sample = Some(Arc::new(self.case_from_record(&address)?));
+        turn.uses_default = false;
+        turn.replay_of = Some(id.to_owned());
+        Ok(())
+    }
+
+    fn set_test_expectation(
+        &self,
+        generate: &Generate,
+        turn: &mut Turn,
+        args: AuthorArguments,
+    ) -> Result<Value, &'static str> {
+        let expected = args.expectation.ok_or("workflowTestExpectationInvalid")?;
+        expected.validate()?;
+        let case = turn
+            .sample
+            .as_ref()
+            .filter(|_| turn.uses_default)
+            .ok_or("workflowSampleRequired")?;
+        if args.case_revision.as_deref() != Some(case.revision.as_str()) {
+            return Err("workflowTestCaseChanged");
+        }
+        if !args.replace_expectation
+            && (case.expectation.is_some() || turn.current_trial().is_none())
+        {
+            return Err("workflowTestExpectationProtected");
+        }
+        let mut updated = case.as_ref().clone();
+        updated.set_expectation(
+            Some(expected),
+            if args.replace_expectation {
+                CaseSource::User
+            } else {
+                CaseSource::Agent
+            },
+        );
+        updated.revise();
+        self.update_test_case(&case_address(generate), Some(&case.revision), &updated)?;
+        let fill_first_result = case.expectation.is_none();
+        if let Some(record) = turn
+            .trial
+            .as_mut()
+            .filter(|record| fill_first_result && record["revision"] == turn.revision.as_str())
+        {
+            super::evaluate_test_case(record, &updated);
+            let id = record["id"].as_str().ok_or("workflowMissing")?;
+            super::save_report(&self.trial_directory(&generate.session, id)?, record)?;
+            turn.verification = verification(record);
+            turn.sample = Some(Arc::new(updated));
+            return Ok(report_summary(record));
+        }
+        turn.sample = Some(Arc::new(updated));
+        Ok(json!({"test_case_revision":turn.sample.as_ref().map(|case| &case.revision)}))
     }
 
     async fn preview(
@@ -472,6 +673,7 @@ impl Workflows {
             progress(app, generate, key);
             let run = DebugRun {
                 session: generate.session.clone(),
+                workflow_id: generate.id.clone(),
                 profile: generate.profile.clone(),
                 source: None,
                 workflow: candidate.clone(),
@@ -480,10 +682,9 @@ impl Workflows {
                 author: Some(TrialMetadata {
                     request: generate.request_id.clone(),
                     revision: turn.revision.clone(),
-                    sample: sample.id.clone(),
-                    sample_source: sample.source,
-                    expected: sample.expected.clone(),
                 }),
+                test_case: Some(Arc::clone(sample)),
+                replay_of: turn.replay_of.clone(),
             };
             tokio::select! {
                 biased;
@@ -522,13 +723,19 @@ impl Workflows {
                 return Ok(report_summary(&report));
             }
             match args.node {
-                Some(id) => report["report"]["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|node| node["id"] == id.as_str())
-                    .ok_or("workflowMissing")?
-                    .to_string(),
+                Some(id) => {
+                    let record_id = report["id"].as_str().ok_or("workflowMissing")?;
+                    let trial = self.trial_directory(&generate.session, record_id)?;
+                    let directory = if trial.join(".synumi-run.json").is_file() {
+                        trial
+                    } else {
+                        let workflow = generate.id.as_deref().ok_or("workflowMissing")?;
+                        self.root.join("runs").join(workflow).join(record_id)
+                    };
+                    super::records::node_details(&directory, &report, &id)
+                        .ok_or("workflowMissing")?
+                        .to_string()
+                }
                 None => report.to_string(),
             }
         } else {
@@ -607,7 +814,14 @@ fn progress(app: &AppHandle, request: &Generate, key: &'static str) {
     );
 }
 
-fn draft_revision(workflow: Option<&Workflow>, profile: Option<&str>) -> String {
+fn case_address(request: &Generate) -> CaseAddress {
+    CaseAddress {
+        session: request.session.clone(),
+        workflow: request.id.clone(),
+    }
+}
+
+pub(super) fn draft_revision(workflow: Option<&Workflow>, profile: Option<&str>) -> String {
     let bytes = serde_json::to_vec(&(workflow, profile)).expect("serializable workflow revision");
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
@@ -648,6 +862,7 @@ fn report_summary(record: &Value) -> Value {
         "id":record["id"],"revision":record["revision"],"sample_id":record["sample_id"],
         "sample_source":record["sample_source"],"path":path,"delivery":report["delivery"],
         "error":report["error"],"expectation_matched":record["expectation_matched"],
+        "test_case":record["test_case"]["revision"],"test_evaluation":record["test_evaluation"],
         "result":record["result"].as_str().map(|text| clipped(text, 512)),
     })
 }

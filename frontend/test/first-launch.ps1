@@ -64,11 +64,13 @@ try {
     if (Test-Path -LiteralPath $marker) { throw 'Sign-in launch consumed the guide.' }
 } finally { Stop-Synumi $instance }
 
-$instance = Start-Synumi '--settings'
-try {
-    Assert-Window $instance 'Synumi Settings'
-    if (Test-Path -LiteralPath $marker) { throw 'Settings launch consumed the guide.' }
-} finally { Stop-Synumi $instance }
+foreach ($flag in @('--dashboard', '--settings')) {
+    $instance = Start-Synumi $flag
+    try {
+        Assert-Window $instance 'Synumi Dashboard'
+        if (Test-Path -LiteralPath $marker) { throw 'Dashboard launch consumed the guide.' }
+    } finally { Stop-Synumi $instance }
+}
 
 $instance = Start-Synumi '--debug-guide'
 try {
@@ -107,4 +109,4 @@ try {
     } finally { Stop-Synumi $duplicate }
 } finally { Stop-Synumi $instance }
 
-Write-Output 'Verified the guide on first launch, in debug mode, and when reopening it in a running instance.'
+Write-Output 'Verified Dashboard launch, the guide on first launch, debug mode, and reopening the guide in a running instance.'

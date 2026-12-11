@@ -1,4 +1,4 @@
-use super::parameters::{self, ParameterValues, Parameters};
+use super::parameters::{self, Label, ParameterValues, Parameters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -111,6 +111,8 @@ pub enum Output {
 pub struct Node {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Label>,
     #[serde(flatten)]
     pub kind: NodeKind,
 }
@@ -388,6 +390,7 @@ impl Workflow {
         let mut nodes = vec![Node {
             id: "input".into(),
             name: "Input".into(),
+            description: None,
             kind: NodeKind::Input {
                 source: legacy.input,
                 modalities: vec![Modality::Text],
@@ -396,6 +399,7 @@ impl Workflow {
         nodes.extend(steps.into_iter().enumerate().map(|(index, step)| Node {
             id: format!("step_{}", index + 1),
             name: step.name,
+            description: None,
             kind: NodeKind::Llm {
                 instructions: step.instructions,
                 modalities: vec![Modality::Text],
@@ -404,6 +408,7 @@ impl Workflow {
         nodes.push(Node {
             id: "output".into(),
             name: "Output".into(),
+            description: None,
             kind: NodeKind::Output {
                 action: legacy.output,
             },
@@ -520,6 +525,13 @@ impl Workflow {
                 || nodes.insert(node.id.as_str(), node).is_some()
             {
                 return Err("workflowInvalidStepName");
+            }
+            if node
+                .description
+                .as_ref()
+                .is_some_and(|description| !description.valid())
+            {
+                return Err("workflowInvalidNodeDescription");
             }
             match &node.kind {
                 NodeKind::Input { source, modalities } => {

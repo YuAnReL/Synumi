@@ -31,6 +31,7 @@
 }
 
 .settings-card {
+  --dashboard-sidebar: #20232f;
   --glass-surface: linear-gradient(#202430, #202430);
   --control-border: #646e85;
   --group-border: #3a4256;

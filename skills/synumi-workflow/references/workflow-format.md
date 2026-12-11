@@ -11,7 +11,7 @@ Author graph version 3 for standalone scripts or version 4 for npm dependencies.
 
 ## Node types
 
-Every node declares `id`, `name`, and `type`, with the following fields for its type.
+Every node declares `id`, `name`, and `type`, with the following fields for its type. Write a short `description` for every node you author, including Input and Output. Explain the node's purpose in the user's language. Synumi displays this description next to the node. Use a string or a locale map with an `en` fallback, with at most 512 UTF-8 bytes per description. Existing workflows can omit the field.
 
 | Type | Fields and behavior |
 |---|---|

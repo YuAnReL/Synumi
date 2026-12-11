@@ -11,10 +11,13 @@
   let busy = false, ready = false, session = null, id = null, draft = null;
   let turns = [], history = [], trial = null, attachTrial = false, manualSource = false;
   let activeAgent = null;
+  let testCase = null, caseDirty = false, reportView = null;
+  let rules = [], ruleInputs = [];
   let agentChanges = new Map();
   let profiles = { default: [], profiles: [] };
-  let graphModule, graphView, selectedNode;
+  let graphModule, graphView, selectedNode, recordedNode;
   let builtin = false;
+  let libraryButtons = [];
   let parameterInputs = [];
   let dependenciesReady = true, dependencyError = "", dependencyReport = null;
   const graph = ui("graph");
@@ -32,8 +35,11 @@
     return item;
   }
   function status(key, failed = false, detail = "") {
-    ui("status").textContent = key ? [say(key, say("workflowOperationFailed")), detail].filter(Boolean).join(" · ") : "";
-    ui("status").toggleAttribute("data-error", failed);
+    const element = ui("status");
+    const wasVisible = Boolean(element.textContent);
+    element.textContent = key ? [say(key, say("workflowOperationFailed")), detail].filter(Boolean).join(" · ") : "";
+    element.toggleAttribute("data-error", failed);
+    if (wasVisible !== Boolean(element.textContent)) graphView?.refit();
   }
   function checked(prefix) {
     return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
@@ -42,15 +48,23 @@
     const invalidParameters = parameterInputs.some((input) => input.validity?.valid === false);
     for (const input of parameterInputs) input.disabled = busy;
     for (const name of ["new", "import", "back", "profile-save", "history-refresh", "record-shortcut"]) ui(name).disabled = busy || !ready;
+    for (const { id: workflowId, open } of libraryButtons) {
+      open.disabled = busy;
+      if (session && id === workflowId) open.setAttribute("aria-current", "true");
+      else open.removeAttribute("aria-current");
+    }
     ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
     for (const name of ["request", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
+      "test-mode", "test-text", "test-add-rule", "test-remove-audio", "test-remove-vision",
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
+    for (const input of ruleInputs) input.disabled = busy;
+    ui("test-save").disabled = busy || !caseDirty;
     ui("freeze").disabled = busy || invalidParameters || !draft || !dependenciesReady || !ui("shortcut").value.trim();
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(ui("sample").value || ui("sample-audio").files.length ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -70,10 +84,12 @@
     stopShortcutRecording();
     if (session) void call("session_close", session).catch(() => {});
     activeAgent = null;
+    reportView = null;
     session = null;
     graphView?.destroy();
     graphView = null;
     selectedNode = null;
+    recordedNode = null;
   }
   function displayName(name, builtIn) {
     return builtIn && name === "Polish text" ? say("workflowPolishText") : name;
@@ -81,10 +97,14 @@
   async function loadList() {
     const items = await call("list");
     ui("empty").hidden = items.length > 0;
+    libraryButtons = [];
     ui("list").replaceChildren(...items.map((item) => {
       const row = elem("li");
-      const open = button(displayName(item.name, item.builtin), () => void perform(async () => openDraft(await call("read", item.id))));
+      const open = button(displayName(item.name, item.builtin), () => {
+        if (!session || id !== item.id) void perform(async () => openDraft(await call("read", item.id)));
+      });
       open.className = "workflow-open";
+      libraryButtons.push({ id: item.id, open });
       if (item.builtin) {
         const label = elem("span", say("workflowBuiltIn"));
         label.className = "muted";
@@ -129,15 +149,17 @@
     ui("real-actions").checked = false;
     ui("shortcut").value = saved?.shortcut ?? "";
     ui("source").value = saved?.source ?? "";
-    ui("library").hidden = true;
+    ui("welcome").hidden = true;
     ui("editor").hidden = false;
+    ui("workspace").scrollTop = 0;
     fillInput();
+    fillTestCase(id ? await call("test_case_get", caseAddress()) : null);
     await loadProfiles(saved?.profile);
     draw();
     await refreshDependencies();
     if (id) await loadHistory();
     status(saved && !saved.registered ? "workflowShortcutUnavailable" : "", Boolean(saved && !saved.registered));
-    ui("request").focus();
+    ui("request").focus({ preventScroll: true });
   }
 
   function nodeSignatures(flow) {
@@ -174,30 +196,46 @@
     if (!change) return "";
     return say(change === "added" ? "workflowAddedByAgent" : "workflowUpdatedByAgent");
   }
-  function showNodeDetail() {
-    const node = draft?.nodes.find((item) => item.id === selectedNode);
-    if (!node) {
-      selectedNode = null;
-      ui("node-detail").hidden = true;
-      return;
+  const localized = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
+
+  function nodeInspector(workflow, node) {
+    const modeNames = (list) => list.map((kind) => say("workflow" + modes[kind], kind)).join(", ");
+    const description = node.description ? localized(node.description) : say("workflowNode_" + node.type);
+    const facts = [];
+    let source, warning;
+    if (node.type === "input") {
+      facts.push([say("workflowInputSource"), say({
+        focused_text: "workflowFocusedText", clipboard: "workflowClipboard", file: "workflowFile",
+      }[node.source])], [say("workflowNodeModalities"), modeNames(node.modalities)]);
     }
-    const caps = profiles.profiles.find((item) => item.id === ui("profile").value)?.capabilities ?? profiles.default;
-    const modeNames = (list) => (list ?? []).map((kind) => say("workflow" + modes[kind], kind)).join(", ");
-    const lines = [node.name + " · " + labels[node.type]];
-    const change = changeLabel(node);
-    if (change) lines.push(change);
-    if (node.type === "input") lines.push(modeNames(node.modalities), node.source);
     if (node.type === "llm") {
-      lines.push(modeNames(node.modalities), say("workflowModelCapabilities") + " " + modeNames(caps));
-      if (node.modalities.some((kind) => !caps.includes(kind))) lines.push(say("workflowModelModality"));
-      lines.push("", node.instructions);
+      facts.push([say("workflowNodeModalities"), modeNames(node.modalities)]);
+      if (!reportView) {
+        const caps = profiles.profiles.find((item) => item.id === ui("profile").value)?.capabilities ?? profiles.default;
+        if (caps.length) facts.push([say("workflowModelCapabilities"), modeNames(caps)]);
+        if (node.modalities.some((kind) => !caps.includes(kind))) warning = say("workflowModelModality");
+      }
+      source = { label: say("workflowNodePrompt"), text: node.instructions };
     }
-    if (node.type === "program") lines.push(node.script, "", draft.scripts?.[node.script] ?? "");
-    if (node.type === "branch") lines.push(...node.cases.map((entry) => entry.exit + " · " + JSON.stringify(entry.when)), say("providerDefault") + " · " + node.default);
-    if (node.type === "output") lines.push(say({ show: "workflowShow", copy: "workflowCopy",
-      write_back: "workflowWriteBack", review: "workflowReview" }[node.action]));
-    ui("node-detail").textContent = lines.join("\n");
-    ui("node-detail").hidden = false;
+    if (node.type === "program") {
+      source = { label: say("workflowNodeCode"), path: node.script, text: workflow.scripts?.[node.script] };
+    }
+    if (node.type === "branch") {
+      facts.push(...node.cases.map(({ exit, when }) => [exit, JSON.stringify(when)]),
+        [say("providerDefault"), node.default]);
+    }
+    if (node.type === "output") {
+      facts.push([say("workflowOutput"), say({ show: "workflowShow", copy: "workflowCopy",
+        write_back: "workflowWriteBack", review: "workflowReview" }[node.action])]);
+    }
+    return { name: node.name, kind: labels[node.type], description, source, facts, warning,
+      change: reportView ? "" : changeLabel(node), record: recordedNode?.record };
+  }
+  function selectNode(node) {
+    selectedNode = node;
+    recordedNode = reportView && node ? { view: reportView, node } : null;
+    if (recordedNode) void loadRecordedNode(recordedNode);
+    if (graphView) updateGraph();
   }
   function drawParameters() {
     const entries = Object.entries(draft?.parameters ?? {});
@@ -205,7 +243,6 @@
     ui("parameters-empty").hidden = entries.length > 0;
     ui("parameters-hint").hidden = entries.length === 0;
     parameterInputs = [];
-    const localized = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
     const rows = entries.map(([key, parameter]) => {
       const { type, label, description, choices } = parameter;
       const value = parameter.value ?? parameter.default;
@@ -251,13 +288,13 @@
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
     ui("no-draft").hidden = Boolean(draft);
     for (const name of ["graph-tools", "publish"]) ui(name).hidden = !draft;
-    graph.hidden = !draft;
+    graph.hidden = !visibleWorkflow();
+    ui("report-view").hidden = !reportView;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
     ui("generate").textContent = say("workflowAgentSend");
-    showNodeDetail();
     drawParameters();
     drawDependencies();
-    if (draft) void renderGraph();
+    if (visibleWorkflow()) void renderGraph();
   }
 
   function drawDependencies() {
@@ -278,8 +315,18 @@
     drawDependencies();
   }
 
+  function visibleWorkflow() { return reportView ? reportView.workflow : draft; }
   function updateGraph() {
-    graphView.update(draft, { selected: selectedNode, labels, changes: agentChanges, changeLabel });
+    const workflow = visibleWorkflow();
+    if (!workflow) return;
+    const node = workflow.nodes.find(({ id }) => id === selectedNode);
+    if (!node) {
+      selectedNode = null;
+      recordedNode = null;
+    }
+    graphView.update(workflow, { selected: selectedNode, labels, changes: reportView ? new Map() : agentChanges,
+      changeLabel: reportView ? () => "" : changeLabel, run: reportView?.record?.report?.nodes,
+      inspector: node ? nodeInspector(workflow, node) : null, text: say });
   }
 
   async function renderGraph() {
@@ -294,15 +341,12 @@
         throw error;
       });
       const { mountWorkflowGraph } = await graphModule;
-      if (owner !== session || !draft) return;
+      if (owner !== session || !visibleWorkflow()) return;
       if (!graphView) {
         graph.replaceChildren();
         graphView = mountWorkflowGraph(graph, {
-          onPick(node) {
-            selectedNode = node;
-            showNodeDetail();
-            updateGraph();
-          },
+          onPick(node) { selectNode(node === selectedNode ? null : node); },
+          onDismiss() { if (selectedNode) selectNode(null); },
           showLineKeys({ executionOnly, dataOnly }) {
             ui("execution-only").hidden = !executionOnly;
             ui("data-only").hidden = !dataOnly;
@@ -323,8 +367,10 @@
     const node = elem("li", title);
     node.dataset.role = role;
     const dialogue = ui("dialogue");
+    const wasEmpty = !dialogue.firstElementChild;
     dialogue.append(node);
     dialogue.scrollTop = dialogue.scrollHeight;
+    if (wasEmpty) graphView?.refit();
     return node;
   }
   function encode(file, limit) {
@@ -352,6 +398,164 @@
     const result = { text: checked("input").includes("text") ? ui("sample").value || null : null, audio, vision };
     return Object.values(result).some(Boolean) ? result : null;
   }
+
+  const ruleKinds = {
+    text_contains: "workflowTestContains", json_exists: "workflowTestJsonExists",
+    json_equals: "workflowTestJsonEquals", json_length: "workflowTestJsonLength",
+    branch_exit: "workflowTestBranch",
+  };
+  function caseAddress() { return { session, workflow: id }; }
+  function hasTestInput() {
+    return Boolean(ui("sample").value || ui("sample-audio").files.length || ui("sample-vision").files.length ||
+      testCase?.has_audio && !ui("test-remove-audio").checked || testCase?.has_vision && !ui("test-remove-vision").checked);
+  }
+  function dirtyCase() {
+    caseDirty = true;
+    ui("test-case-state").textContent = say("workflowTestUnsaved");
+    update();
+  }
+  function drawRules() {
+    ruleInputs = [];
+    ui("test-text-label").hidden = ui("test-mode").value !== "text";
+    ui("test-rules-panel").hidden = ui("test-mode").value !== "rules";
+    ui("test-rules").replaceChildren(...rules.map((rule, index) => {
+      const row = elem("div");
+      row.className = "workflow-actions";
+      const kind = elem("select");
+      kind.setAttribute("aria-label", say("workflowTestRule"));
+      kind.replaceChildren(...Object.entries(ruleKinds).map(([value, key]) => new Option(say(key), value)));
+      kind.value = rule.kind;
+      kind.addEventListener("change", () => { rules[index] = { kind: kind.value }; drawRules(); dirtyCase(); });
+      row.append(kind);
+      ruleInputs.push(kind);
+      const field = (key, label) => {
+        const input = elem("input");
+        input.type = "text";
+        input.value = rule[key] ?? "";
+        input.placeholder = say(label);
+        input.setAttribute("aria-label", say(label));
+        input.addEventListener("input", () => { rule[key] = input.value; dirtyCase(); });
+        row.append(input);
+        ruleInputs.push(input);
+      };
+      if (rule.kind === "text_contains") field("text", "workflowTestRuleValue");
+      if (rule.kind.startsWith("json_")) field("path", "workflowTestPointer");
+      if (rule.kind === "json_equals") field("value", "workflowTestJsonValue");
+      if (rule.kind === "json_length") field("count", "workflowTestCount");
+      if (rule.kind === "branch_exit") { field("node", "workflowTestNode"); field("exit", "workflowTestExit"); }
+      const remove = button(say("workflowTestRemoveRule"), () => { rules.splice(index, 1); drawRules(); dirtyCase(); });
+      row.append(remove);
+      ruleInputs.push(remove);
+      return row;
+    }));
+  }
+  function fillTestCase(value) {
+    testCase = value ?? null;
+    caseDirty = false;
+    const expected = testCase?.expectation;
+    rules = (expected?.rules ?? []).map((rule) => ({
+      ...rule, ...(rule.kind === "json_equals" && { value: JSON.stringify(rule.value) }),
+    }));
+    ui("sample").value = testCase?.text ?? "";
+    ui("sample-audio").value = "";
+    ui("sample-vision").value = "";
+    for (const type of ["audio", "vision"]) {
+      ui("test-remove-" + type + "-label").hidden = !testCase?.["has_" + type];
+      ui("test-remove-" + type).checked = false;
+    }
+    ui("test-mode").value = expected?.kind ?? "empty";
+    ui("test-text").value = expected?.text ?? "";
+    const source = testCase?.expectation_source;
+    ui("test-case-state").textContent = source ? say("workflowTestSource_" + source)
+      : (testCase ? say("workflowTestExpectationEmpty") : "");
+    drawRules();
+    update();
+  }
+  function readExpectation() {
+    const mode = ui("test-mode").value;
+    if (mode === "empty") return null;
+    if (mode === "text") return { kind: mode, text: ui("test-text").value };
+    try {
+      return { kind: mode, rules: rules.map((rule) => {
+        switch (rule.kind) {
+          case "json_exists": return { ...rule, path: rule.path ?? "" };
+          case "json_equals": return { ...rule, path: rule.path ?? "", value: JSON.parse(rule.value) };
+          case "json_length": {
+            if (!/^\d+$/.test(String(rule.count ?? ""))) throw new Error();
+            return { ...rule, path: rule.path ?? "", count: Number(rule.count) };
+          }
+          default: return rule;
+        }
+      }) };
+    } catch { throw "workflowTestExpectationInvalid"; }
+  }
+  async function saveTestCase() {
+    if (!caseDirty) return;
+    const expectation = readExpectation();
+    const value = await call("test_case_save", {
+      address: caseAddress(), revision: testCase?.revision ?? null, sample: await sample() ?? {}, expectation,
+      keep_audio: !ui("test-remove-audio").checked, keep_vision: !ui("test-remove-vision").checked,
+    });
+    fillTestCase(value);
+  }
+  function reportAddress(record, isTrial) {
+    return { id: record.id, session, workflow: isTrial ? null : id };
+  }
+  function recordValues(step) {
+    return {
+      ...(step.input && { [say("workflowInput")]: step.input }),
+      ...(step.output && { [say("workflowOutput")]: step.output }),
+      ...(step.provider && { provider: step.provider, model: step.model }),
+      ...(step.actions && { actions: step.actions }),
+    };
+  }
+  async function loadRecordedNode(selection) {
+    const { view, node } = selection;
+    try {
+      const step = await call("report_node", { record: view.address, node });
+      if (selection !== recordedNode || !step) return;
+      const media = new Set([step.input?.audio?.path, step.input?.vision?.path,
+        step.output?.audio?.path, step.output?.vision?.path].filter((path) => path?.startsWith("media-")));
+      selection.record = {
+        status: say("workflowState_" + step.status, step.status),
+        error: step.error && [say(step.error), step.detail].filter(Boolean).join(" · "),
+        values: JSON.stringify(recordValues(step), null, 2), media: [...media],
+        saveMedia: (name) => void perform(async () => {
+          download(name, await call("report_media", { record: view.address, name }));
+        }),
+      };
+      if (graphView) updateGraph();
+    } catch (error) {
+      if (selection === recordedNode) status(String(error), true);
+    }
+  }
+  async function showReportOnGraph(record, isTrial, node = null) {
+    const address = reportAddress(record, isTrial);
+    const view = await call("report_view", address);
+    if (session !== address.session) return;
+    reportView = { ...view, address };
+    const revision = String(view.record.revision ?? "").slice(0, 8);
+    ui("report-version").textContent = [say(view.workflow ? "workflowReportVersion" : "workflowReportGraphUnavailable"),
+      new Date(view.record.started).toLocaleString(), revision].filter(Boolean).join(" · ");
+    selectNode(node || view.record.report?.nodes.find((step) => step.status === "failed")?.id || null);
+    draw();
+    if (view.workflow) graph.scrollIntoView?.({ block: "nearest" });
+  }
+  function leaveReport() {
+    if (!reportView) return;
+    reportView = null;
+    selectedNode = null;
+    recordedNode = null;
+    draw();
+  }
+  function showTrial(record) {
+    trial = record;
+    renderReport(ui("debug-result"), trial, true);
+    ui("debug-result").hidden = false;
+    ui("debug-options").open = true;
+    status(trial.report?.error || (trial.expectation_matched === false ? "workflowAgentExpectationFailed" : "workflowTested"),
+      Boolean(trial.report?.error || trial.expectation_matched === false));
+  }
   function renderReport(target, record, isTrial) {
     target.replaceChildren();
     if (!record) return;
@@ -363,6 +567,21 @@
     if (typeof record.expectation_matched === "boolean") {
       target.append(elem("p", say(record.expectation_matched ? "workflowAgentExpectationMatched" : "workflowAgentExpectationFailed")));
     }
+    if (record.test_evaluation) {
+      const expected = elem("details");
+      expected.append(elem("summary", say("workflowTestExpectation")));
+      const evaluation = record.test_evaluation;
+      const checks = evaluation.result.checks ?? [];
+      const values = evaluation.expectation.kind === "text"
+        ? [{ label: say("workflowTestExact"), value: evaluation.expectation.text }]
+        : evaluation.expectation.rules.map((rule) => ({ label: say(ruleKinds[rule.kind]), value: rule }));
+      values.forEach((value, index) => {
+        const check = checks[index];
+        expected.append(elem("p", [value.label, check && say(check.passed ? "workflowAgentExpectationMatched" : "workflowAgentExpectationFailed")].filter(Boolean).join(" · ")),
+          elem("pre", typeof value.value === "string" ? value.value : JSON.stringify(value.value, null, 2)));
+      });
+      target.append(expected);
+    }
     if (report.delivery) target.append(elem("p", say("workflowState_" + report.delivery)));
     if (record.result) target.append(elem("pre", record.result));
     const list = elem("ol");
@@ -372,17 +591,26 @@
       detail.open = step.status === "failed";
       const summary = [step.name, say("workflowState_" + step.status, step.status), step.exit, step.elapsed_ms + " ms"];
       detail.append(elem("summary", summary.filter(Boolean).join(" · ")));
-      const values = {
-        ...(step.input && { [say("workflowInput")]: step.input }),
-        ...(step.output && { [say("workflowOutput")]: step.output }),
-        ...(step.provider && { provider: step.provider, model: step.model }),
-        ...(step.actions && { actions: step.actions }),
-      };
+      const values = recordValues(step);
       if (step.error) detail.append(elem("p", say(step.error) + (step.detail ? " · " + step.detail : "")));
       if (Object.keys(values).length) detail.append(elem("pre", JSON.stringify(values, null, 2)));
+      detail.append(button(say("workflowReportInGraph"), () => void perform(() => showReportOnGraph(record, isTrial, step.id))));
       row.append(detail); list.append(row);
     }
     target.append(list);
+    target.append(button(say("workflowReportInGraph"), () => void perform(() => showReportOnGraph(record, isTrial))));
+    if (record.trace_available) {
+      target.append(button(say("workflowTestReplay"), () => void perform(async () => {
+        if (!draft) return;
+        const source = reportAddress(record, isTrial);
+        leaveReport();
+        showTrial(await call("replay", { record: source, workflow: draft, profile: ui("profile").value || null }));
+      })), button(say("workflowTestAdopt"), () => void perform(async () => {
+        await saveTestCase();
+        fillTestCase(await call("test_case_adopt", { record: reportAddress(record, isTrial),
+          address: caseAddress(), revision: testCase?.revision ?? null }));
+      })));
+    }
     for (const name of record.artifacts ?? []) target.append(button(name, () => void perform(async () => {
       download(name, await call("artifact", { id: record.id, name, ...(isTrial ? { session } : { workflow: id }) }));
     })));
@@ -392,6 +620,7 @@
     ui("include-history").checked = false;
     ui("include-history").disabled = !selected;
     renderReport(ui("history-detail"), selected, false);
+    return selected;
   }
   async function loadHistory() {
     if (!id) return;
@@ -407,12 +636,25 @@
   window.addEventListener("synumi-workflows-open", () => void perform(async () => { await loadList(); ready = true; }));
   window.addEventListener("pagehide", closeSession);
   ui("new").addEventListener("click", () => void perform(() => openDraft()));
-  ui("back").addEventListener("click", () => void perform(async () => {
+  ui("tools-toggle").addEventListener("click", () => {
+    const tools = ui("tools");
+    tools.hidden = !tools.hidden;
+    ui("tools-toggle").setAttribute("aria-expanded", String(!tools.hidden));
+    graphView?.refit();
+    if (!tools.hidden && window.matchMedia?.("(max-width: 1070px)").matches) {
+      tools.scrollIntoView({ block: "nearest" });
+    }
+  });
+  ui("back").addEventListener("click", () => {
+    if (busy) return;
+    const active = libraryButtons.find((entry) => entry.id === id)?.open;
     closeSession();
     ui("editor").hidden = true;
-    ui("library").hidden = false;
-    status(""); await loadList(); ui("new").focus();
-  }));
+    ui("welcome").hidden = false;
+    status("");
+    update();
+    (active ?? ui("new")).focus();
+  });
   ui("import").addEventListener("click", () => ui("package").click());
   ui("package").addEventListener("change", () => void perform(async () => {
     const file = ui("package").files[0];
@@ -428,6 +670,18 @@
     ui(name).addEventListener("input", update);
     ui(name).addEventListener("change", update);
   }
+  for (const name of ["sample", "sample-audio", "sample-vision", "test-text", "test-remove-audio", "test-remove-vision"]) {
+    ui(name).addEventListener("input", dirtyCase);
+    ui(name).addEventListener("change", dirtyCase);
+  }
+  ui("test-mode").addEventListener("change", () => { drawRules(); dirtyCase(); });
+  ui("test-add-rule").addEventListener("click", () => {
+    rules.push({ kind: "text_contains", text: "" });
+    drawRules();
+    dirtyCase();
+  });
+  ui("test-save").addEventListener("click", () => void perform(saveTestCase));
+  ui("report-back").addEventListener("click", leaveReport);
   for (const name of ["source-type", ...Object.keys(modes).map((kind) => "input-" + kind)]) {
     ui(name).addEventListener("change", () => {
       manualSource = true;
@@ -522,7 +776,10 @@
     await loadProfiles(await call("profile_save", { name: ui("profile-name").value, verified: checked("profile") }));
     ui("profile-name").value = ""; draw();
   }));
-  ui("history").addEventListener("change", renderHistory);
+  ui("history").addEventListener("change", () => void perform(async () => {
+    const record = renderHistory();
+    if (record) await showReportOnGraph(record, false);
+  }));
   ui("history-options").addEventListener("toggle", () => {
     if (ui("history-options").open) void perform(loadHistory);
   });
@@ -544,9 +801,10 @@
       void call("agent_cancel", { session, request_id: activeAgent.id }).catch(() => {});
     }
   });
-  ui("generate").addEventListener("click", () => void perform(async () => {
-    const request = ui("request").value.trim();
+  ui("generate").addEventListener("click", () => void perform(() => submitAgent(ui("request").value.trim())));
+  async function submitAgent(request) {
     if (!request) return;
+    leaveReport();
     const currentSession = session;
     const recent = turns.slice(-4);
     const turn = { id: turns.length + 1, user: request, assistant: null };
@@ -559,7 +817,7 @@
     status("workflowGenerating");
     update();
     try {
-      const input = await sample();
+      await saveTestCase();
       if (session !== currentSession || operation.cancelled) throw "workflowAgentCancelled";
       operation.started = true;
       const result = await call("generate", {
@@ -567,11 +825,16 @@
           input_source: manualSource ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
         history: ui("include-history").checked ? ui("history").value : null,
-        include_trial: attachTrial ? trial?.id : null, sample: input,
+        include_trial: attachTrial ? trial?.id : null,
         dependency_error: dependencyError || null,
       });
       if (session !== currentSession) return;
       if (operation.cancelled) throw "workflowAgentCancelled";
+      if (result.test_case) {
+        const showCase = result.test_case.revision !== testCase?.revision;
+        fillTestCase(result.test_case);
+        if (showCase) ui("debug-options").open = true;
+      }
       turn.assistant = result.message || null;
       if (turn.assistant && new TextEncoder().encode(turn.assistant).length > 8192) turn.assistant = null;
       const resultDetails = [result.message, result.verification && say(result.verification),
@@ -607,7 +870,7 @@
     } finally {
       if (activeAgent === operation) activeAgent = null;
     }
-  }));
+  }
   ui("prepare-dependencies").addEventListener("click", () => void perform(async () => {
     if (!draft?.dependencies) return;
     status("workflowDependenciesPreparing");
@@ -625,19 +888,25 @@
     status(dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared", !dependenciesReady);
   }));
   ui("debug").addEventListener("click", () => void perform(async () => {
+    await saveTestCase();
+    const source = !hasTestInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
+    if (!hasTestInput() && !source) {
+      await submitAgent(say("workflowTestGenerateRequest"));
+      return;
+    }
     status("workflowTesting");
-    const data = await sample();
-    trial = await call("debug", {
-      session, workflow: draft, profile: ui("profile").value || null, sample: data ?? {},
-      source: data ? null : ui("source").value.trim() || null, real_actions: ui("real-actions").checked,
+    leaveReport();
+    const record = await call("debug", {
+      session, workflow_id: id, workflow: draft, profile: ui("profile").value || null, sample: {},
+      source, real_actions: ui("real-actions").checked,
     });
     attachTrial = false;
-    renderReport(ui("debug-result"), trial, true);
-    ui("debug-result").hidden = false;
-    status(trial.report.error || "workflowTested", Boolean(trial.report.error));
+    if (record.default_test_case) fillTestCase(record.default_test_case);
+    showTrial(record);
   }));
   ui("freeze").addEventListener("click", () => void perform(async () => {
-    const saved = await call("freeze", { id, workflow: draft, shortcut: ui("shortcut").value,
+    await saveTestCase();
+    const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
       profile: ui("profile").value || null, source: ui("source").value.trim() || null });
     id = saved.id;
     builtin = saved.builtin;

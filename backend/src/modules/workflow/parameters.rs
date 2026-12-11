@@ -14,7 +14,7 @@ pub enum Label {
 }
 
 impl Label {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         match self {
             Self::Plain(text) => valid_text(text, 512),
             Self::Localized(labels) => {

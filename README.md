@@ -20,7 +20,7 @@ The suggestion improves the wording while keeping `loadConfig()` and `.env` inta
 
 ### Translate a message
 
-In **Settings → Workflows → Polish text → Workflow parameters**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Freeze workflow**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
+In **Dashboard → Workflows → Polish text → Workflow parameters**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Freeze workflow**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
 
 ![On macOS, a copied English chat message is translated into Simplified Chinese and is ready to copy.](design/demos/translate-message.gif)
 
@@ -31,7 +31,7 @@ In **Settings → Workflows → Polish text → Workflow parameters**, turn on *
 ### Windows (x64)
 
 1. **Launch from the portable ZIP.** Extract the entire Windows x64 ZIP and run `word-refiner-tauri.exe`. Synumi uses the system WebView2 Runtime. If it is missing, install the Evergreen Runtime. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
-2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Settings → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
+2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Dashboard → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
 3. **Refine a draft.** Place the cursor in a supported text field or select text, then press **Ctrl+Alt+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
 Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/README.md)
@@ -39,8 +39,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 ### macOS (Apple Silicon)
 
 1. **Install on macOS 13 or later.** Open the Apple Silicon DMG, drag **Synumi** into **Applications**, and launch it from there.
-2. **Set up a model.** Click the Synumi menu bar icon and open **Settings → Model provider**. The same menu offers the two-page **How to refine** guide.
-3. **Allow access to focused inputs.** In **Settings → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
+2. **Set up a model.** Click the Synumi menu bar icon and open **Dashboard → Model provider**. The same menu offers the two-page **How to refine** guide.
+3. **Allow access to focused inputs.** In **Dashboard → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
 4. **Refine a draft.** Place the cursor in a supported text field or select text, then press **⌘⌥R**. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
 
 [macOS user guide](frontend/README.macos.md)
@@ -58,13 +58,13 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 ## Settings and privacy
 
-Under **Settings → General**, change the interface language and theme or enable launch at sign-in. Open the built-in **Polish text** workflow to customize its shortcut, writing style or translation target. With language conversion off, Synumi refines English and leaves other languages as written.
+Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Open the built-in **Polish text** workflow to customize its shortcut, writing style or translation target. With language conversion off, Synumi refines English and leaves other languages as written.
 
 Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them from the shortcut.
 
 In the workflow editor, use the same message box to describe a new workflow, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** when you want the shortcut to use the new draft.
 
-To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Settings → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
+To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
 For version 4 workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
 
