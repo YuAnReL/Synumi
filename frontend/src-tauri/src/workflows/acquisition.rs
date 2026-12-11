@@ -398,6 +398,8 @@ pub(super) async fn read_entry(
             Ok(text) => Ok(InputRead::Found(Data::text(text))),
             Err(ReadError::NoText) => Ok(InputRead::Unavailable(InputMiss::FormatMissing)),
             Err(ReadError::Changed) => Ok(InputRead::Unavailable(InputMiss::SourceChanged)),
+            #[cfg(target_os = "macos")]
+            Err(ReadError::PermissionDenied) => Err(InputFault::PermissionDenied),
             Err(_) => Err(InputFault::ReadFailed),
         },
         (Input::Clipboard, Modality::Image) => {
@@ -405,6 +407,8 @@ pub(super) async fn read_entry(
                 Ok(Some(bytes)) => workflow::acquire_bytes(workspace.path(), bytes, modality),
                 Ok(None) => Ok(InputRead::Unavailable(InputMiss::FormatMissing)),
                 Err(ReadError::Changed) => Ok(InputRead::Unavailable(InputMiss::SourceChanged)),
+                #[cfg(target_os = "macos")]
+                Err(ReadError::PermissionDenied) => Err(InputFault::PermissionDenied),
                 Err(_) => Err(InputFault::ReadFailed),
             }
         }

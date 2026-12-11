@@ -708,7 +708,7 @@ mod tests {
     use super::*;
     use std::{
         io::{BufRead, BufReader, ErrorKind, Read, Write},
-        net::{SocketAddr, TcpListener, TcpStream},
+        net::{TcpListener, TcpStream},
         sync::mpsc,
         thread::{self, JoinHandle},
         time::Instant,
@@ -737,33 +737,38 @@ mod tests {
             .await
     }
 
+    fn accept_mock_peer(listener: &TcpListener) -> TcpStream {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("Mock peer did not connect: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+    }
+
     fn mock_server(
-        serve: impl FnOnce(SocketAddr, TcpStream) + Send + 'static,
+        serve: impl FnOnce(TcpListener, TcpStream) + Send + 'static,
     ) -> (String, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let worker = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            let stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error)
-                        if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
-                    {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("Mock peer did not connect: {error}"),
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            stream
-                .set_write_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            serve(address, stream);
+            let stream = accept_mock_peer(&listener);
+            serve(listener, stream);
         });
         (format!("http://{address}"), worker)
     }
@@ -806,15 +811,17 @@ mod tests {
     async fn workflow_author_retries_context_errors_with_the_same_tool_result() {
         use crate::modules::workflow::{author, AuthorKind, AuthorRequest, AuthorTurn, Requirements};
 
-        let (base, worker) = mock_server(|_, mut stream| {
+        let (base, worker) = mock_server(|listener, mut stream| {
             let (_, first) = read_request(&mut stream);
             let first: Value = serde_json::from_slice(&first).unwrap();
             let decode = |payload: &Value| serde_json::from_str::<Value>(
                 payload["messages"][1]["content"].as_str().unwrap()).unwrap();
             assert_eq!(decode(&first)["recent"][0]["id"], 3);
             let error = json!({"error":{"code":"context_length_exceeded"}}).to_string();
-            write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", error.len(), error).unwrap();
+            write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", error.len(), error).unwrap();
             stream.flush().unwrap();
+            drop(stream);
+            let mut stream = accept_mock_peer(&listener);
             let (_, second) = read_request(&mut stream);
             let second: Value = serde_json::from_slice(&second).unwrap();
             let retried = decode(&second);
@@ -1023,12 +1030,13 @@ mod tests {
 
     #[tokio::test]
     async fn request_uses_verified_loopback_and_never_follows_a_redirect() {
-        let (base, worker) = mock_server(|address, mut conn| {
+        let (base, worker) = mock_server(|listener, mut conn| {
             let (headers, _) = read_request(&mut conn);
             assert!(headers.starts_with("POST /v1/chat/completions "));
             assert!(headers
                 .to_ascii_lowercase()
                 .contains("authorization: bearer synthetic"));
+            let address = listener.local_addr().unwrap();
             let response = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             conn.write_all(response.as_bytes()).unwrap();
         });

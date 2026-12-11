@@ -20,7 +20,7 @@ Direct Apply uses the system's selected-text interface for verified native text 
 
 When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and press **⌘⌥R** within 15 seconds. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Dashboard → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Freeze workflow** before using the shortcut.
 
-Manage reusable focused text, clipboard, and file sources under **Dashboard → Workflows → Data entries**. Bind them in the workflow's **Input configuration**. Use **Test acquisition** and switch to the source application within three seconds when testing a focus entry. When scripted Input cannot acquire a required modality, the shortcut ends quietly and **Acquisition diagnostics** shows the failed conditions.
+Manage reusable focused text, clipboard, and file sources under **Dashboard → Workflows → Data entries**. Bind them in the workflow's **Input configuration**. Use **Test acquisition** and switch to the source application within three seconds when testing a focus entry. When scripted Input cannot acquire a required modality, the shortcut ends quietly and **Acquisition diagnostics** shows the failed conditions. On macOS 15.4 or later, the diagnostics identify a clipboard read blocked by the system's explicit deny setting.
 
 ## Preferences and permissions
 

@@ -101,6 +101,17 @@ pub enum ReadError {
     NoText,
     TooLarge,
     Changed,
+    PermissionDenied,
+}
+
+fn read_error(status: i32) -> ReadError {
+    match status {
+        2 => ReadError::Changed,
+        3 => ReadError::NoText,
+        4 => ReadError::TooLarge,
+        5 => ReadError::PermissionDenied,
+        _ => ReadError::Unavailable,
+    }
 }
 
 pub fn read_text(source: ReadSource) -> Result<String, ReadError> {
@@ -118,13 +129,7 @@ pub fn read_current_text(source: ReadSource) -> Result<String, ReadError> {
     if source.version < 0 || system::pasteboard_version() != source.version {
         return Err(ReadError::Changed);
     }
-    let text =
-        system::pasteboard_read(source.version, MAX_DRAFT_BYTES).map_err(|code| match code {
-            3 => ReadError::NoText,
-            4 => ReadError::TooLarge,
-            _ if system::pasteboard_version() != source.version => ReadError::Changed,
-            _ => ReadError::Unavailable,
-        })?;
+    let text = system::pasteboard_read(source.version, MAX_DRAFT_BYTES).map_err(read_error)?;
     if text.trim().is_empty() || text.contains('\0') {
         return Err(ReadError::NoText);
     }
@@ -135,12 +140,10 @@ pub fn read_image(source: ReadSource, limit: usize) -> Result<Option<Vec<u8>>, R
     if source.version < 0 || system::pasteboard_version() != source.version {
         return Err(ReadError::Changed);
     }
-    match system::pasteboard_read_image(source.version, limit) {
+    match system::pasteboard_read_image(source.version, limit).map_err(read_error) {
         Ok(image) => Ok(Some(image)),
-        Err(3) => Ok(None),
-        Err(4) => Err(ReadError::TooLarge),
-        Err(_) if system::pasteboard_version() != source.version => Err(ReadError::Changed),
-        Err(_) => Err(ReadError::Unavailable),
+        Err(ReadError::NoText) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

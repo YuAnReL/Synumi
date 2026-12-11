@@ -91,14 +91,23 @@ intptr_t wr_pasteboard_version(void) {
     return version;
 }
 
+static int missingPasteboardData(NSPasteboard *board) {
+#if defined(__MAC_15_4) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_15_4
+    if (@available(macOS 15.4, *)) {
+        if (board.accessBehavior == NSPasteboardAccessBehaviorAlwaysDeny) return WRProtected;
+    }
+#endif
+    return WRUnsupported;
+}
+
 int wr_pasteboard_read(intptr_t expected, size_t limit, WRBytes *bytes) {
     __block int result = WRUnavailable;
     onMain(^{ @autoreleasepool {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
-        if (board.changeCount != expected) return;
+        if (board.changeCount != expected) { result = WRStale; return; }
         NSString *text = [board stringForType:NSPasteboardTypeString];
-        if (board.changeCount != expected) return;
-        if (!text) { result = WRUnsupported; return; }
+        if (board.changeCount != expected) { result = WRStale; return; }
+        if (!text) { result = missingPasteboardData(board); return; }
         if ([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > limit) {
             result = WRWriteUnknown;
             return;
@@ -112,11 +121,13 @@ int wr_pasteboard_read_image(intptr_t expected, size_t limit, WRBytes *bytes) {
     __block int result = WRUnavailable;
     onMain(^{ @autoreleasepool {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
-        if (board.changeCount != expected) return;
+        if (board.changeCount != expected) { result = WRStale; return; }
         NSData *png = [board dataForType:NSPasteboardTypePNG];
+        if (board.changeCount != expected) { result = WRStale; return; }
         if (!png) {
             NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
-            if (!tiff) { result = WRUnsupported; return; }
+            if (board.changeCount != expected) { result = WRStale; return; }
+            if (!tiff) { result = missingPasteboardData(board); return; }
             if (tiff.length > limit) { result = WRWriteUnknown; return; }
             NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiff];
             if (!bitmap) { result = WRUnsupported; return; }
@@ -126,7 +137,7 @@ int wr_pasteboard_read_image(intptr_t expected, size_t limit, WRBytes *bytes) {
             }
             png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         }
-        if (board.changeCount != expected) return;
+        if (board.changeCount != expected) { result = WRStale; return; }
         if (png.length > limit) { result = WRWriteUnknown; return; }
         if (wr_bytes(png, limit, bytes)) result = 0;
     }});
