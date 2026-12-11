@@ -110,6 +110,7 @@ struct Context {
     visited: usize,
     parts: usize,
     bytes: usize,
+    skip_title_bar: bool,
 }
 
 impl Context {
@@ -142,11 +143,14 @@ impl Context {
         if self.visited > 1024 || depth > 40 || Instant::now() >= self.deadline {
             return Err(Error::Unsupported);
         }
+        let kind = unsafe { element.CurrentControlType() }?;
+        if self.skip_title_bar && depth == 1 && kind == UIA_TitleBarControlTypeId {
+            return Ok(());
+        }
         let runtime_id = id(element)?;
         if runtime_id == input || self.suggestion_lists.contains(&runtime_id) {
             return Ok(());
         }
-        let kind = unsafe { element.CurrentControlType() }?;
         if matches!(
             kind,
             UIA_ToolTipControlTypeId | UIA_StatusBarControlTypeId | UIA_ProgressBarControlTypeId
@@ -243,6 +247,7 @@ pub(crate) fn hash(
     uia: &IUIAutomation,
     path: &[IUIAutomationElement],
     path_ids: &[Vec<i32>],
+    native_edit: bool,
 ) -> Result<[u8; 32]> {
     let Some((element, ancestors)) = path.split_last() else {
         return Err(Error::Stale);
@@ -259,6 +264,7 @@ pub(crate) fn hash(
         visited: 0,
         parts: 0,
         bytes: 0,
+        skip_title_bar: false,
     };
     let mut document = None;
     let mut group = None;
@@ -327,8 +333,11 @@ pub(crate) fn hash(
         .or_else(|| document.and(pane))
         .or(document)
         .unwrap_or(0);
-    let document_fallback =
-        unsafe { path[root].CurrentControlType() }? == UIA_DocumentControlTypeId;
+    let root_kind = unsafe { path[root].CurrentControlType() }?;
+    let document_fallback = root_kind == UIA_DocumentControlTypeId;
+    // The top-level title is already hashed. Its Windows system menu can lose
+    // RuntimeIds when review takes focus, independently of the edit or its context.
+    context.skip_title_bar = native_edit && root == 0 && root_kind == UIA_WindowControlTypeId;
     context.surrounding(&path[root], &condition, input_id, document_fallback, 0)?;
     Ok(context.hash.finalize().into())
 }

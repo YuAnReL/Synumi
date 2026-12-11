@@ -127,6 +127,10 @@ impl Edit {
         })
     }
 
+    pub(crate) fn handle_in(&self, window: &Window) -> Option<HWND> {
+        (self.root == window.hwnd() && self.pid == window.pid).then_some(self.window)
+    }
+
     fn check(&self) -> Result<()> {
         if process_id(self.window) != self.pid
             || unsafe { GetAncestor(self.window, GA_ROOT) } != self.root
@@ -291,6 +295,19 @@ pub(crate) mod tests {
             .unwrap(),
         );
         let edit = Edit::new(fixture.0).unwrap();
+        let parent_identity = Window {
+            handle: parent.0.0 as isize,
+            pid: process::id(),
+            born: 0,
+        };
+        assert_eq!(edit.handle_in(&parent_identity), Some(fixture.0));
+        assert_eq!(
+            edit.handle_in(&Window {
+                handle: fixture.0.0 as isize,
+                ..parent_identity
+            }),
+            None
+        );
         let original = "Intro.\r\nBad grammar.\r\nKeep.";
         let range = 8..20;
         assert_eq!(edit.text().unwrap(), original);
@@ -336,6 +353,7 @@ pub(crate) mod tests {
                     born: 0,
                 },
                 path: Vec::new(),
+                native_edit: None,
                 context: [0; 32],
                 method,
             },

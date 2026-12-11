@@ -67,6 +67,7 @@ pub struct Selection {
 pub struct Identity {
     window: Window,
     path: Vec<Vec<i32>>,
+    native_edit: Option<isize>,
     context: [u8; 32],
     method: Method,
 }
@@ -160,7 +161,7 @@ impl Session {
         };
         let root = unsafe { self.uia.ElementFromHandle(handle) }?;
         let deadline = Instant::now() + Duration::from_millis(750);
-        let (element, terminal_selection) = loop {
+        let (element, terminal_selection, native_edit) = loop {
             available(cancelled)?;
             if foreground() != handle {
                 return Err(Error::Stale);
@@ -172,7 +173,10 @@ impl Session {
                 if unsafe { element.CurrentHasKeyboardFocus() }?.as_bool()
                     && (terminal_selection || control::text_input_kind(kind) || native.is_some())
                 {
-                    break (element, terminal_selection);
+                    let native_edit = native
+                        .and_then(|edit| edit.handle_in(&window))
+                        .map(|handle| handle.0 as isize);
+                    break (element, terminal_selection, native_edit);
                 }
             }
             if Instant::now() >= deadline {
@@ -194,7 +198,7 @@ impl Session {
         } else {
             let state = control::read(&self.uia, &self.walker, &element, true)?;
             let selection = state.selection()?;
-            let hash = context::hash(&self.uia, &path, &ids)?;
+            let hash = context::hash(&self.uia, &path, &ids, native_edit.is_some())?;
             (state.text, selection, state.writer.method(), hash)
         };
         let rect = unsafe { element.CurrentBoundingRectangle() }?;
@@ -211,6 +215,7 @@ impl Session {
             identity: Identity {
                 window,
                 path: ids,
+                native_edit,
                 context: hash,
                 method,
             },
@@ -236,7 +241,22 @@ impl Session {
         }
         let before = window.foreground(companion)?;
         let root = unsafe { self.uia.ElementFromHandle(window.hwnd()) }?;
-        let path = context::resolve(&self.walker, root, &identity.path)?;
+        let path = if let Some(handle) = identity.native_edit {
+            // Some native EDIT controls are visible to UIA as the focused control
+            // but omitted from their parent's control-view child enumeration.
+            let handle = native::Edit::new(HWND(handle as _))
+                .and_then(|edit| edit.handle_in(window))
+                .ok_or(Error::Stale)?;
+            let element = unsafe { self.uia.ElementFromHandle(handle) }?;
+            let path = context::path(&self.uia, &self.walker, &root, &element)?;
+            let ids = path.iter().map(context::id).collect::<Result<Vec<_>>>()?;
+            if ids != identity.path {
+                return Err(Error::Stale);
+            }
+            path
+        } else {
+            context::resolve(&self.walker, root, &identity.path)?
+        };
         Ok((before, path))
     }
 
@@ -273,7 +293,8 @@ impl Session {
             || state.text != snapshot.text
             || ((before == window.hwnd() || snapshot.copy_only())
                 && state.selection()? != snapshot.selection)
-            || context::hash(&self.uia, &path, &identity.path)? != identity.context
+            || context::hash(&self.uia, &path, &identity.path, identity.native_edit.is_some())?
+                != identity.context
         {
             return Err(Error::Stale);
         }
