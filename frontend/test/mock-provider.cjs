@@ -6,24 +6,35 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { workflowGraphFixture } = require("./workflow-graph-fixture.cjs");
 const pause = Number(process.env.SYNUMI_MOCK_STREAM_PAUSE_MS ?? 200);
 
-function workflowReply(input) {
-  const revision = input.user_messages.at(-1)?.match(/^Graph comparison: (initial|edit_prompt|add_node)$/)?.[1];
+function workflowReply(input, instruction) {
+  if (input.last_result) {
+    return { kind: "finish", message: "Synthetic preview finished.", definition: "", scripts: [], arguments: "{}" };
+  }
+  const revision = instruction.match(/^Graph comparison: (initial|edit_prompt|add_node)$/)?.[1];
   if (revision) {
     const { scripts, ...definition } = workflowGraphFixture(revision);
     return {
       kind: "draft", message: "Graph comparison draft ready.", definition: JSON.stringify(definition),
       scripts: Object.entries(scripts).map(([path, source]) => ({ path, source })),
+      arguments: "{}",
     };
   }
-  const allowed = input.user_input_modalities?.length ? input.user_input_modalities : ["text"];
+  const asksForClipboardImage = /clipboard|剪[贴貼切][板版簿]/i.test(instruction) && /image|图片|圖片/i.test(instruction);
+  const allowed = input.user_input_modalities?.length ? input.user_input_modalities : [asksForClipboardImage ? "image" : "text"];
   const source = allowed.some((mode) => mode !== "text") ? "file" : "focused_text";
   const kind = allowed.find((mode) => mode !== "text") ?? "text";
   const field = kind === "image" || kind === "video" ? "vision" : kind;
-  const copy = /copy|复制|複製/i.test(input.user_messages.at(-1));
+  const copy = /copy|复制|複製/i.test(instruction);
+  const legacy = typeof input.instruction !== "string";
+  const recentImage = kind === "image" && asksForClipboardImage;
+  const sources = recentImage ? { clipboard: "clipboard", entry: "file" } : { entry: source };
+  const inputNode = legacy
+    ? { source, modalities: allowed }
+    : { sources, modalities: allowed, requires: [kind], script: "scripts/input.js" };
   const definition = {
-    version: 3, name: "Synthetic action items",
+    version: legacy ? 3 : 5, name: "Synthetic action items",
     nodes: [
-      { id: "input", name: "Input", type: "input", source, modalities: allowed },
+      { id: "input", name: "Input", type: "input", ...inputNode },
       { id: "extract", name: "Extract actions", type: "llm", instructions: "Return an action array.", modalities: [kind] },
       { id: "program", name: "Format actions", type: "program", script: "scripts/format.js" },
       { id: "branch", name: "Any actions?", type: "branch",
@@ -42,11 +53,36 @@ function workflowReply(input) {
       { from: "branch", to: "output", field: "text" }, { from: "finish", to: "output", field: "text" },
     ],
   };
+  const scripts = [{ path: "scripts/format.js", source:
+    "function run(input) { const result = JSON.parse(input.text).join(String.fromCharCode(10)) || 'No actions'; synumi.writeText('actions.txt', result); return {text: result}; }" }];
+  if (!legacy) {
+    const modality = JSON.stringify(kind);
+    const clipboard = recentImage ? `
+      const age = input.lastCopyAgeMs;
+      if (age !== null && age <= 15000) {
+        const image = await input.read("clipboard", "image");
+        if (image.status === "ok") return { status: "ready", data: image.data };
+        failedChecks.push({ source: "clipboard", modality: "image", condition: "Read a copied image", reason: image.reason });
+      } else {
+        failedChecks.push({
+          source: "clipboard", modality: "image", condition: "Copy within 15 seconds",
+          reason: age === null ? "No copy was observed" : "The last copy was " + age + " ms ago"
+        });
+      }
+    ` : "";
+    scripts.push({ path: "scripts/input.js", source: `async function run(input) {
+      const failedChecks = [];
+      ${clipboard}
+      const entry = await input.read("entry", ${modality});
+      if (entry.status === "ok") return { status: "ready", data: entry.data };
+      failedChecks.push({ source: "entry", modality: ${modality}, condition: "Read the bound input", reason: entry.reason });
+      return { status: "no_match", missingModalities: [${modality}], failedChecks };
+    }` });
+  }
   return {
     kind: "draft", message: "Synthetic draft ready.",
     definition: JSON.stringify(definition),
-    scripts: [{ path: "scripts/format.js", source:
-      "function run(input) { const result = JSON.parse(input.text).join(String.fromCharCode(10)) || 'No actions'; synumi.writeText('actions.txt', result); return {text: result}; }" }],
+    scripts, arguments: "{}",
   };
 }
 
@@ -69,10 +105,16 @@ const server = http.createServer(async (request, response) => {
     const input = JSON.parse(Array.isArray(content) ? content[0].text : content);
     if (body.stream !== true) throw new Error();
     let result;
-    if (Array.isArray(input.user_messages)) result = workflowReply(input);
+    const instruction = input.instruction ?? input.user_messages?.at(-1);
+    if (typeof instruction === "string") result = workflowReply(input, instruction);
     else if (body.messages[0].content.includes("Preserve every token of the form __SYNUMI_LITERAL_")) {
       const chinese = input.parameters?.translate && input.parameters.target_language === "zh-CN";
-      result = { text: chinese ? "我有一个问题。" : input.text.replace("I has", "I have") };
+      const question = chinese && /^I has a question(?: about (.+))?\.$/.exec(input.text);
+      let text = input.text.replace("I has", "I have");
+      if (question) {
+        text = question[1] ? `我有一个关于 ${question[1]} 的问题。` : "我有一个问题。";
+      }
+      result = { text };
     }
     else if (body.messages[0].content.includes("action array")) {
       result = { text: Array.isArray(content) || input.text?.includes("task") ? '["task: review"]' : "[]" };
