@@ -32,6 +32,7 @@ use tauri::{
 #[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
+use tokio::sync::oneshot;
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
@@ -76,7 +77,7 @@ struct Review {
     notice: Notice,
     dragged_id: Option<u64>,
     display_only: bool,
-    workflow_delivery: Option<(u64, Result<(), Failure>)>,
+    workflow_delivery: Option<(u64, oneshot::Sender<Result<(), Failure>>)>,
 }
 
 impl Review {
@@ -88,11 +89,31 @@ impl Review {
         self.gate.captured(id, draft, now + LIFETIME)
     }
 
+    fn track_delivery(&mut self, id: u64) -> oneshot::Receiver<Result<(), Failure>> {
+        let (sender, receiver) = oneshot::channel();
+        self.workflow_delivery = Some((id, sender));
+        receiver
+    }
+
+    fn resolve_delivery(&mut self, id: u64, result: Result<(), Failure>) {
+        if let Some((_, sender)) = self.workflow_delivery.take_if(|(review, _)| *review == id) {
+            let _ = sender.send(result);
+        }
+    }
+
+    fn cancel(&mut self, id: Option<u64>) -> bool {
+        if !self.gate.cancel(id) {
+            return false;
+        }
+        self.workflow_delivery = None;
+        true
+    }
+
     fn dismiss_clipboard(&mut self) -> bool {
         let id = self.gate.job().filter(|job| {
             matches!(job.snapshot, Some(Draft::Clipboard { .. }))
         }).map(|job| job.id);
-        id.is_some_and(|id| self.gate.cancel(Some(id)))
+        id.is_some_and(|id| self.cancel(Some(id)))
     }
 
     fn dismiss_draft_problem(&mut self, id: u64) -> bool {
@@ -518,7 +539,7 @@ fn refresh(app: &AppHandle) {
             Ok(window) => window,
             Err(_) => {
                 let mut review = host.review.lock().unwrap();
-                review.gate.cancel(None);
+                review.cancel(None);
                 review.notice = Notice::Hidden;
                 return;
             }
@@ -655,7 +676,7 @@ fn cancel(app: &AppHandle, id: Option<u64>, notice: Notice) -> bool {
         let changed = if id.is_none() && review.gate.job().is_none() {
             true
         } else {
-            review.gate.cancel(id)
+            review.cancel(id)
         };
         if changed {
             review.notice = notice;
@@ -794,18 +815,17 @@ async fn run_workflow_input(
     {
         return Err(Failure::Verify);
     }
-    let ready = host
-        .review
-        .lock()
-        .unwrap()
-        .gate
-        .suggest(id, proposal, Instant::now());
-    if !ready {
-        cancel(app, Some(id), Notice::Hidden);
-        return Ok(());
-    }
-    refresh(app);
     let confirm = matches!(action, Some(WorkflowOutput::WriteBack | WorkflowOutput::Review));
+    let delivery = {
+        let mut review = host.review.lock().unwrap();
+        if !review.gate.suggest(id, proposal, Instant::now()) {
+            drop(review);
+            cancel(app, Some(id), Notice::Hidden);
+            return Ok(());
+        }
+        confirm.then(|| review.track_delivery(id))
+    };
+    refresh(app);
     record.delivered(if confirm { "pending_confirmation" } else { "displayed" });
     if let Some(snapshot) = draft.input() {
         while let Some(verified) = while_live(app, id, original, async {
@@ -817,16 +837,16 @@ async fn run_workflow_input(
     } else {
         while_live(app, id, original, pending::<()>()).await;
     }
-    if confirm {
-        let mut review = host.review.lock().unwrap();
-        let delivery = review.workflow_delivery.take_if(|(job, _)| *job == id);
-        let status = match delivery {
-            Some((_, Ok(()))) => "executed",
-            Some((_, Err(error))) => {
+    if let Some(delivery) = delivery {
+        // The review stops accepting decisions as soon as Apply is claimed. Native
+        // verification and writeback can still be in flight when that happens.
+        let status = match delivery.await {
+            Ok(Ok(())) => "executed",
+            Ok(Err(error)) => {
                 record.failed(&item.workflow, error.message_key());
                 "failed"
             }
-            None => "cancelled",
+            Err(_) => "cancelled",
         };
         record.delivered(status);
     }
@@ -1167,7 +1187,7 @@ async fn review_decision(
                     && job.snapshot.as_ref().is_some_and(|draft| draft.input().is_none_or(|input| input.copy_only))
             }) {
                 clipboard::ignore_copied_suggestion();
-                review.workflow_delivery = Some((id, Ok(())));
+                review.resolve_delivery(id, Ok(()));
             }
             drop(review);
             return Ok(cancel(&app, Some(id), Notice::Hidden));
@@ -1217,9 +1237,9 @@ async fn review_decision(
     };
     let completed = {
         let mut review = host.review.lock().unwrap();
-        review.workflow_delivery = Some((id, result));
         let completed = review.gate.complete(id);
         if completed {
+            review.resolve_delivery(id, result);
             review.notice = notice;
         }
         completed
@@ -1249,8 +1269,8 @@ async fn copy_review(app: &AppHandle, id: u64, text: Option<String>) -> Result<b
             let Some(text) = text.as_deref().or(job.proposal.as_deref()).filter(|text| crate::review::valid_draft(text))
             else { return false; };
             if !output::copy_suggestion(text) { return false; }
-            review.workflow_delivery = Some((id, Ok(())));
-            review.gate.cancel(Some(id))
+            review.resolve_delivery(id, Ok(()));
+            review.cancel(Some(id))
         });
         if copied { refresh(&handle); }
         let _ = reply.send(copied);
@@ -1438,6 +1458,42 @@ mod tests {
         assert_eq!(review.view("Ctrl+Alt+R")["phase"], "paused");
         assert!(review.gate.start().is_some());
         assert!(!review.dismiss_clipboard());
+    }
+
+    #[test]
+    fn claiming_apply_keeps_delivery_pending_until_writeback_finishes() {
+        let mut review = Review::new();
+        let id = review.gate.start().unwrap();
+        let now = Instant::now();
+        let draft = Draft::Clipboard { text: "Synthetic original".into(), origin: 1 };
+        assert!(review.capture(id, draft, now));
+        assert!(review.gate.suggest(id, "Synthetic suggestion".into(), now));
+        let mut delivery = review.track_delivery(id);
+
+        assert!(review.gate.claim(id, None, now).is_some());
+        assert!(!review.cancel(Some(id)));
+        assert!(matches!(delivery.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+
+        assert!(review.gate.complete(id));
+        review.resolve_delivery(id, Ok(()));
+        assert!(matches!(delivery.try_recv(), Ok(Ok(()))));
+    }
+
+    #[test]
+    fn dismissing_a_review_does_not_deliver_or_cancel_a_later_result() {
+        let mut review = Review::new();
+        let first = review.gate.start().unwrap();
+        let mut cancelled = review.track_delivery(first);
+        assert!(review.cancel(Some(first)));
+        assert!(matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+
+        let second = review.gate.start().unwrap();
+        let mut delivery = review.track_delivery(second);
+        assert!(!review.cancel(Some(first)));
+        review.resolve_delivery(first, Ok(()));
+        assert!(matches!(delivery.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        review.resolve_delivery(second, Err(Failure::Verify));
+        assert!(matches!(delivery.try_recv(), Ok(Err(Failure::Verify))));
     }
 
     #[tokio::test]
