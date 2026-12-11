@@ -235,10 +235,23 @@ impl InputEntries {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(tag = "source", rename = "shortcut")]
 pub(crate) struct ShortcutDiagnostic {
     pub request_id: u64,
     pub revision: String,
     pub result: InputDiagnostic,
+}
+
+pub(super) fn fault_message(code: InputFault) -> &'static str {
+    match code {
+        InputFault::BindingMissing => "workflowInputFault_binding_missing",
+        InputFault::PermissionDenied => "workflowInputFault_permission_denied",
+        InputFault::ReadFailed => "workflowInputFault_read_failed",
+        InputFault::InvalidRead => "workflowInputFault_invalid_read",
+        InputFault::InvalidResult => "workflowInputFault_invalid_result",
+        InputFault::ScriptFailed => "workflowInputFault_script_failed",
+        InputFault::Timeout => "workflowInputFault_timeout",
+    }
 }
 
 pub(crate) struct CaptureWorkspace(PathBuf);
@@ -470,7 +483,14 @@ impl InputEntries {
         probe: ProbeWorkflow,
     ) -> Result<Value, &'static str> {
         probe.workflow.validate()?;
-        let bindings = self.resolve(&probe.workflow, &probe.entry_bindings)?;
+        let revision = super::authoring::draft_revision(Some(&probe.workflow), None);
+        let bindings = match self.resolve(&probe.workflow, &probe.entry_bindings) {
+            Ok(bindings) => bindings,
+            Err(_) => {
+                let result = InputDiagnostic::Error { code: InputFault::BindingMissing };
+                return Ok(json!({"source":"probe","revision":revision,"result":result,"preview":null}));
+            }
+        };
         let (original, clipboard) = probe_source(
             bindings
                 .values()
@@ -490,7 +510,7 @@ impl InputEntries {
             InputOutcome::Ready { data, .. } => preview(data, &workspace),
             _ => Value::Null,
         };
-        Ok(json!({"result":outcome.diagnostic(),"preview":contents}))
+        Ok(json!({"source":"probe","revision":revision,"result":outcome.diagnostic(),"preview":contents}))
     }
 
     pub(super) async fn probe_entry(
@@ -526,7 +546,7 @@ impl InputEntries {
             ),
             Err(code) => (InputDiagnostic::Error { code }, Value::Null),
         };
-        Ok(json!({"result":result,"preview":contents}))
+        Ok(json!({"source":"probe","revision":entry.revision,"result":result,"preview":contents}))
     }
 }
 
@@ -581,6 +601,26 @@ fn native_file_dialog(parent: isize) -> Result<Option<String>, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_diagnostics_keep_the_latest_revision_in_memory() {
+        use super::super::{Workflows, DEFAULT_WORKFLOW_ID};
+
+        let parent = std::env::temp_dir().join(format!("synumi-diagnostic-{}", Uuid::new_v4()));
+        let load = || Workflows::load(&parent, "Ctrl+Alt+R".into(), Value::Null).unwrap();
+        let workflows = load();
+        let prior = workflows.saved(DEFAULT_WORKFLOW_ID).unwrap();
+        let mut current = prior.as_ref().clone();
+        current.revision = Uuid::new_v4().to_string();
+        workflows.input_diagnostic(&current, 2, InputDiagnostic::Ready);
+        workflows.input_diagnostic(&prior, 1, InputDiagnostic::Error { code: InputFault::Timeout });
+        assert_eq!(
+            json!(workflows.input_diagnostics.lock().unwrap().get(DEFAULT_WORKFLOW_ID)),
+            json!({"source":"shortcut","revision":current.revision,"request_id":2,"result":{"status":"ready"}})
+        );
+        assert!(load().input_diagnostics.lock().unwrap().is_empty());
+        fs::remove_dir_all(parent).unwrap();
+    }
 
     #[test]
     fn frozen_binding_keeps_its_file_when_an_entry_changes() {

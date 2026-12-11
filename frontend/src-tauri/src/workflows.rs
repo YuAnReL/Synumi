@@ -407,7 +407,7 @@ impl Workflows {
                 match result {
                     workflow::InputOutcome::Ready { data, .. } => Ok(data),
                     workflow::InputOutcome::NoMatch(_) => Err("workflowInputNoMatch"),
-                    workflow::InputOutcome::Error(_) => Err("workflowInputFault_script_failed"),
+                    workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
                 }
             }
             Ok(data) if run.workflow.scripted_input().is_some() => {
