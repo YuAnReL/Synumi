@@ -1,0 +1,72 @@
+# Scripted Input
+
+This is the planned graph version 5 contract. Draft against it when designing scripted Input. Create an importable version 5 package once both the target app and the packaging helper support version 5.
+
+## Author the node
+
+Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The first entry kinds are `focused_text`, `clipboard`, and `file`. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
+
+`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, or `video`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
+
+The Input script is standalone JavaScript with `async function run(input, parameters)`. Use the resolved workflow parameters as the second argument. `input.lastCopyAgeMs` is the age of the latest observed external copy at the shortcut event, including ages over 15 seconds. It is `null` when no such event was observed. Apply the 15-second policy in the script with `<= 15_000`. `input.read(alias, modality)` reads a bound entry. Omit the modality when the entry and node share exactly one supported modality. The host reads each resolved entry and modality once per attempt and reuses that snapshot on repeat calls.
+
+A read returns `{ status: "ok", data }` or `{ status: "unavailable", code, reason }`. Use the latter for a normal miss such as stale clipboard content or an unreadable format. A permission, binding, or read failure rejects with a host error that can be handled explicitly if the workflow has a valid fallback. Input scripts get their data through these reads. Put later processing and external actions in the regular workflow nodes.
+
+- Return `{ status: "ready", data }` when the data meets the workflow's requirements. The desktop host validates the payload and required modalities before starting the workflow.
+- Return `{ status: "no_match", missingModalities, failedChecks }` when the rules yield no eligible input. List each missing required modality and at least one evaluated condition that explains the skip. Each check has a `condition` and a `reason`, plus `source` and `modality` where applicable. A rule applying to the entire input may have neither. A condition can fail with `missingModalities: []` when all required modalities were available but did not satisfy the rule.
+- The host reports an `error` result for an unhandled read error, invalid script result, or execution timeout. Ordinary mismatches produce input diagnostics and end the attempt before downstream nodes run.
+
+Write reasons in the user's language using actual observations. For a missed time condition, report the observed copy age or absence of a copy event. Report the clipboard's format only after checking it. Use concise reasons without copied text, file contents, or absolute paths.
+
+## Example
+
+This node uses an image copied during the last 15 seconds and falls back to a locally bound image file.
+
+```json
+{
+  "id": "input",
+  "name": "Image input",
+  "description": "Use a recent copied image or a locally selected image file.",
+  "type": "input",
+  "script": "scripts/input.js",
+  "sources": { "clipboard": "clipboard", "file": "file" },
+  "modalities": ["image"],
+  "requires": ["image"]
+}
+```
+
+```js
+async function run(input, parameters) {
+  const failedChecks = [];
+  const age = input.lastCopyAgeMs;
+  if (age != null && age <= 15_000) {
+    const copied = await input.read("clipboard", "image");
+    if (copied.status === "ok") return { status: "ready", data: copied.data };
+    failedChecks.push({
+      source: "clipboard",
+      modality: "image",
+      condition: "The clipboard contains an image.",
+      reason: copied.reason,
+    });
+  } else {
+    failedChecks.push({
+      source: "clipboard",
+      modality: "image",
+      condition: "A copy was observed within the last 15 seconds.",
+      reason: age == null ? "No copy event was observed." : `The last copy was ${age} ms ago.`,
+    });
+  }
+
+  const file = await input.read("file", "image");
+  if (file.status === "ok") return { status: "ready", data: file.data };
+  failedChecks.push({
+    source: "file",
+    modality: "image",
+    condition: "The bound file can be read as an image.",
+    reason: file.reason,
+  });
+  return { status: "no_match", missingModalities: ["image"], failedChecks };
+}
+```
+
+Test a recent image, fallback to the file, and both conditions missing. Include clipboard text or video in an image workflow test. Verify the diagnostic points to the failed image condition and that only a usable image starts the workflow.

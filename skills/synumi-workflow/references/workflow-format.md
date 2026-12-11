@@ -2,6 +2,8 @@
 
 Author graph version 3 for standalone scripts or version 4 for npm dependencies. The root is `{"version":3,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
 
+Graph version 5 is planned for [scripted Input](scripted-input.md). Use the current versions below for packages intended for the current v0.2.0 importer.
+
 ## Graph and data
 
 - Use exactly one Input and one Output. Every node is reachable from Input. All paths end at that same Output, and the graph is acyclic.
