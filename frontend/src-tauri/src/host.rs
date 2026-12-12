@@ -34,6 +34,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
 use tokio::sync::oneshot;
 
+mod form;
 mod launcher;
 
 const REVIEW_WINDOW: &str = "review";
@@ -170,6 +171,7 @@ struct Host {
     origin_epoch: AtomicU64,
     input_attempt: AtomicU64,
     launcher: launcher::Launcher,
+    form: form::Forms,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     module_host: Result<ModuleHost, Failure>,
@@ -930,7 +932,7 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
         return;
     }
     if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false))
-        || launcher::has_focus(app)
+        || launcher::has_focus(app) || form::has_focus(app)
     {
         return;
     }
@@ -941,12 +943,22 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
     if original == 0 {
         return;
     }
-    let clipboard_source = ReadSource::at_shortcut();
     let state = app.state::<Host>();
     if guide_focused && matches!(state.review.lock().unwrap().notice, Notice::Welcome { .. }) {
         return;
     }
+    form::close_active(app);
     let attempt = state.input_attempt.fetch_add(1, Ordering::AcqRel) + 1;
+    if workflow.workflow.interactive_input().is_some() {
+        if state.review.lock().unwrap().gate.job().is_none() {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = form::open(&app, attempt, original, epoch, workflow, None).await;
+            });
+        }
+        return;
+    }
+    let clipboard_source = ReadSource::at_shortcut();
     if workflow.workflow.scripted_input().is_some() {
         if state.review.lock().unwrap().gate.job().is_none() {
             let app = app.clone();
@@ -1321,7 +1333,7 @@ pub fn run() {
         }).build())
         .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision,
             review_dismiss, popup_drag, tray_action, settings_action, settings_window,
-            launcher::launcher_state, launcher::launcher_action])
+            launcher::launcher_state, launcher::launcher_action, form::input_form_state, form::input_form_action])
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished && app_page(payload.url()) {
                 // A theme can change while a new window is loading.
@@ -1344,6 +1356,7 @@ pub fn run() {
                 origin_epoch: AtomicU64::new(0),
                 input_attempt: AtomicU64::new(0),
                 launcher: Default::default(),
+                form: Default::default(),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
                 workflows: Workflows::load(&directory, default_shortcut, refinement),

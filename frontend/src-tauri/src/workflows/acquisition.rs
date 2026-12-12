@@ -679,20 +679,21 @@ impl InputEntries {
 }
 
 pub(super) async fn choose_file(app: &AppHandle) -> Result<Value, &'static str> {
-    let parent = app
-        .get_webview_window(settings::WINDOW)
-        .and_then(|window| desktop::review_focus(&window))
-        .ok_or("workflowInputFilePicker")?;
+    let window = app.get_webview_window(settings::WINDOW).ok_or("workflowInputFilePicker")?;
+    Ok(json!(choose_file_for(&window).await?))
+}
+
+pub(crate) async fn choose_file_for(window: &tauri::WebviewWindow) -> Result<Option<String>, &'static str> {
+    let parent = desktop::review_focus(window).ok_or("workflowInputFilePicker")?;
     let (send, receive) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
+    window.run_on_main_thread(move || {
         let _ = send.send(native_file_dialog(parent));
     })
     .map_err(|_| "workflowInputFilePicker")?;
-    let path = receive
+    receive
         .await
         .map_err(|_| "workflowInputFilePicker")?
-        .map_err(|_| "workflowInputFilePicker")?;
-    Ok(json!(path))
+        .map_err(|_| "workflowInputFilePicker")
 }
 
 #[cfg(target_os = "macos")]

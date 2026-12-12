@@ -17,3 +17,8 @@ commands.allow = ["tray_action"]
 identifier = "allow-workflow-launcher"
 description = "Read the current launch session, select a matched workflow, or dismiss the list."
 commands.allow = ["launcher_state", "launcher_action"]
+
+[[permission]]
+identifier = "allow-workflow-input-form"
+description = "Read the current input fields, attach local media, or submit the workflow form."
+commands.allow = ["input_form_state", "input_form_action"]

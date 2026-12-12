@@ -27,6 +27,21 @@ function workflowReply(input, instruction) {
       arguments: "{}",
     };
   }
+  if (/input form|输入框|輸入表單/i.test(instruction)) {
+    return {
+      kind: "draft", message: "Synthetic input form ready.", scripts: [], arguments: "{}",
+      definition: JSON.stringify({
+        version: 6, name: "Synthetic input form",
+        nodes: [
+          { id: "input", name: "Input", type: "input", mode: "interactive", modalities: ["text"],
+            fields: [{ modality: "text", label: "Note", required: true, methods: ["typing", "paste"] }] },
+          { id: "output", name: "Output", type: "output", action: "show" },
+        ],
+        routes: [{ from: "input", to: "output" }],
+        wires: [{ from: "input", to: "output", field: "text" }],
+      }),
+    };
+  }
   const asksForClipboardImage = /clipboard|剪[贴貼切][板版簿]/i.test(instruction) && /image|图片|圖片/i.test(instruction);
   const allowed = input.user_input_modalities?.length ? input.user_input_modalities : [asksForClipboardImage ? "image" : "text"];
   const source = allowed.some((mode) => mode !== "text") ? "file" : "focused_text";

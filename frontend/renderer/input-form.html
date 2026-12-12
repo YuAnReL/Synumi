@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="dark.css" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="input-form.css">
+  <script defer src="messages.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="input-form.js"></script>
+</head>
+<body>
+  <main class="card glass-frame" id="input-form">
+    <header>
+      <h1 id="form-title" data-i18n="workflowLauncherInteractive">Open input form</h1>
+      <button id="form-close" type="button" aria-label="Close input form" data-i18n-aria-label="workflowFormClose">×</button>
+    </header>
+    <form id="form-content">
+      <div id="form-fields"></div>
+      <footer>
+        <div id="form-status" role="status"></div>
+        <button id="form-submit" type="submit" data-i18n="workflowFormRun" disabled>Run</button>
+      </footer>
+    </form>
+  </main>
+</body>
+</html>

@@ -170,7 +170,13 @@
     ui("profile").value = selected ?? "";
   }
   function scriptedInput() {
-    return draft?.nodes.find((node) => node.type === "input" && node.script);
+    return draft?.nodes.find((node) => node.type === "input" && node.sources && node.script);
+  }
+  function interactiveInput() {
+    return draft?.nodes.find((node) => node.type === "input" && node.mode === "interactive");
+  }
+  function managedInput() {
+    return scriptedInput() || interactiveInput();
   }
   function entryName(entry) {
     return entry.revision === "builtin" ? say(entryLabels[entry.kind]) : entry.name;
@@ -185,7 +191,7 @@
   }
   function applyInput() {
     const input = draft?.nodes.find((node) => node.type === "input");
-    if (!input || input.script) return;
+    if (!input || managedInput()) return;
     input.modalities = checked("input");
     if (manualSource) input.source = ui("source-type").value;
   }
@@ -272,7 +278,13 @@
     const description = node.description ? localized(node.description) : say("workflowNode_" + node.type);
     const facts = [];
     let source, warning;
-    if (node.type === "input" && node.script) {
+    if (node.type === "input" && node.mode === "interactive") {
+      facts.push([say("workflowInputSource"), say("workflowLauncherInteractive")]);
+      for (const field of node.fields) {
+        facts.push([localized(field.label), [modeName(field.modality), field.required && say("workflowFormRequired")].filter(Boolean).join(" · ")]);
+      }
+      if (node.script) source = { label: say("workflowNodeCode"), path: node.script, text: workflow.scripts?.[node.script] };
+    } else if (node.type === "input" && node.script) {
       facts.push([say("workflowNodeModalities"), modeNames(node.modalities)]);
       if (node.requires.length) facts.push([say("workflowInputNeeds"), modeNames(node.requires)]);
       for (const [alias, kind] of Object.entries(node.sources)) {
@@ -385,8 +397,12 @@
 
   function drawInputBindings() {
     const node = scriptedInput();
-    ui("input-options").hidden = !draft || Boolean(node);
+    const form = interactiveInput();
+    ui("input-options").hidden = !draft || Boolean(node || form);
     ui("scripted-input").hidden = !node;
+    ui("interactive-input").hidden = !form;
+    if (form) ui("interactive-fields").replaceChildren(...form.fields.map((field) => elem("li",
+      [localized(field.label), modeName(field.modality), field.required ? say("workflowFormRequired") : ""].filter(Boolean).join(" · "))));
     bindingControls = [];
     if (!node) return;
     const sources = Object.entries(node.sources);
@@ -1169,8 +1185,8 @@
       operation.started = true;
       const result = await call("generate", {
         request: { instruction: request, turn: turn.id, recent, draft,
-          input_modalities: draft && !scriptedInput() ? checked("input") : [],
-          input_source: manualSource && !scriptedInput() ? ui("source-type").value : null },
+          input_modalities: draft && !managedInput() ? checked("input") : [],
+          input_source: manualSource && !managedInput() ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
@@ -1242,7 +1258,7 @@
   }));
   ui("debug").addEventListener("click", () => void perform(async () => {
     await saveTestCase();
-    const source = !hasTestInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
+    const source = !hasTestInput() && !managedInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
     if (!hasTestInput() && !source) {
       await submitAgent(say("workflowTestGenerateRequest"));
       return;
@@ -1260,7 +1276,7 @@
   ui("freeze").addEventListener("click", () => void perform(async () => {
     await saveTestCase();
     const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
-      profile: ui("profile").value || null, source: scriptedInput() ? null : ui("source").value.trim() || null,
+      profile: ui("profile").value || null, source: managedInput() ? null : ui("source").value.trim() || null,
       ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}) });
     id = saved.id;
     builtin = saved.builtin;

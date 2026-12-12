@@ -1,0 +1,141 @@
+"use strict";
+
+(() => {
+  const { core } = window.__TAURI__;
+  const { text, use } = window.synumiLocale;
+  const byId = (id) => document.getElementById(id);
+  const fields = byId("form-fields"), status = byId("form-status"), submit = byId("form-submit");
+  const controls = [];
+  let busy = false, typed = null, pasteImage = null;
+  const action = (kind, fields = {}) => core.invoke("input_form_action", { action: { kind, ...fields } });
+  const local = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
+  const modeName = (mode) => text("workflow" + mode[0].toUpperCase() + mode.slice(1));
+
+  function element(tag, value) {
+    const node = document.createElement(tag);
+    if (value) node.textContent = value;
+    return node;
+  }
+  function button(key, click) {
+    const control = element("button", text(key));
+    control.type = "button";
+    control.addEventListener("click", click);
+    controls.push(control);
+    return control;
+  }
+  function error(key) {
+    status.textContent = text(String(key)) || text("workflowOperationFailed");
+  }
+  function diagnostic(result) {
+    if (result.status === "error") return error("workflowInputFault_" + result.code);
+    if (result.missingModalities.length) {
+      status.textContent = text("workflowLauncherMissing").replace("{modalities}", result.missingModalities.map(modeName).join(", "));
+    }
+    const checks = element("ul");
+    for (const check of result.failedChecks) {
+      checks.append(element("li", [check.modality && modeName(check.modality), check.condition, check.reason].filter(Boolean).join(" · ")));
+    }
+    status.append(checks);
+  }
+  async function perform(task) {
+    if (busy) return;
+    busy = true;
+    controls.forEach((control) => { control.disabled = true; });
+    status.textContent = "";
+    try { await task(); } catch (failure) { error(failure); }
+    finally {
+      busy = false;
+      controls.forEach((control) => { control.disabled = false; });
+    }
+  }
+  function addText(field, group) {
+    typed = element("textarea");
+    typed.setAttribute("aria-label", local(field.label));
+    typed.setAttribute("aria-required", String(field.required));
+    typed.readOnly = !field.methods.includes("typing");
+    typed.addEventListener("paste", (event) => {
+      if (!field.methods.includes("paste")) {
+        event.preventDefault();
+        return;
+      }
+      if (typed.readOnly) {
+        event.preventDefault();
+        typed.value = event.clipboardData?.getData("text/plain") ?? "";
+      }
+    });
+    controls.push(typed);
+    group.append(typed);
+  }
+  function addMedia(field, group, attachment) {
+    const { modality, methods } = field;
+    const actions = element("div");
+    actions.className = "form-actions";
+    const name = element("p");
+    name.className = "form-attachment";
+    name.setAttribute("aria-live", "polite");
+    const remove = button("workflowFormRemove", () => void perform(async () => {
+      await action("remove", { modality });
+      selected(undefined);
+    }));
+    function selected(attachment) {
+      name.textContent = attachment === undefined ? "" : attachment || text("workflowFormPasted");
+      remove.hidden = attachment === undefined;
+    }
+    if (methods.includes("file")) {
+      actions.append(button("workflowInputChooseFile", () => void perform(async () => {
+        const reply = await action("file", { modality });
+        if (reply) selected(reply.name);
+      })));
+    }
+    if (modality === "image" && methods.includes("paste")) {
+      pasteImage = () => void perform(async () => {
+        const reply = await action("paste_image");
+        selected(reply.name);
+      });
+      actions.append(button("workflowFormPasteImage", pasteImage));
+    }
+    actions.append(remove);
+    group.append(actions, name);
+    selected(attachment);
+  }
+  function render(state) {
+    use(state.language);
+    byId("form-title").textContent = state.name;
+    for (const field of state.fields) {
+      const group = element("fieldset");
+      group.className = "form-field";
+      group.append(element("legend", local(field.label) + (field.required ? " *" : "")));
+      if (field.hint) {
+        const hint = element("p", local(field.hint));
+        hint.className = "form-hint";
+        group.append(hint);
+      }
+      if (field.modality === "text") addText(field, group);
+      else addMedia(field, group, state.attachments[field.modality]);
+      fields.append(group);
+    }
+    controls.push(submit);
+    submit.disabled = false;
+    (typed ?? controls[0])?.focus();
+  }
+  const dismiss = () => void action("cancel").catch(() => {});
+  byId("form-close").addEventListener("click", dismiss);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); dismiss(); }
+  });
+  document.addEventListener("paste", (event) => {
+    if (pasteImage && [...(event.clipboardData?.items ?? [])].some((item) => item.type.startsWith("image/"))) {
+      event.preventDefault();
+      pasteImage();
+    }
+  });
+  byId("form-content").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void perform(async () => {
+      const reply = await action("submit", { text: typed?.value ?? null });
+      if (reply?.diagnostic) diagnostic(reply.diagnostic);
+    });
+  });
+  use("system");
+  core.invoke("input_form_state").then(render).catch(error);
+})();

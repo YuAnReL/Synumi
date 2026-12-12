@@ -54,6 +54,12 @@ test("the documented mock provider supports a scripted Agent draft and preserves
   assert.ok(draft.scripts.some(({ path }) => path === inputNode.script));
   assert.equal((await complete("Author a Synumi workflow.", { ...input, last_result: { error: null } })).kind, "finish");
 
+  const formDraft = await complete("Author a Synumi workflow.", { instruction: "Open an input form to take a note." });
+  const formDefinition = JSON.parse(formDraft.definition);
+  assert.equal(formDefinition.version, 6);
+  assert.equal(formDefinition.nodes[0].mode, "interactive");
+  assert.deepEqual(formDefinition.nodes[0].fields.map(({ modality, required }) => [modality, required]), [["text", true]]);
+
   const translation = await complete("Preserve every token of the form __SYNUMI_LITERAL_", {
     text: "I has a question about __SYNUMI_LITERAL_0__.",
     parameters: { translate: true, target_language: "zh-CN" },

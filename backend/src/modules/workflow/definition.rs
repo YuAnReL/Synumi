@@ -6,9 +6,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub const VERSION: u8 = 3;
 pub const DEPENDENCY_VERSION: u8 = 4;
 pub const SCRIPTED_INPUT_VERSION: u8 = 5;
+pub const INTERACTIVE_INPUT_VERSION: u8 = 6;
 pub const MAX_TEXT: usize = 128 * 1024;
 pub const MAX_SCRIPT: usize = 64 * 1024;
 pub const MAX_NODES: usize = 64;
+
+pub(super) fn supported_graph_version(version: u8) -> bool {
+    matches!(version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION)
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -128,11 +133,66 @@ pub struct ScriptedInput {
     pub requires: Vec<Modality>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormMethod {
+    Typing,
+    Paste,
+    File,
+}
+
+impl FormMethod {
+    fn supports(self, modality: Modality) -> bool {
+        match self {
+            Self::Typing => modality == Modality::Text,
+            Self::Paste => matches!(modality, Modality::Text | Modality::Image),
+            Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormField {
+    pub modality: Modality,
+    pub label: Label,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<Label>,
+    pub required: bool,
+    pub methods: Vec<FormMethod>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormMode {
+    Interactive,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InteractiveInput {
+    pub mode: FormMode,
+    pub fields: Vec<FormField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+impl InteractiveInput {
+    pub fn field(&self, modality: Modality) -> Option<&FormField> {
+        self.fields.iter().find(|field| field.modality == modality)
+    }
+
+    pub fn required_modalities(&self) -> impl Iterator<Item = Modality> + '_ {
+        self.fields.iter().filter(|field| field.required).map(|field| field.modality)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum InputSource {
     Fixed(FixedInput),
     Scripted(ScriptedInput),
+    Interactive(InteractiveInput),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -340,8 +400,7 @@ impl TryFrom<ReadableWorkflow> for Workflow {
 
     fn try_from(value: ReadableWorkflow) -> Result<Self, Self::Error> {
         match value {
-            ReadableWorkflow::Graph(graph)
-                if matches!(graph.version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION) =>
+            ReadableWorkflow::Graph(graph) if supported_graph_version(graph.version) =>
             {
                 let mut workflow = Self {
                     version: graph.version,
@@ -481,6 +540,13 @@ impl Workflow {
         }
     }
 
+    pub fn interactive_input(&self) -> Option<(&InteractiveInput, &[Modality])> {
+        match self.input_spec()? {
+            (InputSource::Interactive(input), modalities) => Some((input, modalities)),
+            _ => None,
+        }
+    }
+
     pub fn input_spec(&self) -> Option<(&InputSource, &[Modality])> {
         self.nodes.iter().find_map(|node| match &node.kind {
             NodeKind::Input { source, modalities } => Some((source, modalities.as_slice())),
@@ -497,6 +563,7 @@ impl Workflow {
 
     pub fn script_paths(&self) -> impl Iterator<Item = &str> {
         self.program_paths().chain(self.scripted_input().map(|(input, _)| input.script.as_str()))
+            .chain(self.interactive_input().and_then(|(input, _)| input.script.as_deref()))
     }
 
     pub(super) fn program_paths(&self) -> impl Iterator<Item = &str> {
@@ -517,8 +584,8 @@ impl Workflow {
     pub fn validate(&self) -> Result<(), &'static str> {
         self.validate_graph()?;
         match (&self.dependencies, self.version) {
-            (None, VERSION | SCRIPTED_INPUT_VERSION) => {}
-            (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION)
+            (None, VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION) => {}
+            (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION)
                 if self.program_paths().next().is_some() => {
                 dependencies
                     .check()
@@ -550,7 +617,7 @@ impl Workflow {
     }
 
     pub fn validate_graph(&self) -> Result<(), &'static str> {
-        if !matches!(self.version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION) {
+        if !supported_graph_version(self.version) {
             return Err("workflowInvalidVersion");
         }
         if !valid_name(&self.name) {
@@ -580,7 +647,7 @@ impl Workflow {
             }
             match &node.kind {
                 NodeKind::Input { source: InputSource::Fixed(input), modalities } => {
-                    if self.version == SCRIPTED_INPUT_VERSION || input.source == Input::SelectedText {
+                    if !matches!(self.version, VERSION | DEPENDENCY_VERSION) || input.source == Input::SelectedText {
                         return Err("workflowInvalidVersion");
                     }
                     if !valid_modalities(modalities)
@@ -607,6 +674,29 @@ impl Workflow {
                         || (input.requires.contains(&Modality::Image) && input.requires.contains(&Modality::Video))
                     {
                         return Err("workflowInputModalities");
+                    }
+                }
+                NodeKind::Input { source: InputSource::Interactive(input), modalities } => {
+                    if self.version != INTERACTIVE_INPUT_VERSION {
+                        return Err("workflowInvalidVersion");
+                    }
+                    if input.script.as_ref().is_some_and(|script| {
+                        !script_path(script) || self.program_paths().any(|path| path.eq_ignore_ascii_case(script))
+                    }) {
+                        return Err("workflowInvalidScript");
+                    }
+                    if !valid_modalities(modalities)
+                        || modalities.len() != input.fields.len()
+                        || !modalities.iter().all(|kind| input.field(*kind).is_some())
+                        || input.fields.iter().map(|field| field.modality.field()).collect::<HashSet<_>>().len() != input.fields.len()
+                        || input.fields.iter().any(|field| {
+                            !field.label.valid() || field.hint.as_ref().is_some_and(|hint| !hint.valid())
+                                || field.methods.is_empty()
+                                || field.methods.iter().collect::<HashSet<_>>().len() != field.methods.len()
+                                || !field.methods.iter().all(|method| method.supports(field.modality))
+                        })
+                    {
+                        return Err("workflowInputFormInvalid");
                     }
                 }
                 NodeKind::Llm {
@@ -655,7 +745,7 @@ impl Workflow {
             Some((InputSource::Fixed(input), _)) => input.source == Input::FocusedText,
             Some((InputSource::Scripted(input), modalities)) => modalities.contains(&Modality::Text)
                 && input.sources.values().any(|kind| kind.is_focused()),
-            None => false,
+            Some((InputSource::Interactive(_), _)) | None => false,
         } {
             return Err("workflowInvalidWriteBack");
         }

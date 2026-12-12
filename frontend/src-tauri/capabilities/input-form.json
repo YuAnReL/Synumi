@@ -1,0 +1,6 @@
+{
+  "identifier": "input-form",
+  "description": "Receive and submit input for the active workflow form.",
+  "windows": ["workflow-form-*"],
+  "permissions": ["allow-workflow-input-form"]
+}

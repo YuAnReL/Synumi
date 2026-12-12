@@ -26,6 +26,8 @@ Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio
 
 Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a matched item to run it, or select a greyed-out item to see its input checks. Change the list shortcut under **Dashboard → General**. A custom workflow can launch from the list with its direct shortcut left blank.
 
+Select an item under **Open input form** to supply its fields and start it with **Run**. Interactive workflows with a direct shortcut open the same form.
+
 Change the interface language and appearance in **General**. Change the shortcut in **Workflows → Polish text**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
 To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Freeze workflow**. The description can contain line breaks and up to 1,000 characters.

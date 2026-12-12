@@ -60,13 +60,15 @@ To preview the guide every time you open Synumi, add `--debug-guide` to a Window
 
 Press **Ctrl+Alt+Space** in the source app to open the workflow list. Select a matched workflow to run, or select a greyed-out item to see its input checks. **Esc** closes the details or list. Change the list shortcut under **Dashboard → General**. For a custom workflow, leave the direct shortcut blank to launch it from the list.
 
+Select **Open input form** workflows to provide the required fields and start them with **Run**. A workflow with its own shortcut can open the same form directly.
+
 Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes the Input script. For a fixed local file, attach it in the conversation so the Agent can bind it. Open **Data entries** and choose Text, Image, or Audio to try an acquisition method or manage reusable files. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
 
 Use **Test acquisition** to try the bound sources and inspect what matched. For focused text, switch to the source app within three seconds. Use **Test draft** to exercise the downstream logic with saved text or media, including historical inputs. Test runs can write temporary files inside their workspace. Enable real actions to allow script network requests and clipboard delivery. Testing write-back shows a preview. A frozen workflow only offers Apply for a verified original focus capture.
 
 Choose a shortcut and select **Freeze workflow**. The workflow inherits the global model configuration by default. To pin another configuration, save it in Model provider, then save a named copy from the workflow editor. Reopen a workflow to view its recent runs, inspect node results and intermediate files, and attach a selected report to an Agent message. Synumi keeps the ten most recent formal runs, including their temporary workspaces, per workflow.
 
-Export packages contain the workflow definition, entry requirements, and JavaScript files. Import opens a new draft. Choose local entries, model settings, and a shortcut before freezing it. Version 3 and 4 workflows continue to use their existing source setting.
+Export packages contain the workflow definition, entry requirements, and JavaScript files. Import opens a new draft. Choose any required local entries and model settings before freezing it. Version 3 and 4 workflows continue to use their existing source setting. Version 6 interactive workflows carry the form definition, and each run collects its own input.
 
 ## Build and package
 

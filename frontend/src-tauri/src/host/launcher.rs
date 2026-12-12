@@ -1,9 +1,9 @@
 use super::{
     acquisition::{self, CaptureWorkspace, FocusReads, Reader},
-    app_page, cancel, desktop, finish_shortcut_error, fit_panel, run_workflow_input, settings,
-    start_review, workflow_text_input, AppHandle, Data, Draft, Failure, Host, InputDiagnostic,
-    InputFault, InputMiss, InputOutcome, Notice, SavedWorkflow, Settings, Workflows, REVIEW_WINDOW,
-    TRAY_WINDOW,
+    app_page, cancel, desktop, finish_shortcut_error, fit_panel, form, run_workflow_input,
+    settings, start_review, workflow_text_input, AppHandle, Data, Draft, Failure, Host,
+    InputDiagnostic, InputFault, InputMiss, InputOutcome, Notice, SavedWorkflow, Settings,
+    Workflows, REVIEW_WINDOW, TRAY_WINDOW,
 };
 use serde_json::{json, Value};
 use std::{
@@ -50,12 +50,16 @@ struct Row {
     matched: Option<Matched>,
 }
 
-struct Matched {
-    data: Data,
-    draft: Draft,
-    workspace: Arc<CaptureWorkspace>,
+pub(super) struct Matched {
+    pub(super) data: Data,
+    pub(super) draft: Draft,
+    pub(super) workspace: Arc<CaptureWorkspace>,
 }
 
+enum Selection {
+    Run(Matched),
+    Form,
+}
 fn label(id: u64) -> String {
     format!("{WINDOW_PREFIX}{id}")
 }
@@ -80,21 +84,14 @@ fn close(app: &AppHandle, id: u64) {
     }
 }
 
-fn owns_foreground(window: &WebviewWindow) -> bool {
+pub(super) fn owns_foreground(window: &WebviewWindow) -> bool {
     desktop::review_focus(window) == Some(desktop::foreground())
 }
 
 pub(super) fn has_focus(app: &AppHandle) -> bool {
-    let id = app
-        .state::<Host>()
-        .launcher
-        .0
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|session| session.id);
-    id.and_then(|id| app.get_webview_window(&label(id)))
-        .is_some_and(|window| owns_foreground(&window))
+    app.webview_windows()
+        .values()
+        .any(|window| window.label().starts_with(WINDOW_PREFIX) && owns_foreground(window))
 }
 
 pub(super) fn shortcut(app: &AppHandle, store: &Workflows) {
@@ -119,6 +116,7 @@ pub(super) fn shortcut(app: &AppHandle, store: &Workflows) {
             app.get_webview_window(label)
                 .is_some_and(|window| window.is_focused().unwrap_or(false))
         })
+        || form::has_focus(app)
         || host.review.lock().unwrap().gate.job().is_some()
     {
         return;
@@ -128,6 +126,7 @@ pub(super) fn shortcut(app: &AppHandle, store: &Workflows) {
     if origin == 0 {
         return;
     }
+    form::close_active(app);
     let clipboard = super::ReadSource::at_shortcut();
     let id = host.input_attempt.fetch_add(1, Ordering::AcqRel) + 1;
     let items = store.launch_candidates();
@@ -182,8 +181,9 @@ async fn populate(
     origin: isize,
     epoch: u64,
     clipboard: super::ReadSource,
-    items: Vec<Arc<SavedWorkflow>>,
+    mut items: Vec<Arc<SavedWorkflow>>,
 ) -> bool {
+    items.retain(|item| item.workflow.interactive_input().is_none());
     let needs_focus = items
         .iter()
         .any(|item| match item.workflow.scripted_input() {
@@ -200,6 +200,9 @@ async fn populate(
     };
     if !origin_is_current(app, id, origin, epoch) || show(app, id, origin, epoch).await.is_err() {
         return false;
+    }
+    if items.is_empty() {
+        return true;
     }
     let host = app.state::<Host>();
     let Ok(store) = &host.workflows else {
@@ -256,11 +259,9 @@ async fn populate(
     // A worker panic must not leave the row in a checking state for this session.
     let mut active = host.launcher.0.lock().unwrap();
     if let Some(session) = active.as_mut().filter(|session| session.id == id) {
-        for row in session
-            .rows
-            .iter_mut()
-            .filter(|row| row.diagnostic.is_none())
-        {
+        for row in session.rows.iter_mut().filter(|row| {
+            row.diagnostic.is_none() && row.item.workflow.interactive_input().is_none()
+        }) {
             row.diagnostic = Some(InputDiagnostic::Error {
                 code: InputFault::ReadFailed,
             });
@@ -412,6 +413,7 @@ pub(super) fn launcher_state(window: WebviewWindow) -> Result<Value, &'static st
             "shortcut": row.item.shortcut,
             "diagnostic": row.diagnostic,
             "matched": row.matched.is_some(),
+            "interactive": row.item.workflow.interactive_input().is_some(),
         })).collect::<Vec<_>>(),
     }))
 }
@@ -433,14 +435,24 @@ pub(super) async fn launcher_action(
         .ok_or("workflowLauncherStale")?;
     let (reply, selected) = oneshot::channel();
     let selected_app = app.clone();
+    let source = window.clone();
     app.run_on_main_thread(move || {
         let result = claim(&selected_app, &window, id, &workflow_id);
         let _ = reply.send(result);
     })
     .map_err(|_| "workflowLauncherStale")?;
-    let (origin, epoch, item, matched) = selected.await.map_err(|_| "workflowLauncherStale")??;
-    tauri::async_runtime::spawn(run_selected(app, id, origin, epoch, item, matched));
-    Ok(())
+    let (origin, epoch, item, choice) = selected.await.map_err(|_| "workflowLauncherStale")??;
+    match choice {
+        Selection::Run(matched) => {
+            tauri::async_runtime::spawn(run_selected(app, id, origin, epoch, item, matched));
+            Ok(())
+        }
+        Selection::Form => {
+            let result = form::open(&app, id, origin, epoch, item, Some(&source)).await;
+            let _ = source.destroy();
+            result
+        }
+    }
 }
 
 fn claim(
@@ -448,7 +460,7 @@ fn claim(
     window: &WebviewWindow,
     id: u64,
     workflow_id: &str,
-) -> Result<(isize, u64, Arc<SavedWorkflow>, Matched), &'static str> {
+) -> Result<(isize, u64, Arc<SavedWorkflow>, Selection), &'static str> {
     let host = app.state::<Host>();
     let store = host.workflows.as_ref().map_err(|error| *error)?;
     let mut active = host.launcher.0.lock().unwrap();
@@ -467,14 +479,20 @@ fn claim(
         .find(|row| row.item.id == workflow_id)
         .filter(|row| store.current_revision(&row.item))
         .ok_or("workflowLauncherStale")?;
-    let matched = row.matched.take().ok_or("workflowInputNoMatch")?;
+    let choice = if row.item.workflow.interactive_input().is_some() {
+        Selection::Form
+    } else {
+        Selection::Run(row.matched.take().ok_or("workflowInputNoMatch")?)
+    };
     let (origin, epoch, item) = (session.origin, session.epoch, row.item.clone());
     let previous = active.take();
     drop(active);
-    desktop::activate_source(origin);
-    let _ = window.destroy();
+    if matches!(choice, Selection::Run(_)) {
+        desktop::activate_source(origin);
+        let _ = window.destroy();
+    }
     drop(previous);
-    Ok((origin, epoch, item, matched))
+    Ok((origin, epoch, item, choice))
 }
 
 async fn run_selected(
@@ -538,6 +556,38 @@ async fn run_selected(
         cancel(&app, None, Notice::Problem(Failure::Capture));
         return;
     };
+    run_prepared(
+        app,
+        attempt,
+        origin,
+        epoch,
+        item,
+        Matched {
+            data,
+            draft: matched.draft,
+            workspace,
+        },
+    )
+    .await;
+}
+
+pub(super) async fn run_prepared(
+    app: AppHandle,
+    attempt: u64,
+    origin: isize,
+    epoch: u64,
+    item: Arc<SavedWorkflow>,
+    matched: Matched,
+) {
+    let host = app.state::<Host>();
+    let Ok(store) = &host.workflows else {
+        return;
+    };
+    let current =
+        || origin_is_current(&app, attempt, origin, epoch) && store.current_revision(&item);
+    if !current() {
+        return;
+    }
     let Some(id) = start_review(&app, &item, epoch) else {
         return;
     };
@@ -545,7 +595,7 @@ async fn run_selected(
         cancel(&app, Some(id), Notice::Hidden);
         return;
     }
-    let Ok(mut record) = store.start_with_workspace(&item, Some(workspace.path())) else {
+    let Ok(mut record) = store.start_with_workspace(&item, Some(matched.workspace.path())) else {
         cancel(&app, Some(id), Notice::Problem(Failure::Setup));
         return;
     };
@@ -556,7 +606,7 @@ async fn run_selected(
         &item,
         &mut record,
         matched.draft,
-        Ok(data),
+        Ok(matched.data),
     )
     .await
     {

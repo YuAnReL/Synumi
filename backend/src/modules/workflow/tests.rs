@@ -54,6 +54,81 @@ fn scripted_workflow() -> serde_json::Value {
     definition
 }
 
+fn interactive_workflow() -> serde_json::Value {
+    let mut definition = serde_json::to_value(branch_workflow()).unwrap();
+    definition["version"] = json!(INTERACTIVE_INPUT_VERSION);
+    definition["nodes"][0] = json!({
+        "id":"source", "name":"Input", "type":"input", "mode":"interactive",
+        "modalities":["text","image"],
+        "fields":[
+            {"modality":"text","label":"Task","required":true,"methods":["typing","paste"]},
+            {"modality":"image","label":{"en":"Reference"},"required":false,"methods":["file","paste"]}
+        ],
+        "script":"scripts/check.js",
+    });
+    definition["scripts"]["scripts/check.js"] = json!(r#"
+        async function run(input) {
+            const text = await input.read("provided", "text");
+            if (!text.data.text.startsWith("task")) return {
+                status: "no_match", missingModalities: [],
+                failedChecks: [{ source: "provided", modality: "text", condition: "Starts with task", reason: "Prefix missing." }]
+            };
+            const image = await input.read("provided", "image");
+            return { status:"ready", data: { ...text.data, ...(image.status === "ok" ? image.data : {}) } };
+        }
+    "#);
+    definition
+}
+
+#[test]
+fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
+    let definition = interactive_workflow();
+    let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+    let workspace = Workspace::new();
+    let saved = workspace.0.join("revision");
+    bundle::write_directory(&workflow, &saved).unwrap();
+    for imported in [
+        bundle::import(&bundle::export(&workflow).unwrap()).unwrap(),
+        bundle::read_directory(&saved).unwrap(),
+    ] {
+        assert_eq!(json!(imported), definition);
+    }
+
+    for (field, invalid, error) in [
+        ("/nodes/0/fields/0/methods", json!(["file"]), "workflowInputFormInvalid"),
+        ("/nodes/0/fields/1/modality", json!("text"), "workflowInputFormInvalid"),
+        ("/nodes/3/action", json!("write_back"), "workflowInvalidWriteBack"),
+        ("/version", json!(5), "workflowInvalidVersion"),
+    ] {
+        let mut invalid_definition = definition.clone();
+        *invalid_definition.pointer_mut(field).unwrap() = invalid;
+        assert_eq!(serde_json::from_value::<Workflow>(invalid_definition).unwrap().validate(), Err(error));
+    }
+
+    let mut local_path = definition;
+    local_path["nodes"][0]["fields"][1]["path"] = json!("/tmp/private.png");
+    assert!(serde_json::from_value::<Workflow>(local_path).is_err());
+}
+
+#[tokio::test]
+async fn interactive_submission_checks_required_fields_and_only_reads_submitted_data() {
+    let mut workflow: Workflow = serde_json::from_value(interactive_workflow()).unwrap();
+    let workspace = Workspace::new();
+    let submit = |data| submit_interactive_input(&workflow, &workspace.0, data);
+    assert!(matches!(submit(Data::default()).await,
+        InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Text]));
+    assert!(matches!(submit(Data::text("unmatched".into())).await,
+        InputOutcome::NoMatch(ref miss) if miss.failed_checks[0].condition == "Starts with task"));
+    let InputRead::Found(mut input) = acquire_bytes(&workspace.0, b"\x89PNG\r\n\x1a\n".to_vec(), Modality::Image).unwrap()
+        else { panic!("expected image") };
+    input.text = Some("task: review".into());
+    assert!(matches!(submit(input.clone()).await,
+        InputOutcome::Ready { data, original_source: None } if data == input));
+
+    workflow.scripts.insert("scripts/check.js".into(), "async function run(input) { await input.read('clipboard', 'text'); }".into());
+    assert!(matches!(submit_interactive_input(&workflow, &workspace.0, input).await, InputOutcome::Error(InputFault::InvalidRead)));
+}
+
 #[test]
 fn scripted_input_round_trips_in_packages_and_frozen_definitions() {
     let workflow: Workflow = serde_json::from_value(scripted_workflow()).unwrap();

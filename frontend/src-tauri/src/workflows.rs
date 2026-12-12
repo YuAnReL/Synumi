@@ -474,7 +474,16 @@ impl Workflows {
                     workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
                 }
             }
-            Ok(data) if run.workflow.scripted_input().is_some() => {
+            Ok(data) if run.replay_of.is_none() && run.workflow.interactive_input().is_some() => {
+                let result = workflow::submit_interactive_input(&run.workflow, &workspace, data).await;
+                sample_diagnostic = Some(result.diagnostic());
+                match result {
+                    workflow::InputOutcome::Ready { data, .. } => Ok(data),
+                    workflow::InputOutcome::NoMatch(_) => Err("workflowInputNoMatch"),
+                    workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
+                }
+            }
+            Ok(data) if run.workflow.scripted_input().is_some() || run.workflow.interactive_input().is_some() => {
                 match workflow::validate_acquired_input(&run.workflow, &workspace, &data) {
                     Ok(None) => Ok(data),
                     Ok(Some(details)) => {
@@ -634,7 +643,7 @@ impl Workflows {
         if !host.dependencies_ready(&freeze.workflow) {
             return Err("workflowDependenciesNotPrepared");
         }
-        let source = freeze.source.filter(|path| !path.trim().is_empty());
+        let source = freeze.source.filter(|path| !path.trim().is_empty() && freeze.workflow.input().is_some());
         if freeze
             .workflow
             .input()

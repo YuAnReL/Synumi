@@ -64,6 +64,21 @@ class ScriptedInputPackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input.js must be a file"):
             self.package()
 
+    def test_interactive_package_keeps_fields_and_optional_check(self):
+        self.definition["version"] = 6
+        self.definition["nodes"][0] = {
+            "id": "input", "type": "input", "name": "Image", "mode": "interactive",
+            "modalities": ["image"], "fields": [{
+                "modality": "image", "label": "Reference", "required": True, "methods": ["file", "paste"],
+            }],
+        }
+        self.assertEqual(self.package(), {"workflow.json", "scripts/format.js"})
+        self.definition["nodes"][0]["script"] = "scripts/input.js"
+        self.assertEqual(self.package(), {"workflow.json", "scripts/input.js", "scripts/format.js"})
+        self.definition["nodes"][0]["fields"][0]["path"] = "/tmp/local.png"
+        with self.assertRaisesRegex(ValueError, "unsupported properties"):
+            self.package()
+
 
 if __name__ == "__main__":
     unittest.main()

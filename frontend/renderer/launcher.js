@@ -23,7 +23,7 @@
       : text("workflowInputNoMatch");
   }
   async function activate(row) {
-    if (!row.matched) {
+    if (!row.matched && !row.interactive) {
       expanded = expanded === row.id ? null : row.id;
       render();
       return;
@@ -42,8 +42,9 @@
     const chooseFirst = document.activeElement === document.body;
     const groups = [
       ["workflowLauncherReady", visibleRows.filter((row) => row.matched)],
-      ["workflowLauncherChecking", visibleRows.filter((row) => !row.diagnostic)],
-      ["workflowLauncherUnavailable", visibleRows.filter((row) => row.diagnostic && !row.matched)],
+      ["workflowLauncherInteractive", visibleRows.filter((row) => row.interactive)],
+      ["workflowLauncherChecking", visibleRows.filter((row) => !row.interactive && !row.diagnostic)],
+      ["workflowLauncherUnavailable", visibleRows.filter((row) => !row.interactive && row.diagnostic && !row.matched)],
     ];
     const sections = [];
     const buttons = [];
@@ -64,10 +65,10 @@
         if (row.shortcut) button.append(element("kbd", row.shortcut));
         item.append(button);
         list.append(item);
-        if (!row.diagnostic) { button.disabled = true; continue; }
+        if (!row.diagnostic && !row.interactive) { button.disabled = true; continue; }
         buttons.push(button);
         button.addEventListener("click", () => void activate(row));
-        if (row.matched) continue;
+        if (row.matched || row.interactive) continue;
         button.setAttribute("data-unmatched", "");
         button.setAttribute("aria-expanded", String(expanded === row.id));
         const summary = element("span", reason(row.diagnostic));

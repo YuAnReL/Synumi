@@ -1,4 +1,4 @@
-use super::{definition::valid_text, media, Data, Field, Input, Modality, ScriptedInput, Workflow};
+use super::{definition::valid_text, media, Data, Field, Input, InputSource, Modality, ScriptedInput, Workflow};
 use rquickjs::{
     prelude::Opt, promise::MaybePromise, AsyncContext, AsyncRuntime, Ctx, Function, Promise,
     Value as JsValue,
@@ -156,14 +156,13 @@ pub fn validate_acquired_input(
     if !data.validate() {
         return Err(InputFault::InvalidResult);
     }
-    let Some((input, allowed)) = workflow.scripted_input() else {
-        return Ok(None);
+    let (required, allowed) = match workflow.input_spec() {
+        Some((InputSource::Scripted(input), allowed)) => (input.requires.clone(), allowed),
+        Some((InputSource::Interactive(input), allowed)) => (input.required_modalities().collect(), allowed),
+        _ => return Ok(None),
     };
     let present = input_data_modalities(workspace, data)?;
-    let missing_modalities: Vec<_> = input
-        .requires
-        .iter()
-        .copied()
+    let missing_modalities: Vec<_> = required.into_iter()
         .filter(|kind| !present.contains(kind))
         .collect();
     if !missing_modalities.is_empty() || present.is_empty() {
@@ -262,6 +261,54 @@ where
     let Some((input, allowed)) = workflow.scripted_input() else {
         return InputOutcome::Error(InputFault::InvalidResult);
     };
+    evaluate(workflow, workspace, input, allowed, last_copy_age_ms, read).await
+}
+
+pub async fn submit_interactive_input(workflow: &Workflow, workspace: &Path, data: Data) -> InputOutcome {
+    let Some((form, allowed)) = workflow.interactive_input() else {
+        return InputOutcome::Error(InputFault::InvalidResult);
+    };
+    match validate_acquired_input(workflow, workspace, &data) {
+        Ok(Some(details)) => return InputOutcome::NoMatch(details),
+        Err(fault) => return InputOutcome::Error(fault),
+        Ok(None) => {}
+    }
+    let Some(script) = form.script.clone() else {
+        return InputOutcome::Ready { data, original_source: None };
+    };
+    let present = match input_data_modalities(workspace, &data) {
+        Ok(present) => Arc::new(present),
+        Err(fault) => return InputOutcome::Error(fault),
+    };
+    let submitted = ScriptedInput {
+        script,
+        sources: [("provided".into(), Input::File)].into(),
+        requires: form.required_modalities().collect(),
+    };
+    let data = Arc::new(data);
+    evaluate(workflow, workspace, &submitted, allowed, None, move |_, _, modality| {
+        let data = data.clone();
+        let present = present.contains(&modality);
+        async move {
+            Ok(if present {
+                let mut field = Data::default();
+                field.assign(modality.field(), &data);
+                InputRead::Found(field)
+            } else {
+                InputRead::Unavailable(InputMiss::Empty)
+            })
+        }
+    }).await
+}
+
+async fn evaluate<F, ReadFuture>(
+    workflow: &Workflow, workspace: &Path, input: &ScriptedInput, allowed: &[Modality],
+    last_copy_age_ms: Option<u64>, read: F,
+) -> InputOutcome
+where
+    F: Fn(String, Input, Modality) -> ReadFuture + Clone + Send + Sync + 'static,
+    ReadFuture: Future<Output = Result<InputRead, InputFault>> + Send + 'static,
+{
     let Some(script) = workflow.scripts.get(&input.script).cloned() else {
         return InputOutcome::Error(InputFault::InvalidResult);
     };

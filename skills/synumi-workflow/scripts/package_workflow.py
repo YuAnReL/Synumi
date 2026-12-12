@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Package a Synumi workflow directory without executing its scripts."""
 
+from __future__ import annotations
+
 import argparse
 import io
 import json
@@ -17,6 +19,12 @@ SCRIPT_PATH = re.compile(r"scripts/[a-zA-Z0-9_-]{1,64}\.js")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 MODALITIES = ("text", "audio", "image", "video")
 ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file")
+FORM_METHODS = {
+    "text": ("typing", "paste"),
+    "image": ("paste", "file"),
+    "audio": ("file",),
+    "video": ("file",),
+}
 
 
 def input_script(node: dict) -> str:
@@ -41,6 +49,50 @@ def input_script(node: dict) -> str:
     return script
 
 
+def valid_label(value: object) -> bool:
+    def plain(label: object) -> bool:
+        return isinstance(label, str) and bool(label.strip()) and "\0" not in label and len(label.encode("utf-8")) <= 512
+
+    return plain(value) or (
+        isinstance(value, dict) and "en" in value and len(value) <= 16
+        and all(IDENTIFIER.fullmatch(locale) and plain(label) for locale, label in value.items())
+    )
+
+
+def interactive_script(node: dict) -> str | None:
+    allowed_fields = {"id", "name", "description", "type", "mode", "modalities", "fields", "script"}
+    if node.get("mode") != "interactive" or node.keys() - allowed_fields:
+        raise ValueError("Version 6 must use a portable interactive Input")
+    modalities = node.get("modalities")
+    fields = node.get("fields")
+    if not isinstance(modalities, list) or not modalities or any(mode not in MODALITIES for mode in modalities):
+        raise ValueError("Interactive Input requires supported modalities")
+    if len(set(modalities)) != len(modalities) or {"image", "video"}.issubset(modalities):
+        raise ValueError("Interactive Input must declare one field for each data slot")
+    if not isinstance(fields, list) or len(fields) != len(modalities):
+        raise ValueError("Interactive Input must declare one field for each modality")
+    unseen = set(modalities)
+    for field in fields:
+        if not isinstance(field, dict) or field.keys() - {"modality", "label", "hint", "required", "methods"}:
+            raise ValueError("Interactive field contains unsupported properties")
+        modality = field.get("modality")
+        if modality not in modalities or modality not in unseen:
+            raise ValueError("Interactive field modality must match exactly one declared modality")
+        unseen.remove(modality)
+        if not valid_label(field.get("label")) or (field.get("hint") is not None and not valid_label(field["hint"])):
+            raise ValueError("Interactive field requires a valid label and optional hint")
+        if type(field.get("required")) is not bool:
+            raise ValueError("Interactive field must declare whether it is required")
+        methods = field.get("methods")
+        if (not isinstance(methods, list) or not methods or any(method not in FORM_METHODS[modality] for method in methods)
+                or len(set(methods)) != len(methods)):
+            raise ValueError("Interactive field methods must be valid and unique for its modality")
+    script = node.get("script")
+    if script is not None and (not isinstance(script, str) or not SCRIPT_PATH.fullmatch(script)):
+        raise ValueError("Input must reference a scripts/<name>.js file")
+    return script
+
+
 def read_source(root: Path, name: str, limit: int) -> str:
     source = (root / name).resolve()
     if not source.is_relative_to(root) or not source.is_file():
@@ -56,8 +108,8 @@ def create_package(draft: Path) -> bytes:
     root = draft.resolve(strict=True)
     definition = read_source(root, "workflow.json", MAX_DEFINITION)
     document = json.loads(definition)
-    if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] not in (3, 4, 5):
-        raise ValueError("workflow.json must be a version 3, 4, or 5 workflow")
+    if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] not in (3, 4, 5, 6):
+        raise ValueError("workflow.json must be a version 3, 4, 5, or 6 workflow")
     version = document["version"]
     if "scripts" in document or "dependencies" in document:
         raise ValueError("Put scripts and dependency metadata in their separate files")
@@ -79,20 +131,23 @@ def create_package(draft: Path) -> bytes:
         if node.get("type") == "input":
             inputs.append(node)
     scripts = programs.copy()
-    if version == 5:
+    if version in (5, 6):
         if len(inputs) != 1:
-            raise ValueError("A version 5 workflow needs one scripted Input")
-        script = input_script(inputs[0])
-        if script in programs:
-            raise ValueError("Input must use its own script")
-        scripts.add(script)
-    elif any({"script", "requires", "sources"}.intersection(node) for node in inputs):
-        raise ValueError("Scripted Input requires workflow version 5")
+            raise ValueError("The workflow needs one Input")
+        script = input_script(inputs[0]) if version == 5 else interactive_script(inputs[0])
+        if script:
+            if script in programs:
+                raise ValueError("Input must use its own script")
+            scripts.add(script)
+        if version == 6 and any(node.get("type") == "output" and node.get("action") == "write_back" for node in nodes):
+            raise ValueError("Interactive Input cannot authorize editor writeback")
+    elif any({"script", "requires", "sources", "mode", "fields"}.intersection(node) for node in inputs):
+        raise ValueError("Use version 5 for scripted Input or version 6 for interactive Input")
     if len({path.casefold() for path in scripts}) != len(scripts):
         raise ValueError("Script paths must be distinct on case-insensitive file systems")
 
     dependency_files = {}
-    if version == 4 or (version == 5 and (root / "dependencies").exists()):
+    if version == 4 or (version in (5, 6) and (root / "dependencies").exists()):
         if not programs:
             raise ValueError("An npm workflow needs at least one ESM program")
         for path, limit in (

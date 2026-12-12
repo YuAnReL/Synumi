@@ -492,7 +492,7 @@ test("every interface language covers all English message keys and the embedded 
     assert.deepEqual(Object.keys(messages).sort(), keys, code);
     assert.ok(Object.values(messages).every((message) => typeof message === "string" && message.trim()), code);
   }
-  for (const page of ["index.html", "settings.html", "tray.html", "launcher.html"]) {
+  for (const page of ["index.html", "settings.html", "tray.html", "launcher.html", "input-form.html"]) {
     for (const [, key] of rendererSource(page).matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) {
       assert.ok(Object.hasOwn(catalogs.en, key), key);
     }
@@ -1280,7 +1280,8 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
     failedChecks: [{ modality: "image", condition: "Read copied image", reason: "There was no image." }] };
   const pending = { id: "earlier", name: "Earlier workflow", matched: false };
   const ready = { id: "ready", name: "Ready workflow", matched: true, diagnostic: { status: "ready" } };
-  let rows = [pending, { id: "unavailable", name: "Unavailable workflow", matched: false, diagnostic: miss }, ready];
+  const form = { id: "form", name: "Interactive workflow", matched: false, interactive: true };
+  let rows = [pending, { id: "unavailable", name: "Unavailable workflow", matched: false, diagnostic: miss }, form, ready];
   const window = { __TAURI__: {
     core: { async invoke(command, args) {
       if (command === "launcher_state") return { language: "en", rows };
@@ -1297,7 +1298,8 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   const list = () => root.children.flatMap((group) => group.children[1].children);
   const ids = () => list().map((item) => item.children[0].dataset.workflowId);
   await settle();
-  assert.deepEqual(ids(), ["ready", "earlier", "unavailable"]);
+  assert.deepEqual(ids(), ["ready", "form", "earlier", "unavailable"]);
+  assert.equal(list()[1].children[0].disabled, undefined);
   const disabled = list().at(-1).children[0];
   disabled.focus();
   disabled.dispatchEvent(new Event("click"));
@@ -1308,13 +1310,13 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   rows = [{ ...pending, matched: true, diagnostic: { status: "ready" } }, ...rows.slice(1)];
   changed();
   await settle();
-  assert.deepEqual(ids(), ["earlier", "ready", "unavailable"]);
+  assert.deepEqual(ids(), ["earlier", "ready", "form", "unavailable"]);
   assert.equal(document.activeElement.dataset.workflowId, "unavailable");
-  const first = list()[0].children[0];
+  const first = list()[2].children[0];
   first.dispatchEvent(new Event("click"));
   first.dispatchEvent(new Event("click"));
   await settle();
-  assert.deepEqual(actions, [{ action: "run", workflowId: "earlier" }]);
+  assert.deepEqual(actions, [{ action: "run", workflowId: "form" }]);
 });
 
 test("the workflow conversation applies the Agent's binding for an attached input file", async () => {
