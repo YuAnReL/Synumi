@@ -52,6 +52,7 @@ impl Drop for Bytes {
 extern "C" {
     fn free(pointer: *mut c_void);
     fn wr_frontmost() -> isize;
+    fn wr_activate_source(origin: isize);
     fn wr_track_activations();
     fn wr_activation_epoch() -> u64;
     fn wr_source_bounds(origin: isize, bounds: *mut NativeBounds) -> bool;
@@ -92,6 +93,10 @@ extern "C" {
 
 pub fn foreground() -> isize {
     unsafe { wr_frontmost() }
+}
+
+pub fn activate_source(origin: isize) {
+    unsafe { wr_activate_source(origin) }
 }
 
 pub fn track_activations() {

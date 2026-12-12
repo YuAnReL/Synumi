@@ -1,0 +1,18 @@
+#launcher { border-radius: 0; }
+.launcher-header { display: flex; align-items: center; justify-content: space-between; padding: 11px 15px; border-bottom: 1px solid var(--separator); }
+.launcher-header h1 { margin: 0; font-size: 19px; font-weight: 650; }
+#launcher-close { color: var(--muted-text); background: transparent; padding: 2px 9px; font-size: 20px; }
+#launcher-close:hover { background: var(--surface-hover); }
+#launcher-rows { flex: 1; min-height: 0; padding: 3px 14px 14px; overflow: auto; }
+.launcher-group h2 { color: var(--muted-text); font-size: 12px; font-weight: 650; margin: 11px 1px 5px; }
+.launcher-group ul { list-style: none; padding: 0; margin: 0; }
+.launcher-group li + li { margin-top: 3px; }
+.launcher-row { width: 100%; color: var(--text); background: transparent; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 9px; text-align: start; overflow-wrap: anywhere; }
+.launcher-row:hover, .launcher-row:focus-visible { background: var(--surface-hover); }
+.launcher-row[data-unmatched] { color: var(--muted-text); }
+.launcher-row kbd { color: var(--muted-text); flex: none; font-size: 11px; }
+.launcher-reason { display: block; margin-top: 3px; font-weight: normal; font-size: 12px; }
+.launcher-detail { border-left: 2px solid var(--separator); margin: 3px 10px 8px; padding: 2px 0 2px 9px; overflow-wrap: anywhere; }
+.launcher-detail p { margin: 3px 0; }
+#launcher-status { color: var(--error-text); margin: 0 14px 8px; overflow-wrap: anywhere; }
+#launcher-status:empty { display: none; }

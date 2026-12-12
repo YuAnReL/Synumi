@@ -21,6 +21,7 @@ use synumi_refinement::modules::workflow::{
 };
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
+use super::SavedWorkflow;
 
 const ENTRY_LIMIT: usize = 64;
 const ENTRY_KINDS: [Input; 4] = [Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File];
@@ -309,7 +310,32 @@ impl Drop for CaptureWorkspace {
 }
 
 type CaptureKey = (String, String, Modality);
-type SourceCapture = Result<(InputRead, Option<Snapshot>), InputFault>;
+pub(crate) type SourceCapture = Result<(InputRead, Option<Snapshot>), InputFault>;
+
+#[derive(Clone)]
+pub(crate) struct FocusReads {
+    focused: SourceCapture,
+    selected: SourceCapture,
+}
+
+impl FocusReads {
+    pub(crate) fn new(focused: Option<Snapshot>, selected: Option<Snapshot>) -> Self {
+        let read = |snapshot: Option<Snapshot>| match snapshot {
+            Some(snapshot) => Ok((InputRead::Found(Data::text(snapshot.text.clone())), Some(snapshot))),
+            None => Ok((InputRead::Unavailable(InputMiss::Empty), None)),
+        };
+        Self { focused: read(focused), selected: read(selected) }
+    }
+
+    pub(crate) fn unavailable(reason: InputMiss) -> Self {
+        let result = Ok((InputRead::Unavailable(reason), None));
+        Self { focused: result.clone(), selected: result }
+    }
+
+    pub(crate) fn fault(fault: InputFault) -> Self {
+        Self { focused: Err(fault), selected: Err(fault) }
+    }
+}
 
 pub(crate) async fn collect(
     app: &AppHandle,
@@ -319,81 +345,127 @@ pub(crate) async fn collect(
     bindings: Bindings,
     workspace: Arc<CaptureWorkspace>,
 ) -> (InputOutcome, Option<Draft>) {
-    let snapshots = Arc::new(tokio::sync::Mutex::new(
-        HashMap::<CaptureKey, SourceCapture>::new(),
-    ));
-    let outcome = workflow::acquire_input(workflow, workspace.path(), clipboard.copy_age(), {
-        let reader = Reader {
-            app: app.clone(),
-            original,
-            clipboard,
-            workspace: workspace.clone(),
-            cache: snapshots.clone(),
-        };
-        let bindings = bindings.clone();
-        move |alias, kind, modality| {
-            let reader = reader.clone();
-            let entry = bindings
-                .get(&alias)
-                .filter(|entry| entry.kind == kind)
-                .cloned();
-            async move {
-                reader
-                    .read(&entry.ok_or(InputFault::BindingMissing)?, modality)
-                    .await
-                    .map(|(data, _)| data)
-            }
-        }
-    })
-    .await;
-    let draft = match &outcome {
-        InputOutcome::Ready {
-            data,
-            original_source,
-        } => {
-            let captured = if let Some(entry) = original_source
-                .as_ref()
-                .and_then(|alias| bindings.get(alias))
-            {
-                snapshots
-                    .lock()
-                    .await
-                    .get(&(entry.id.clone(), entry.revision.clone(), Modality::Text))
-                    .and_then(|capture| capture.as_ref().ok())
-                    .and_then(|(_, snapshot)| snapshot.clone())
-            } else {
-                None
-            };
-            Some(captured.map_or_else(
-                || Draft::Clipboard {
-                    text: data.text.clone().unwrap_or_default(),
-                    origin: original,
-                },
-                Draft::Input,
-            ))
-        }
-        _ => None,
-    };
-    (outcome, draft)
+    Reader::new(app, original, clipboard, workspace, None).scripted(workflow, bindings).await
 }
 
 #[derive(Clone)]
-struct Reader {
+pub(crate) struct Reader {
     app: AppHandle,
     original: isize,
     clipboard: ReadSource,
-    workspace: Arc<CaptureWorkspace>,
+    pub(crate) workspace: Arc<CaptureWorkspace>,
+    focus: Option<FocusReads>,
     cache: Arc<tokio::sync::Mutex<HashMap<CaptureKey, SourceCapture>>>,
 }
 
 impl Reader {
+    pub(crate) fn new(
+        app: &AppHandle, original: isize, clipboard: ReadSource, workspace: Arc<CaptureWorkspace>,
+        focus: Option<FocusReads>,
+    ) -> Self {
+        Self { app: app.clone(), original, clipboard, workspace, focus, cache: Default::default() }
+    }
+
+    async fn scripted(&self, workflow: &Workflow, bindings: Bindings) -> (InputOutcome, Option<Draft>) {
+        let outcome = workflow::acquire_input(workflow, self.workspace.path(), self.clipboard.copy_age(), {
+            let reader = self.clone();
+            let bindings = bindings.clone();
+            move |alias, kind, modality| {
+                let reader = reader.clone();
+                let entry = bindings.get(&alias).filter(|entry| entry.kind == kind).cloned();
+                async move {
+                    reader.read(&entry.ok_or(InputFault::BindingMissing)?, modality).await.map(|(data, _)| data)
+                }
+            }
+        }).await;
+        let InputOutcome::Ready { data, original_source } = &outcome else { return (outcome, None); };
+        let snapshot = if let Some(entry) = original_source.as_ref().and_then(|alias| bindings.get(alias)) {
+            self.cache.lock().await.get(&(entry.id.clone(), entry.revision.clone(), Modality::Text))
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|(_, snapshot)| snapshot.clone())
+        } else {
+            None
+        };
+        let draft = self.draft(data, snapshot);
+        (outcome, Some(draft))
+    }
+
+    pub(crate) async fn candidate(&self, item: &SavedWorkflow) -> (InputOutcome, Option<Draft>) {
+        if item.workflow.scripted_input().is_some() {
+            return self.scripted(&item.workflow, item.input_bindings.clone()).await;
+        }
+        match self.legacy(item).await {
+            Ok((InputRead::Found(data), snapshot)) => {
+                let draft = self.draft(&data, snapshot);
+                (InputOutcome::Ready { data, original_source: None }, Some(draft))
+            }
+            Ok((InputRead::Unavailable(reason), _)) => {
+                let modalities = item.workflow.input().map_or(&[Modality::Text][..], |(_, modes)| modes);
+                (InputOutcome::NoMatch(InputMismatch {
+                    missing_modalities: modalities.to_vec(),
+                    failed_checks: modalities.iter().map(|modality| FailedCheck {
+                        source: None,
+                        modality: Some(*modality),
+                        condition: "workflowLauncherReadInput".into(),
+                        reason: reason.reason().into(),
+                    }).collect(),
+                }), None)
+            }
+            Err(error) => (InputOutcome::Error(error), None),
+        }
+    }
+
+    async fn legacy(&self, item: &SavedWorkflow) -> SourceCapture {
+        let (kind, modalities) = item.workflow.input().ok_or(InputFault::InvalidRead)?;
+        if kind == Input::File {
+            let path = item.source.clone().ok_or(InputFault::BindingMissing)?;
+            let entry = Entry { id: "legacy-file".into(), revision: path.clone(), name: String::new(),
+                kind, path: Some(path), selected_only: false };
+            for &modality in modalities {
+                let result = self.read(&entry, modality).await?;
+                if !matches!(result.0, InputRead::Unavailable(InputMiss::FormatMissing)) {
+                    return Ok(result);
+                }
+            }
+            return Ok((InputRead::Unavailable(InputMiss::FormatMissing), None));
+        }
+        if kind.is_focused() {
+            let entry = default_entry(kind).ok_or(InputFault::InvalidRead)?;
+            let result = self.read(&entry, Modality::Text).await?;
+            if !matches!(result.0, InputRead::Unavailable(InputMiss::Unreadable)) {
+                return Ok(result);
+            }
+        }
+        if self.clipboard.copy_age().is_none_or(|age| age > 15_000) {
+            return Ok((InputRead::Unavailable(InputMiss::Empty), None));
+        }
+        self.read(&default_entry(Input::Clipboard).ok_or(InputFault::InvalidRead)?, Modality::Text).await
+    }
+
+    fn draft(&self, data: &Data, snapshot: Option<Snapshot>) -> Draft {
+        snapshot.map_or_else(
+            || Draft::Clipboard { text: data.text.clone().unwrap_or_default(), origin: self.original },
+            Draft::Input,
+        )
+    }
+
     async fn read(&self, entry: &Entry, modality: Modality) -> SourceCapture {
         let key = (entry.id.clone(), entry.revision.clone(), modality);
         let mut cache = self.cache.lock().await;
         if let Some(result) = cache.get(&key) {
             return result.clone();
         }
-        let result = read_entry(
+        // Only launcher sessions share the workspace across several workflow definitions.
+        // Each non-text read can leave up to MAX_SAMPLE_MEDIA bytes in the workspace.
+        if self.focus.is_some() && modality != Modality::Text
+            && cache.keys().filter(|(_, _, mode)| *mode != Modality::Text).count() >= 8
+        {
+            return Err(InputFault::ReadFailed);
+        }
+        let result = if let Some(focus) = self.focus.as_ref().filter(|_| entry.kind.is_focused()) {
+            if modality != Modality::Text { return Err(InputFault::InvalidRead); }
+            if entry.selected_only || entry.kind == Input::SelectedText { focus.selected.clone() } else { focus.focused.clone() }
+        } else { read_entry(
             &self.app,
             self.original,
             self.clipboard,
@@ -401,10 +473,28 @@ impl Reader {
             modality,
             self.workspace.clone(),
         )
-        .await;
+        .await };
         cache.insert(key, result.clone());
         result
     }
+}
+
+pub(crate) fn copy_collected_data(data: &Data, from: &Path, to: &Path) -> Result<Data, InputFault> {
+    let mut copied = Data { text: data.text.clone(), ..Data::default() };
+    for modality in workflow::input_data_modalities(from, data)? {
+        let media = match modality {
+            Modality::Text => continue,
+            Modality::Audio => &data.audio,
+            Modality::Image | Modality::Video => &data.vision,
+        }.as_ref().ok_or(InputFault::InvalidResult)?;
+        let bytes = workflow::read_workspace_file(from, &media.path, workflow::MAX_SAMPLE_MEDIA)
+            .map_err(|_| InputFault::ReadFailed)?;
+        let InputRead::Found(item) = workflow::acquire_bytes(to, bytes, modality)? else {
+            return Err(InputFault::InvalidResult);
+        };
+        copied.assign(modality.field(), &item);
+    }
+    Ok(copied)
 }
 
 pub(super) async fn read_entry(
@@ -657,6 +747,28 @@ mod tests {
             json!({"source":"shortcut","revision":current.revision,"request_id":2,"result":{"status":"ready"}})
         );
         assert!(load().input_diagnostics.lock().unwrap().is_empty());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn a_formal_run_only_receives_the_chosen_candidate_media() {
+        let parent = std::env::temp_dir().join(format!("synumi-launch-{}", Uuid::new_v4()));
+        let captured = CaptureWorkspace::create(&parent).unwrap();
+        let ready = CaptureWorkspace::create(&parent).unwrap();
+        let selected = b"\x89PNG\r\n\x1a\nsynthetic selected image".to_vec();
+        let InputRead::Found(mut candidate) = workflow::acquire_bytes(
+            captured.path(), selected.clone(), Modality::Image,
+        ).unwrap() else { panic!("expected an image"); };
+        candidate.text = Some("selected".into());
+        fs::write(captured.path().join("another-candidate"), "not part of this run").unwrap();
+
+        let input = copy_collected_data(&candidate, captured.path(), ready.path()).unwrap();
+        let image = input.vision.unwrap().path;
+        assert_eq!(input.text.as_deref(), Some("selected"));
+        assert_eq!(fs::read(ready.path().join(image)).unwrap(), selected);
+        assert_eq!(fs::read_dir(ready.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(captured.path()).unwrap().count(), 2);
+        drop((captured, ready));
         fs::remove_dir_all(parent).unwrap();
     }
 

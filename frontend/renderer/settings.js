@@ -5,6 +5,8 @@ const invoke = (action, value = null) => window.__TAURI__.core.invoke("settings_
 const { use: useLanguage, text, languages } = window.synumiLocale;
 const languagePicker = byId("interface-language");
 const themePicker = byId("interface-theme");
+const launcherShortcut = byId("launcher-shortcut");
+const launcherSave = byId("launcher-shortcut-save");
 for (const [code, name] of Object.entries(languages)) {
   const option = new Option(name, code);
   option.lang = code;
@@ -354,6 +356,31 @@ function renderGeneral(value) {
   byId("accessibility-row").hidden = value.platform !== "macos";
 }
 
+function renderLauncherShortcut(value) {
+  launcherShortcut.value = value.shortcut;
+  setMessage("launcher-shortcut-status", value.registered ? "" : "workflowShortcutUnavailable");
+  launcherShortcut.disabled = launcherSave.disabled = false;
+}
+
+launcherSave.addEventListener("click", async () => {
+  const shortcut = launcherShortcut.value;
+  launcherShortcut.disabled = launcherSave.disabled = true;
+  try {
+    renderLauncherShortcut(await invoke("launcher_shortcut_set", shortcut));
+    setMessage("launcher-shortcut-status", "workflowLauncherSaved");
+  } catch (error) {
+    const key = String(error);
+    setMessage("launcher-shortcut-status", text(key) ? key : "workflowOperationFailed");
+    launcherShortcut.disabled = launcherSave.disabled = false;
+  }
+});
+launcherShortcut.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.repeat && !event.isComposing) {
+    event.preventDefault();
+    launcherSave.click();
+  }
+});
+
 async function checkAccessibility() {
   if (general?.platform !== "macos") return;
   const request = ++accessibilityRequest;
@@ -525,6 +552,10 @@ async function initialize() {
     }
   }, (error) => setError("config-status", error)).finally(() => showTab(tab));
   void refreshStartup();
+  void invoke("launcher_shortcut_get").then(renderLauncherShortcut).catch((error) => {
+    const key = String(error);
+    setMessage("launcher-shortcut-status", text(key) ? key : "workflowOperationFailed");
+  });
   try {
     renderModel(await invoke("model_get"));
     if (model.provider_removed) setMessage("model-status", "providerRetired");

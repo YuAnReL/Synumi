@@ -12,3 +12,8 @@ commands.allow = ["popup_drag"]
 identifier = "allow-tray-action"
 description = "Dismiss the tray menu, open Settings, shortcut help, or clipboard review, or quit."
 commands.allow = ["tray_action"]
+
+[[permission]]
+identifier = "allow-workflow-launcher"
+description = "Read the current launch session, select a matched workflow, or dismiss the list."
+commands.allow = ["launcher_state", "launcher_action"]

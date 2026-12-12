@@ -16,7 +16,7 @@ use std::{
 use synumi_refinement::modules::workflow::{
     self, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use uuid::Uuid;
 
@@ -44,8 +44,12 @@ pub(crate) struct SavedWorkflow {
 }
 
 impl SavedWorkflow {
+    pub(crate) fn is_builtin(&self) -> bool {
+        self.id == DEFAULT_WORKFLOW_ID
+    }
+
     fn value(&self) -> Value {
-        let builtin = self.id == DEFAULT_WORKFLOW_ID;
+        let builtin = self.is_builtin();
         let draft = if builtin { workflow::upgrade_polish_draft(&self.workflow) } else { None };
         let draft = draft.as_ref().unwrap_or(&self.workflow);
         let scripted = if builtin { workflow::upgrade_polish_input(draft) } else { None };
@@ -72,6 +76,7 @@ impl SavedWorkflow {
 #[serde(deny_unknown_fields)]
 struct Stored {
     id: String,
+    #[serde(default)]
     shortcut: String,
     revision: Option<String>,
     profile: Option<String>,
@@ -138,6 +143,7 @@ pub struct Workflows {
     // A trigger holds its revision even if the user freezes a newer one.
     saved: Mutex<Vec<Arc<SavedWorkflow>>>,
     freeze: tokio::sync::Mutex<()>,
+    launcher_binding: Mutex<Option<Shortcut>>,
     history: Mutex<()>,
     test_cases: Mutex<()>,
     authoring: authoring::AuthorSessions,
@@ -160,7 +166,8 @@ impl Workflows {
         let mut saved: Vec<SavedWorkflow> = Vec::new();
         for record in records {
             if !valid_id(&record.id)
-                || settings::shortcut(&record.shortcut).is_none()
+                || (!record.shortcut.is_empty() && settings::shortcut(&record.shortcut).is_none())
+                || (record.id == DEFAULT_WORKFLOW_ID && record.shortcut.is_empty())
                 || saved.iter().any(|entry| entry.id == record.id)
             {
                 return Err("workflowReadFailed");
@@ -206,6 +213,7 @@ impl Workflows {
             root,
             saved: Mutex::new(saved.into_iter().map(Arc::new).collect()),
             freeze: Default::default(),
+            launcher_binding: Default::default(),
             history: Default::default(),
             test_cases: Default::default(),
             authoring: Default::default(),
@@ -234,7 +242,60 @@ impl Workflows {
                 }
             }
         }
+        let label = app.state::<settings::Settings>().launcher_shortcut();
+        if let Some((binding, _)) = settings::shortcut(&label) {
+            if !self.uses_direct_shortcut(binding) && app.global_shortcut().register(binding).is_ok() {
+                *self.launcher_binding.lock().unwrap() = Some(binding);
+            }
+        }
         self.saved(DEFAULT_WORKFLOW_ID).is_ok_and(|item| item.registered.is_some())
+    }
+
+    pub fn launcher_state(&self, settings: &settings::Settings) -> Value {
+        json!({"shortcut": settings.launcher_shortcut(), "registered": self.launcher_binding.lock().unwrap().is_some()})
+    }
+
+    pub fn is_launcher_shortcut(&self, id: u32) -> bool {
+        self.launcher_binding.lock().unwrap().is_some_and(|binding| binding.id() == id)
+    }
+
+    fn uses_direct_shortcut(&self, binding: Shortcut) -> bool {
+        self.saved.lock().unwrap().iter().any(|item| {
+            settings::shortcut(&item.shortcut).is_some_and(|(configured, _)| configured == binding)
+        })
+    }
+
+    pub async fn change_launcher_shortcut(&self, app: &AppHandle, value: &Value) -> Result<Value, &'static str> {
+        let (binding, label) = value.as_str().and_then(settings::shortcut).ok_or("workflowInvalidShortcut")?;
+        let _guard = self.freeze.lock().await;
+        if self.uses_direct_shortcut(binding) {
+            return Err("workflowShortcutUnavailable");
+        }
+        let old = *self.launcher_binding.lock().unwrap();
+        let changed = old != Some(binding);
+        if changed {
+            app.global_shortcut().register(binding).map_err(|_| "workflowShortcutUnavailable")?;
+        }
+        let settings = app.state::<settings::Settings>();
+        if let Err(error) = settings.save_launcher_shortcut(label).await {
+            if changed {
+                let _ = app.global_shortcut().unregister(binding);
+            }
+            return Err(error);
+        }
+        *self.launcher_binding.lock().unwrap() = Some(binding);
+        if let Some(old) = old.filter(|_| changed) {
+            let _ = app.global_shortcut().unregister(old);
+        }
+        Ok(self.launcher_state(&settings))
+    }
+
+    pub fn launch_candidates(&self) -> Vec<Arc<SavedWorkflow>> {
+        self.saved.lock().unwrap().clone()
+    }
+
+    pub fn current_revision(&self, item: &SavedWorkflow) -> bool {
+        self.saved(&item.id).is_ok_and(|current| current.revision == item.revision)
     }
 
     pub fn default_shortcut(&self) -> String {
@@ -597,8 +658,12 @@ impl Workflows {
                 return Err("workflowModelModality");
             }
         }
-        let (binding, shortcut) =
-            settings::shortcut(&freeze.shortcut).ok_or("workflowInvalidShortcut")?;
+        let (binding, shortcut) = if freeze.shortcut.trim().is_empty() && freeze.id.as_deref() != Some(DEFAULT_WORKFLOW_ID) {
+            (None, String::new())
+        } else {
+            let (binding, label) = settings::shortcut(&freeze.shortcut).ok_or("workflowInvalidShortcut")?;
+            (Some(binding), label)
+        };
         let _guard = self.freeze.lock().await;
         let _test_guard = self.test_cases.lock().unwrap();
         let staged_case = if freeze.id.is_none() {
@@ -615,11 +680,13 @@ impl Workflows {
             None if next.len() > MAX_WORKFLOWS => return Err("workflowLimit"),
             None => next.len(),
         };
-        if next.iter().enumerate().any(|(position, item)| {
-                position != index
-                    && settings::shortcut(&item.shortcut).is_some_and(|(old, _)| old == binding)
-            })
-        {
+        if binding.is_some_and(|binding| {
+            *self.launcher_binding.lock().unwrap() == Some(binding)
+                || next.iter().enumerate().any(|(position, item)| {
+                    position != index
+                        && settings::shortcut(&item.shortcut).is_some_and(|(old, _)| old == binding)
+                })
+        }) {
             return Err("workflowShortcutUnavailable");
         }
         let old = next.get(index).and_then(|item| item.registered);
@@ -631,7 +698,7 @@ impl Workflows {
             input_bindings,
             source,
             profile: freeze.profile,
-            registered: Some(binding),
+            registered: binding,
         });
         if index == next.len() {
             next.push(Arc::clone(&item));
@@ -650,17 +717,20 @@ impl Workflows {
             let _ = fs::remove_dir_all(&directory);
             return Err("workflowSaveFailed");
         }
-        let changed = old != Some(binding);
-        if changed && app.global_shortcut().register(binding).is_err() {
-            let _ = fs::remove_dir_all(&directory);
-            return Err("workflowShortcutUnavailable");
+        let changed = old != binding;
+        let new_registration = binding.filter(|_| changed);
+        if let Some(binding) = new_registration {
+            if app.global_shortcut().register(binding).is_err() {
+                let _ = fs::remove_dir_all(&directory);
+                return Err("workflowShortcutUnavailable");
+            }
         }
         let case_path = self.saved_case_path(&item.id);
         let saved = staged_case.as_ref().map(|case| test_cases::write_case(&case_path, case)).transpose()
             .and_then(|_| settings::replace(&self.root.join("workflows.json"), &bytes)
                 .map_err(|_| "workflowSaveFailed"));
         if let Err(error) = saved {
-            if changed {
+            if let Some(binding) = new_registration {
                 let _ = app.global_shortcut().unregister(binding);
             }
             if staged_case.is_some() {

@@ -12,6 +12,13 @@ intptr_t wr_frontmost(void) {
     @autoreleasepool { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
 }
 
+void wr_activate_source(intptr_t origin) {
+    onMain(^{ @autoreleasepool {
+        NSRunningApplication *application = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)origin];
+        [application activateWithOptions:0];
+    }});
+}
+
 static _Atomic uint64_t activationEpoch;
 
 void wr_track_activations(void) {

@@ -492,7 +492,7 @@ test("every interface language covers all English message keys and the embedded 
     assert.deepEqual(Object.keys(messages).sort(), keys, code);
     assert.ok(Object.values(messages).every((message) => typeof message === "string" && message.trim()), code);
   }
-  for (const page of ["index.html", "settings.html", "tray.html"]) {
+  for (const page of ["index.html", "settings.html", "tray.html", "launcher.html"]) {
     for (const [, key] of rendererSource(page).matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) {
       assert.ok(Object.hasOwn(catalogs.en, key), key);
     }
@@ -614,6 +614,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     if (action.startsWith("account_") && accountAction) return accountAction(action, value);
     if (macAction && /^(accessibility|startup)_/.test(action)) return macAction(action, value);
     return { general_get: general, model_get: model,
+      launcher_shortcut_get: { shortcut: "Ctrl+Alt+Space", registered: true },
       startup_get: { available: true }, account_status: {} }[action];
   } }, event: { async listen(name, callback) { tauriEvents.set(name, callback); } } };
   const document = new class extends EventTarget {
@@ -1252,6 +1253,68 @@ test("data entries list the host's methods by modality and use that modality whe
     { id: "clipboard", modality: "image" },
     { id: "local", modality: "audio" },
   ]);
+});
+
+test("the launcher keeps focus by workflow ID when checks reorder the list and grey rows only disclose reasons", async () => {
+  const document = new EventTarget();
+  class Element extends EventTarget {
+    children = [];
+    dataset = {};
+    attributes = new Map();
+    textContent = "";
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    focus() { document.activeElement = this; }
+  }
+  const root = new Element(), dismiss = new Element(), status = new Element();
+  const elements = { "launcher-rows": root, "launcher-close": dismiss, "launcher-status": status };
+  document.getElementById = (id) => elements[id];
+  document.createElement = () => new Element();
+  document.documentElement = { lang: "en" };
+  document.body = document.activeElement = new Element();
+  document.querySelectorAll = () => [];
+  let changed;
+  const actions = [];
+  const miss = { status: "no_match", missingModalities: ["image"],
+    failedChecks: [{ modality: "image", condition: "Read copied image", reason: "There was no image." }] };
+  const pending = { id: "earlier", name: "Earlier workflow", matched: false };
+  const ready = { id: "ready", name: "Ready workflow", matched: true, diagnostic: { status: "ready" } };
+  let rows = [pending, { id: "unavailable", name: "Unavailable workflow", matched: false, diagnostic: miss }, ready];
+  const window = { __TAURI__: {
+    core: { async invoke(command, args) {
+      if (command === "launcher_state") return { language: "en", rows };
+      actions.push({ ...args });
+    } },
+    event: { async listen(name, callback) {
+      assert.equal(name, "workflow-launcher-changed");
+      changed = callback;
+    } },
+  } };
+  loadLocale(window, document);
+  vm.runInNewContext(rendererSource("launcher.js"), { document, window });
+  const settle = () => new Promise(setImmediate);
+  const list = () => root.children.flatMap((group) => group.children[1].children);
+  const ids = () => list().map((item) => item.children[0].dataset.workflowId);
+  await settle();
+  assert.deepEqual(ids(), ["ready", "earlier", "unavailable"]);
+  const disabled = list().at(-1).children[0];
+  disabled.focus();
+  disabled.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(document.activeElement.dataset.workflowId, "unavailable");
+  assert.match(list().at(-1).children[1].children[0].textContent, /Read copied image.*There was no image/);
+  assert.deepEqual(actions, []);
+  rows = [{ ...pending, matched: true, diagnostic: { status: "ready" } }, ...rows.slice(1)];
+  changed();
+  await settle();
+  assert.deepEqual(ids(), ["earlier", "ready", "unavailable"]);
+  assert.equal(document.activeElement.dataset.workflowId, "unavailable");
+  const first = list()[0].children[0];
+  first.dispatchEvent(new Event("click"));
+  first.dispatchEvent(new Event("click"));
+  await settle();
+  assert.deepEqual(actions, [{ action: "run", workflowId: "earlier" }]);
 });
 
 test("the workflow conversation applies the Agent's binding for an attached input file", async () => {

@@ -15,6 +15,10 @@ pub const WINDOW: &str = "settings";
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+R";
 #[cfg(target_os = "macos")]
 pub const DEFAULT_SHORTCUT: &str = "Super+Alt+R";
+#[cfg(windows)]
+const DEFAULT_LAUNCHER_SHORTCUT: &str = "Ctrl+Alt+Space";
+#[cfg(target_os = "macos")]
+const DEFAULT_LAUNCHER_SHORTCUT: &str = "Super+Alt+Shift+Space";
 
 pub struct Settings {
     file: PathBuf,
@@ -25,6 +29,7 @@ pub struct Settings {
 
 struct Preferences {
     shortcut: String,
+    launcher_shortcut: String,
     refinement: Value,
     ui_language: String,
     ui_theme: &'static str,
@@ -54,6 +59,10 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
         .map(|(_, label)| label)
         .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
+    let launcher_shortcut = current.as_ref()
+        .and_then(|value| value["launcher_shortcut"].as_str())
+        .and_then(self::shortcut)
+        .map_or_else(|| DEFAULT_LAUNCHER_SHORTCUT.into(), |(_, label)| label);
     let refinement = existing["refinement"].clone();
     let ui_language = current
         .as_ref()
@@ -97,7 +106,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     if !file.exists() {
         seed(
             &file,
-            &encode(&shortcut, &refinement, &ui_language, ui_theme),
+            &encode(&shortcut, &launcher_shortcut, &refinement, &ui_language, ui_theme),
         )?;
     }
     Ok((
@@ -105,6 +114,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
             file,
             preferences: Mutex::new(Preferences {
                 shortcut,
+                launcher_shortcut,
                 refinement,
                 ui_language,
                 ui_theme,
@@ -156,9 +166,10 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn encode(shortcut: &str, refinement: &Value, ui_language: &str, ui_theme: &str) -> Vec<u8> {
+fn encode(shortcut: &str, launcher_shortcut: &str, refinement: &Value, ui_language: &str, ui_theme: &str) -> Vec<u8> {
     json!({
         "shortcut": shortcut,
+        "launcher_shortcut": launcher_shortcut,
         "refinement": refinement,
         "ui_language": ui_language,
         "ui_theme": ui_theme,
@@ -218,6 +229,25 @@ impl Settings {
         (preferences.shortcut.clone(), preferences.refinement.clone())
     }
 
+    pub fn launcher_shortcut(&self) -> String {
+        self.preferences.lock().unwrap().launcher_shortcut.clone()
+    }
+
+    pub async fn save_launcher_shortcut(&self, shortcut: String) -> Result<(), &'static str> {
+        let _guard = self.save.lock().await;
+        let mut preferences = self.preferences.lock().unwrap();
+        let bytes = encode(
+            &preferences.shortcut,
+            &shortcut,
+            &preferences.refinement,
+            &preferences.ui_language,
+            preferences.ui_theme,
+        );
+        replace(&self.file, &bytes).map_err(|_| "workflowSaveFailed")?;
+        preferences.launcher_shortcut = shortcut;
+        Ok(())
+    }
+
     pub fn ui_language(&self) -> String {
         self.preferences.lock().unwrap().ui_language.clone()
     }
@@ -245,6 +275,7 @@ impl Settings {
         let mut preferences = self.preferences.lock().unwrap();
         let bytes = encode(
             &preferences.shortcut,
+            &preferences.launcher_shortcut,
             &preferences.refinement,
             language,
             preferences.ui_theme,
@@ -259,6 +290,7 @@ impl Settings {
         let mut preferences = self.preferences.lock().unwrap();
         let bytes = encode(
             &preferences.shortcut,
+            &preferences.launcher_shortcut,
             &preferences.refinement,
             &preferences.ui_language,
             theme,
@@ -372,6 +404,7 @@ mod tests {
             file: file.clone(),
             preferences: Mutex::new(Preferences {
                 shortcut: "Ctrl+Alt+F8".into(),
+                launcher_shortcut: "Ctrl+Alt+F7".into(),
                 refinement: refinement.clone(),
                 ui_language: "zh-TW".into(),
                 ui_theme: "system",
@@ -379,6 +412,7 @@ mod tests {
             save: tokio::sync::Mutex::new(()),
             login: Mutex::new(None),
         };
+        assert_eq!(settings.save_launcher_shortcut("Ctrl+Alt+F6".into()).await, Ok(()));
         assert_eq!(settings.window_theme(), None);
         assert_eq!(settings.persist_theme(&json!("dark")), Ok("dark"));
         assert_eq!(settings.window_theme(), Some(Theme::Dark));
@@ -396,6 +430,7 @@ mod tests {
             saved,
             json!({
                 "shortcut": "Ctrl+Alt+F8",
+                "launcher_shortcut": "Ctrl+Alt+F6",
                 "refinement": refinement,
                 "ui_language": "zh-CN",
                 "ui_theme": "dark",

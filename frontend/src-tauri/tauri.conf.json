@@ -21,6 +21,9 @@
       "../renderer/guide-setup-zh-TW.gif",
       "../renderer/tray.html",
       "../renderer/tray.js",
+      "../renderer/launcher.html",
+      "../renderer/launcher.js",
+      "../renderer/launcher.css",
       "../renderer/settings.html",
       "../renderer/settings.js",
       "../renderer/workflows.js",
@@ -35,7 +38,7 @@
     "withGlobalTauri": true,
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
-      "capabilities": ["review", "tray", "settings"]
+      "capabilities": ["review", "tray", "settings", "launcher"]
     }
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico"] }

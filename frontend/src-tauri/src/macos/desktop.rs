@@ -48,6 +48,10 @@ pub fn foreground() -> isize {
     system::foreground()
 }
 
+pub fn activate_source(original: isize) {
+    system::activate_source(original);
+}
+
 pub fn focus_epoch() -> u64 {
     system::activation_epoch()
 }

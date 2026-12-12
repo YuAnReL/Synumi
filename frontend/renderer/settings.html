@@ -73,6 +73,16 @@
               </div>
               <div class="settings-row toggle-row">
                 <div>
+                  <label for="launcher-shortcut" data-i18n="workflowLauncherShortcut">Workflow list shortcut</label>
+                  <p id="launcher-shortcut-status" role="status" class="muted"></p>
+                </div>
+                <div class="workflow-actions">
+                  <input id="launcher-shortcut" dir="ltr" maxlength="100" spellcheck="false" autocomplete="off" disabled aria-describedby="launcher-shortcut-status">
+                  <button id="launcher-shortcut-save" type="button" class="secondary" data-i18n="workflowLauncherSave" disabled>Save</button>
+                </div>
+              </div>
+              <div class="settings-row toggle-row">
+                <div>
                   <label for="start-at-login" data-i18n="startAtLogin">Start Synumi when I sign in</label>
                   <p id="startup-help" class="muted" data-i18n="startupHelp">Start automatically when you sign in. Changes are saved immediately.</p>
                   <p id="startup-status" role="status" class="muted"></p>
@@ -329,6 +339,7 @@
                   <label class="workflow-field"><span data-i18n="workflowShortcut">Shortcut (e.g. Ctrl+Alt+M)</span>
                     <input id="workflow-shortcut" dir="ltr" maxlength="100" placeholder="Ctrl+Alt+M" spellcheck="false" autocomplete="off">
                   </label>
+                  <p id="workflow-optional-shortcut" class="muted" data-i18n="workflowLauncherOptional">Leave blank to launch this workflow from the list.</p>
                   <button id="workflow-record-shortcut" type="button" class="secondary" data-i18n="workflowRecordShortcut">Record shortcut</button>
                   <button id="workflow-freeze" type="button" class="primary" data-i18n="workflowFreeze">Freeze workflow</button>
                   <button id="workflow-export" type="button" class="secondary" data-i18n="workflowExport" hidden>Export</button>

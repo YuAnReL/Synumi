@@ -34,6 +34,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
 use tokio::sync::oneshot;
 
+mod launcher;
+
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
 const DEBUG_GUIDE_FLAG: &str = "--debug-guide";
@@ -167,6 +169,7 @@ struct Host {
     review: Mutex<Review>,
     origin_epoch: AtomicU64,
     input_attempt: AtomicU64,
+    launcher: launcher::Launcher,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     module_host: Result<ModuleHost, Failure>,
@@ -499,6 +502,17 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
 async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, value: Option<Value>) -> Result<Value, &'static str> {
     let host = app.state::<Host>();
     let value = value.unwrap_or(Value::Null);
+    if matches!(action.as_str(), "launcher_shortcut_get" | "launcher_shortcut_set") {
+        if window.label() != settings::WINDOW {
+            return Err("Dashboard window required.");
+        }
+        let workflows = host.workflows.as_ref().map_err(|error| *error)?;
+        return if action == "launcher_shortcut_get" {
+            Ok(workflows.launcher_state(&app.state::<Settings>()))
+        } else {
+            workflows.change_launcher_shortcut(&app, &value).await
+        };
+    }
     if action.starts_with("workflow_") {
         if window.label() != settings::WINDOW {
             return Err("Dashboard window required.");
@@ -856,23 +870,29 @@ async fn run_workflow_input(
 pub(crate) async fn capture_workflow_focus(
     app: &AppHandle, original: isize, selected_only: bool,
 ) -> Result<(InputRead, Option<Snapshot>), InputFault> {
-    if original == 0 || app.get_webview_window(settings::WINDOW)
-        .and_then(|window| desktop::review_focus(&window)) == Some(original)
-    {
+    let Some(text_input) = workflow_text_input(app, original)? else {
         return Ok((InputRead::Unavailable(InputMiss::Unreadable), None));
-    }
-    #[cfg(target_os = "macos")]
-    if !crate::platform_input::system::accessibility_trusted() {
-        return Err(InputFault::PermissionDenied);
-    }
-    let host = app.state::<Host>();
-    let module = host.module_host.as_ref().map_err(|_| InputFault::ReadFailed)?;
-    match module.input.capture_range(original, selected_only).await {
+    };
+    match text_input.capture_range(original, selected_only).await {
         Ok(Some(snapshot)) => Ok((InputRead::Found(Data::text(snapshot.text.clone())), Some(snapshot))),
         Ok(None) => Ok((InputRead::Unavailable(InputMiss::Empty), None)),
         Err(Failure::Capture) => Ok((InputRead::Unavailable(InputMiss::Unreadable), None)),
         Err(_) => Err(InputFault::ReadFailed),
     }
+}
+
+fn workflow_text_input(app: &AppHandle, original: isize) -> Result<Option<&input::TextInput>, InputFault> {
+    if original == 0 || app.get_webview_window(settings::WINDOW)
+        .and_then(|window| desktop::review_focus(&window)) == Some(original)
+    {
+        return Ok(None);
+    }
+    #[cfg(target_os = "macos")]
+    if !crate::platform_input::system::accessibility_trusted() {
+        return Err(InputFault::PermissionDenied);
+    }
+    let module = app.state::<Host>().inner().module_host.as_ref().map_err(|_| InputFault::ReadFailed)?;
+    Ok(Some(&module.input))
 }
 
 pub(crate) fn copy_workflow_sample(app: &AppHandle, text: &str) -> bool {
@@ -909,7 +929,9 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
         let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('synumi-registered-shortcut', {{ detail: {label} }}))"));
         return;
     }
-    if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false)) {
+    if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false))
+        || launcher::has_focus(app)
+    {
         return;
     }
     let guide_focused = app.get_webview_window(REVIEW_WINDOW)
@@ -1289,12 +1311,17 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, binding, event| {
             if event.state() != ShortcutState::Pressed { return; }
-            if let Some(workflow) = app.state::<Host>().workflows.as_ref().ok()
-                .and_then(|workflows| workflows.for_shortcut(binding.id())) {
+            let host = app.state::<Host>();
+            let Ok(workflows) = &host.workflows else { return; };
+            if workflows.is_launcher_shortcut(binding.id()) {
+                launcher::shortcut(app, workflows);
+            } else if let Some(workflow) = workflows.for_shortcut(binding.id()) {
                 shortcut(app, workflow);
             }
         }).build())
-        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision, review_dismiss, popup_drag, tray_action, settings_action, settings_window])
+        .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision,
+            review_dismiss, popup_drag, tray_action, settings_action, settings_window,
+            launcher::launcher_state, launcher::launcher_action])
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished && app_page(payload.url()) {
                 // A theme can change while a new window is loading.
@@ -1316,6 +1343,7 @@ pub fn run() {
                 review: Mutex::new(Review::new()),
                 origin_epoch: AtomicU64::new(0),
                 input_attempt: AtomicU64::new(0),
+                launcher: Default::default(),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
                 workflows: Workflows::load(&directory, default_shortcut, refinement),

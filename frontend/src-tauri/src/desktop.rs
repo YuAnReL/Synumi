@@ -20,6 +20,11 @@ pub fn foreground() -> isize {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
 }
 
+pub fn activate_source(original: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe { SetForegroundWindow(original as _); }
+}
+
 static FOCUS_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LAST_EXTERNAL_FOCUS: AtomicIsize = AtomicIsize::new(0);
 

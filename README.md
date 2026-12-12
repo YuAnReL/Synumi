@@ -58,6 +58,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 ## Settings and privacy
 
+Press **Ctrl+Alt+Space** on Windows or **⌘⌥⇧Space** on macOS to open the workflow list. Choose a workflow with matching input to run it, or select a greyed-out item to see what input is missing. Change the list shortcut in **Dashboard → General**.
+
 Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Open the built-in **Polish text** workflow to customize its shortcut, writing style or translation target. With language conversion off, Synumi refines English and leaves other languages as written.
 
 Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them from the shortcut.

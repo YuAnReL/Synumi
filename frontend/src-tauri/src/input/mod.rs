@@ -81,13 +81,26 @@ impl TextInput {
     }
 
     pub async fn capture_range(&self, original: isize, selected_only: bool) -> Result<Option<Snapshot>, Failure> {
-        let capture = match self.connector.capture(original).await {
-            Ok(capture) => capture,
-            Err(InputError::Stale) => return Ok(None),
+        Ok(self.read_capture(original).await?.and_then(|capture| self.snapshot(&capture, selected_only)))
+    }
+
+    pub async fn capture_ranges(&self, original: isize) -> Result<(Option<Snapshot>, Option<Snapshot>), Failure> {
+        Ok(self.read_capture(original).await?.map_or((None, None), |capture| {
+            (self.snapshot(&capture, false), self.snapshot(&capture, true))
+        }))
+    }
+
+    async fn read_capture(&self, original: isize) -> Result<Option<Arc<Capture>>, Failure> {
+        match self.connector.capture(original).await {
+            Ok(capture) => Ok(Some(Arc::new(capture))),
+            Err(InputError::Stale) => Ok(None),
             #[cfg(target_os = "macos")]
-            Err(InputError::Protected) => return Ok(None),
-            Err(_) => return Err(Failure::Capture),
-        };
+            Err(InputError::Protected) => Ok(None),
+            Err(_) => Err(Failure::Capture),
+        }
+    }
+
+    fn snapshot(&self, capture: &Arc<Capture>, selected_only: bool) -> Option<Snapshot> {
         let range = {
             let checkpoints = self.checkpoints.lock().unwrap();
             let checkpoint = checkpoints
@@ -102,17 +115,12 @@ impl TextInput {
             };
             range.filter(|range| draft_range::preserves_literals(&capture.text, range))
         };
-        let Some(range) = range else {
-            return Ok(None);
-        };
-        let Some(text) = capture
+        let range = range?;
+        let text = capture
             .text
             .get(range.clone())
-            .filter(|text| valid_draft(text))
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Snapshot {
+            .filter(|text| valid_draft(text))?;
+        Some(Snapshot {
             text: text.to_owned(),
             #[cfg(windows)]
             copy_only: capture.copy_only(),
@@ -126,9 +134,9 @@ impl TextInput {
             bounds: Some(capture.bounds),
             #[cfg(target_os = "macos")]
             bounds: capture.bounds,
-            capture: Arc::new(capture),
+            capture: Arc::clone(capture),
             range,
-        }))
+        })
     }
 
     pub async fn verify(&self, snapshot: &Snapshot, companion: Option<isize>) -> Result<(), Failure> {

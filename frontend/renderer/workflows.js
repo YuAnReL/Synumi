@@ -107,7 +107,8 @@
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
     ui("test-save").disabled = busy || !caseDirty;
-    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || !ui("shortcut").value.trim();
+    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || (builtin && !ui("shortcut").value.trim());
+    ui("optional-shortcut").hidden = builtin;
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
@@ -1267,7 +1268,7 @@
     ui("shortcut").value = saved.shortcut;
     draw();
     await loadHistory(); await loadList();
-    status("workflowFrozen");
+    status(saved.shortcut ? "workflowFrozen" : "workflowLauncherFrozen");
   }));
 
   ui("zoom-in").addEventListener("click", () => graphView?.zoomIn());

@@ -1,0 +1,6 @@
+{
+  "identifier": "launcher",
+  "description": "Read the current workflow list and select a workflow or dismiss the list.",
+  "windows": ["workflow-launcher-*"],
+  "permissions": ["allow-workflow-launcher", "core:event:allow-listen", "core:event:allow-unlisten"]
+}
