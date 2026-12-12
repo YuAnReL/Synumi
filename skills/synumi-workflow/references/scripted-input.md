@@ -4,7 +4,7 @@ Scripted Input uses graph version 5. Check version support before delivering a p
 
 ## Author the node
 
-Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The first entry kinds are `focused_text`, `clipboard`, and `file`. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
+Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, and `file`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
 
 `modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, or `video`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
 

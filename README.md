@@ -68,6 +68,8 @@ To create a workflow with another Agent, give it the Synumi Workflow Skill. It c
 
 Manage reusable sources under **Dashboard → Workflows → Data entries**. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
 
+Ask the Agent to use selected text for a selection-only workflow. For a fixed file, choose **Attach input file** in the workflow conversation and describe when to use it. The Agent binds it to the draft for acquisition testing and freezing.
+
 For workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
 
 Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.

@@ -1205,6 +1205,39 @@ test("scripted Input binds entries and displays missing modalities with their co
   assert.equal(requests.filter(({ action }) => action === "workflow_input_diagnostic").length, 2);
 });
 
+test("the workflow conversation applies the Agent's binding for an attached input file", async () => {
+  const file = { id: "reference-file", revision: "saved", name: "reference.png", kind: "file" };
+  const focused = { id: "focused_text", revision: "builtin", name: "Focused text", kind: "focused_text" };
+  const referencePath = "C:\\Pictures\\reference.png";
+  const draft = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+    "../../backend/src/modules/workflow/builtins/polish.json"), "utf8"));
+  draft.nodes[0].sources = { focused: "focused_text", reference: "file" };
+  let bound = false;
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_input_entry_choose_file") return referencePath;
+    if (action === "workflow_input_entries" && bound) return [focused, file];
+    if (action === "workflow_generate") {
+      bound = true;
+      return { draft, entry_bindings: { focused: focused.id, reference: file.id }, message: "Ready" };
+    }
+  });
+  byId("workflow-attach-input-file").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("workflow-attached-input-file").textContent, file.name);
+  byId("workflow-request").value = "Bind the attached reference file.";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  const generated = requests.find(({ action }) => action === "workflow_generate");
+  assert.equal(generated.value.input_file, referencePath);
+  assert.equal(byId("workflow-entry-bindings").children[1].children[1].value, file.id);
+  assert.equal(byId("workflow-freeze").disabled, false);
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  const frozen = requests.find(({ action }) => action === "workflow_freeze");
+  assert.deepEqual({ ...frozen.value.entry_bindings }, { focused: focused.id, reference: file.id });
+  assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
+});
+
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {
   const custom = {
     version: 3, name: "Format notes", nodes: [], wires: [], routes: [],

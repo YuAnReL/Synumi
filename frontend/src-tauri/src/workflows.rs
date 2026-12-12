@@ -124,6 +124,8 @@ struct Generate {
     history: Option<String>,
     sample: Option<Sample>,
     #[serde(default)]
+    input_file: Option<String>,
+    #[serde(default)]
     include_trial: Option<String>,
     #[serde(default)]
     dependency_error: Option<String>,

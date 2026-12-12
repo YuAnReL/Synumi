@@ -7,13 +7,15 @@
   const { text } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
-  const entryModes = { focused_text: ["text"], clipboard: ["text", "image"], file: Object.keys(modes) };
-  const entryLabels = { focused_text: "workflowInputFocusedEntry", clipboard: "workflowInputClipboardEntry", file: "workflowFile" };
+  const entryModes = { focused_text: ["text"], selected_text: ["text"], clipboard: ["text", "image"], file: Object.keys(modes) };
+  const entryLabels = { focused_text: "workflowInputFocusedEntry", selected_text: "workflowInputSelectedEntry",
+    clipboard: "workflowInputClipboardEntry", file: "workflowFile" };
   const modeName = (kind) => say("workflow" + modes[kind], kind);
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
   let turns = [], history = [], trial = null, attachTrial = false, manualSource = false;
   let activeAgent = null;
+  let attachedInputFile = null;
   let testCase = null, caseDirty = false, reportView = null;
   let rules = [], ruleInputs = [];
   let agentChanges = new Map();
@@ -92,6 +94,11 @@
       else open.removeAttribute("aria-current");
     }
     ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
+    ui("attach-input-file").disabled = busy;
+    ui("remove-input-file").disabled = busy;
+    ui("remove-input-file").hidden = !attachedInputFile;
+    ui("attached-input-file").hidden = !attachedInputFile;
+    ui("attached-input-file").textContent = attachedInputFile?.split(/[\\/]/).at(-1) ?? "";
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
     for (const name of ["request", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
@@ -186,6 +193,7 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
+    attachedInputFile = null;
     bindings = new Map(Object.entries(saved?.input_bindings ?? {}).map(([alias, entry]) => [alias, entry.id]));
     savedRevision = saved?.revision ?? null;
     latestInput = null;
@@ -918,7 +926,7 @@
   }));
   ui("entry-probe").addEventListener("click", () => void perform(async () => {
     const target = ui("entry-result");
-    target.textContent = ui("entry-kind").value === "focused_text" ? say("workflowInputFocusPrompt") : "";
+    target.textContent = ["focused_text", "selected_text"].includes(ui("entry-kind").value) ? say("workflowInputFocusPrompt") : "";
     try {
       const { result, preview } = await call("input_entry_probe", {
         id: ui("entry-id").value, modality: ui("entry-modality").value,
@@ -932,7 +940,8 @@
     const node = scriptedInput();
     if (!node) return;
     const target = ui("input-probe-result");
-    target.textContent = Object.values(node.sources).includes("focused_text") ? say("workflowInputFocusPrompt") : "";
+    target.textContent = Object.values(node.sources).some((kind) =>
+      ["focused_text", "selected_text"].includes(kind)) ? say("workflowInputFocusPrompt") : "";
     try {
       const { result, preview } = await call("input_probe", { workflow: draft, entry_bindings: Object.fromEntries(bindings) });
       renderAcquisition(target, result, preview);
@@ -1107,6 +1116,15 @@
     }
   });
   ui("generate").addEventListener("click", () => void perform(() => submitAgent(ui("request").value.trim())));
+  ui("attach-input-file").addEventListener("click", () => void perform(async () => {
+    const currentSession = session;
+    const path = await call("input_entry_choose_file");
+    if (path && session === currentSession) attachedInputFile = path;
+  }));
+  ui("remove-input-file").addEventListener("click", () => {
+    attachedInputFile = null;
+    update();
+  });
   async function submitAgent(request) {
     if (!request) return;
     leaveReport();
@@ -1133,6 +1151,7 @@
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
         dependency_error: dependencyError || null,
+        input_file: attachedInputFile,
         ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}),
       });
       if (session !== currentSession) return;
@@ -1152,6 +1171,7 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
+        if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;
         agentChanges = changesBetween(previous, draft);

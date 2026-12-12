@@ -176,8 +176,9 @@
               <label class="workflow-field"><span data-i18n="workflowInputEntryName">Name</span><input id="workflow-entry-name" maxlength="120"></label>
               <label class="workflow-field"><span data-i18n="workflowInputSource">Source</span>
                 <select id="workflow-entry-kind">
-                  <option value="focused_text" data-i18n="workflowInputFocusedEntry">Focused text</option>
-                  <option value="clipboard" data-i18n="workflowInputClipboardEntry">Clipboard</option>
+                  <option value="focused_text" data-i18n="workflowInputFocusedEntry" disabled>Focused text</option>
+                  <option value="selected_text" data-i18n="workflowInputSelectedEntry" disabled>Selected text</option>
+                  <option value="clipboard" data-i18n="workflowInputClipboardEntry" disabled>Clipboard</option>
                   <option value="file" data-i18n="workflowFile">File</option>
                 </select>
               </label>
@@ -224,7 +225,10 @@
                 <div class="settings-group workflow-group workflow-composer">
                   <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
                   <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
+                  <p id="workflow-attached-input-file" class="muted" role="status" hidden></p>
                   <div class="workflow-actions">
+                    <button id="workflow-attach-input-file" type="button" class="secondary" data-i18n="workflowInputAttachFile">Attach input file</button>
+                    <button id="workflow-remove-input-file" type="button" class="secondary" data-i18n="workflowInputRemoveFile" hidden>Remove input file</button>
                     <button id="workflow-agent-cancel" type="button" class="secondary" data-i18n="workflowAgentCancel" hidden>Stop</button>
                     <button id="workflow-generate" type="button" class="primary" data-i18n="workflowAgentSend">Send</button>
                   </div>

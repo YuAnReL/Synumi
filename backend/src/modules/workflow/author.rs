@@ -14,6 +14,7 @@ Return kind, message, definition, scripts, and arguments. definition and argumen
 Actions:
 - draft: submit a complete workflow graph in definition, with script sources in scripts as {path,source}. Synumi validates and may preview it. Use finish after receiving its result.
 - patch: change only the relevant parts of an existing workflow. In arguments supply {"revision": current revision string,"operations":[...]}. Operations are {"op":"set_name","name":text}, {"op":"set_node","node": full node}, {"op":"remove_node","id":node ID}, {"op":"set_script","path":path,"source":text}, {"op":"remove_script","path":path}, {"op":"set_routes","from":node ID,"routes":[...]}, {"op":"set_wires","from":node ID,"wires":[...]}, {"op":"set_parameter","name":key,"parameter":definition}, {"op":"remove_parameter","name":key}, or {"op":"set_dependencies","dependencies": object with manifest or null}. set_routes and set_wires replace outgoing connections only. Keep unrelated graph parts, script sources and settings. A large workflow provided as an index must be edited with patch.
+- bind_input: bind the file the user attached to the conversation to an existing file alias. In arguments supply {"revision": current revision string,"alias": file alias}. Use this action when the user's request refers to the attached file and `attached_input_file` is available. If essential information is missing, use question. Keep file paths and binding IDs out of the workflow definition.
 - read_workflow: arguments may specify one of node, script, parameter, or report (record ID, optionally with node), and offset for the next chunk. For runtime issues, report can be "latest", "latest_failed", or "latest_trial" for the current workflow or editing session. The workflow source is the current candidate, or the selected saved definition when there is no candidate. Use the same revision when reading another chunk of a draft.
 - debug_workflow: preview the current candidate with the existing default test input. If a text-only workflow has no test input, supply a representative sample_text on draft, patch, or debug_workflow. Only set one_off true with sample_text if the user requests a separate sample. Only set replace_sample true with sample_text and case_revision if the user asks to change the default input. Use arguments.report to replay input from a prior report when the user requests it. Use the same test input for a repair and its verification.
 - set_expectation: when the first preview has ended and the default case has no expectation, propose one based on the user's goal and sample. Do not copy a wrong observed result into the expectation. Set arguments.case_revision to the supplied case revision and arguments.expectation to {"kind":"text","text":...} or {"kind":"rules","rules":[...]}. Rules: {"kind":"text_contains","text":...}, {"kind":"json_exists","path":JSON Pointer}, {"kind":"json_equals","path":JSON Pointer,"value":...}, {"kind":"json_length","path":JSON Pointer,"count":number}, {"kind":"branch_exit","node":node ID,"exit":exit ID}. Set replace_expectation true only when the user explicitly asks to change the expectation. A failed assertion should guide repairs using the same sample and expectation.
@@ -123,6 +124,7 @@ pub fn merge_requirements(notes: &mut Requirements, changes: Vec<Requirement>, t
 pub enum AuthorKind {
     Draft,
     Patch,
+    BindInput,
     Question,
     ReadWorkflow,
     DebugWorkflow,
@@ -146,6 +148,7 @@ pub struct AuthorReply {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthorArguments {
+    pub alias: Option<String>,
     pub node: Option<String>,
     pub script: Option<String>,
     pub parameter: Option<String>,
@@ -414,7 +417,7 @@ fn response_schema() -> Value {
     schema(
         "synumi_workflow",
         json!({
-            "kind":{"type":"string","enum":["draft","patch","question","read_workflow","debug_workflow","set_expectation","finish"]},
+            "kind":{"type":"string","enum":["draft","patch","bind_input","question","read_workflow","debug_workflow","set_expectation","finish"]},
             "message":{"type":"string"},
             "definition":{"type":"string"},
             "scripts":{"type":"array","items":{"type":"object","properties":{
@@ -452,6 +455,7 @@ fn packed_input(
         "dependency_error",
         "previous_activity",
         "input_entry_capabilities",
+        "attached_input_file",
         "input_bindings",
     ] {
         if let Some(result) = context.get(field).filter(|result| !result.is_null()) {

@@ -95,6 +95,7 @@ impl Data {
 #[serde(rename_all = "snake_case")]
 pub enum Input {
     FocusedText,
+    SelectedText,
     Clipboard,
     File,
 }
@@ -102,10 +103,14 @@ pub enum Input {
 impl Input {
     pub fn modalities(self) -> &'static [Modality] {
         match self {
-            Self::FocusedText => &[Modality::Text],
+            Self::FocusedText | Self::SelectedText => &[Modality::Text],
             Self::Clipboard => &[Modality::Text, Modality::Image],
             Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video],
         }
+    }
+
+    pub fn is_focused(self) -> bool {
+        matches!(self, Self::FocusedText | Self::SelectedText)
     }
 }
 
@@ -575,7 +580,7 @@ impl Workflow {
             }
             match &node.kind {
                 NodeKind::Input { source: InputSource::Fixed(input), modalities } => {
-                    if self.version == SCRIPTED_INPUT_VERSION {
+                    if self.version == SCRIPTED_INPUT_VERSION || input.source == Input::SelectedText {
                         return Err("workflowInvalidVersion");
                     }
                     if !valid_modalities(modalities)
@@ -649,7 +654,7 @@ impl Workflow {
         if self.output() == Some(Output::WriteBack) && !match self.input_spec() {
             Some((InputSource::Fixed(input), _)) => input.source == Input::FocusedText,
             Some((InputSource::Scripted(input), modalities)) => modalities.contains(&Modality::Text)
-                && input.sources.values().any(|kind| *kind == Input::FocusedText),
+                && input.sources.values().any(|kind| kind.is_focused()),
             None => false,
         } {
             return Err("workflowInvalidWriteBack");

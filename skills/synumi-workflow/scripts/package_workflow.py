@@ -16,7 +16,7 @@ MAX_LOCK = 512 * 1024
 SCRIPT_PATH = re.compile(r"scripts/[a-zA-Z0-9_-]{1,64}\.js")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 MODALITIES = ("text", "audio", "image", "video")
-ENTRY_TYPES = ("focused_text", "clipboard", "file")
+ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file")
 
 
 def input_script(node: dict) -> str:

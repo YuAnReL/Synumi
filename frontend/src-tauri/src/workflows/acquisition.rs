@@ -40,6 +40,7 @@ pub(crate) struct Entry {
 fn default_entry(kind: Input) -> Option<Entry> {
     let (id, name) = match kind {
         Input::FocusedText => ("focused_text", "Focused text"),
+        Input::SelectedText => ("selected_text", "Selected text"),
         Input::Clipboard => ("clipboard", "Clipboard"),
         Input::File => return None,
     };
@@ -137,7 +138,7 @@ impl InputEntries {
     }
 
     pub(super) fn list(&self) -> Vec<Entry> {
-        [Input::FocusedText, Input::Clipboard]
+        [Input::FocusedText, Input::SelectedText, Input::Clipboard]
             .into_iter()
             .filter_map(default_entry)
             .chain(self.saved.lock().unwrap().iter().cloned())
@@ -145,6 +146,27 @@ impl InputEntries {
     }
 
     pub(super) fn save(&self, edit: EditEntry) -> Result<Entry, &'static str> {
+        if edit.kind == Input::SelectedText || (edit.id.is_none() && edit.kind != Input::File) {
+            return Err("workflowInputEntryInvalid");
+        }
+        self.store(edit, false)
+    }
+
+    pub(super) fn bind_file(&self, path: &str) -> Result<String, &'static str> {
+        let name = Path::new(path)
+            .file_name()
+            .and_then(|part| part.to_str())
+            .ok_or("workflowInputEntryInvalid")?;
+        self.store(EditEntry {
+            id: None,
+            name: name.into(),
+            kind: Input::File,
+            path: Some(path.into()),
+            selected_only: false,
+        }, true).map(|entry| entry.id)
+    }
+
+    fn store(&self, edit: EditEntry, reuse_file: bool) -> Result<Entry, &'static str> {
         let entry = Entry {
             id: edit
                 .id
@@ -165,6 +187,13 @@ impl InputEntries {
             return Err("workflowInputEntryInvalid");
         }
         let mut saved = self.saved.lock().unwrap();
+        if reuse_file {
+            if let Some(existing) = saved.iter().find(|saved| {
+                saved.kind == Input::File && saved.path == entry.path
+            }) {
+                return Ok(existing.clone());
+            }
+        }
         let mut next = saved.clone();
         if let Some(id) = edit.id {
             let current = next
@@ -211,7 +240,7 @@ impl InputEntries {
         self.list().into_iter().find(|entry| entry.id == id)
     }
 
-    pub(super) fn binding_status(&self, workflow: &Workflow, ids: &BindingIds) -> Value {
+    pub(super) fn binding_status(&self, workflow: &Workflow, ids: &BindingIds, pending_file: Option<&str>) -> Value {
         let Some((input, _)) = workflow.scripted_input() else {
             return Value::Null;
         };
@@ -220,7 +249,7 @@ impl InputEntries {
             .sources
             .iter()
             .map(|(alias, kind)| {
-                let bound = ids.get(alias).map_or_else(
+                let bound = (*kind == Input::File && pending_file == Some(alias.as_str())) || ids.get(alias).map_or_else(
                     || default_entry(*kind).is_some(),
                     |id| {
                         entries
@@ -384,8 +413,8 @@ pub(super) async fn read_entry(
     if !entry.kind.modalities().contains(&modality) {
         return Err(InputFault::InvalidRead);
     }
-    if entry.kind == Input::FocusedText {
-        return capture_workflow_focus(app, original, entry.selected_only).await;
+    if entry.kind.is_focused() {
+        return capture_workflow_focus(app, original, entry.selected_only || entry.kind == Input::SelectedText).await;
     }
     let entry = entry.clone();
     let result = tauri::async_runtime::spawn_blocking(move || match (entry.kind, modality) {
@@ -498,7 +527,7 @@ impl InputEntries {
         let (original, clipboard) = probe_source(
             bindings
                 .values()
-                .any(|entry| entry.kind == Input::FocusedText),
+                .any(|entry| entry.kind.is_focused()),
         )
         .await;
         let (outcome, _) = collect(
@@ -524,7 +553,7 @@ impl InputEntries {
         probe: ProbeEntry,
     ) -> Result<Value, &'static str> {
         let entry = self.entry(&probe.id).ok_or("workflowInputBindings")?;
-        let (original, clipboard) = probe_source(entry.kind == Input::FocusedText).await;
+        let (original, clipboard) = probe_source(entry.kind.is_focused()).await;
         let (result, contents) = match read_entry(
             app,
             original,
@@ -623,6 +652,24 @@ mod tests {
             json!({"source":"shortcut","revision":current.revision,"request_id":2,"result":{"status":"ready"}})
         );
         assert!(load().input_diagnostics.lock().unwrap().is_empty());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn agent_binding_reuses_the_file_and_selection_is_builtin() {
+        let parent = std::env::temp_dir().join(format!("synumi-attach-{}", Uuid::new_v4()));
+        fs::create_dir(&parent).unwrap();
+        let path = parent.join("reference.png");
+        fs::write(&path, "Synthetic reference").unwrap();
+        let entries = InputEntries::load(&parent).unwrap();
+        let first = entries.bind_file(path.to_str().unwrap()).unwrap();
+        let second = entries.bind_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(first, second);
+        assert!(entries.bind_file(parent.to_str().unwrap()).is_err());
+        assert_eq!(entries.list().iter().filter(|entry| entry.kind == Input::File).count(), 1);
+        let selection = entries.entry("selected_text").unwrap();
+        assert_eq!(selection.kind, Input::SelectedText);
+        assert_eq!(selection.revision, "builtin");
         fs::remove_dir_all(parent).unwrap();
     }
 

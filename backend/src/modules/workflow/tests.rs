@@ -161,17 +161,19 @@ async fn scripted_acquisition_only_reads_matching_sources_and_explains_misses() 
 async fn readiness_checks_media_and_focus_provenance_after_script_execution() {
     let workspace = Workspace::new();
     let mut definition = scripted_workflow();
-    definition["nodes"][0]["sources"] = json!({"active":"focused_text"});
     definition["nodes"][0]["modalities"] = json!(["text","image"]);
-    for (script, requires, originated) in [
-        ("return {status:'ready', data:(await input.read('active')).data};", vec!["text"], true),
-        ("const {data}=await input.read('active'); return {status:'ready', data:{...data}};", vec!["text"], false),
-        ("return {status:'ready', data:(await input.read('active')).data};", vec!["image"], false),
+    for (kind, script, requires, originated) in [
+        (Input::FocusedText, "return {status:'ready', data:(await input.read('active')).data};", vec!["text"], true),
+        (Input::SelectedText, "return {status:'ready', data:(await input.read('active')).data};", vec!["text"], true),
+        (Input::SelectedText, "const {data}=await input.read('active'); return {status:'ready', data:{...data}};", vec!["text"], false),
+        (Input::FocusedText, "return {status:'ready', data:(await input.read('active')).data};", vec!["image"], false),
     ] {
+        definition["nodes"][0]["sources"] = json!({"active":kind});
         definition["nodes"][0]["requires"] = json!(requires);
         definition["scripts"]["scripts/input.js"] = json!(format!("async function run(input) {{ {script} }}"));
         let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
-        let outcome = acquire_input(&workflow, &workspace.0, None, |_, _, _| async {
+        let outcome = acquire_input(&workflow, &workspace.0, None, move |_, source, _| async move {
+            assert_eq!(source, kind);
             Ok(InputRead::Found(Data::text("Keep the selected draft".into())))
         }).await;
         if requires == ["image"] {

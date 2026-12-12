@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    path::Path,
     sync::{Arc, Mutex},
 };
 use synumi_refinement::modules::workflow::{
@@ -113,6 +114,7 @@ struct Turn {
     trial: Option<Value>,
     revision: String,
     changed: bool,
+    file_alias: Option<String>,
     verification: &'static str,
     verification_error: Option<&'static str>,
     limits: Limits,
@@ -227,6 +229,12 @@ impl Workflows {
         if !valid_id(&generate.session) || !valid_id(&generate.request_id) {
             return Err("workflowInvalidRequest");
         }
+        if generate.input_file.as_deref().is_some_and(|path| {
+            path.len() > 4096 || path.contains('\0')
+                || !Path::new(path).is_absolute() || !Path::new(path).is_file()
+        }) {
+            return Err("workflowInputEntryInvalid");
+        }
         let address = case_address(&generate);
         let saved_case = self.load_test_case(&address)?.map(Arc::new);
         let supplied = generate.sample.take().filter(|sample| !sample.is_empty());
@@ -260,6 +268,7 @@ impl Workflows {
                     generate.profile.as_deref(),
                 ),
                 changed: false,
+                file_alias: None,
                 verification: "workflowAgentStructureChecked",
                 verification_error: None,
                 limits: Limits {
@@ -289,7 +298,18 @@ impl Workflows {
                 session.last_trial = Some(id.to_owned());
             }
         }
-        result
+        let mut result = result?;
+        if let Some(alias) = turn.file_alias.filter(|alias| file_alias(generate.request.draft.as_ref(), alias)) {
+            let entry = self.entries.as_ref().map_err(|error| *error)?.bind_file(
+                generate.input_file.as_deref().ok_or("workflowInputBindingFileRequired")?,
+            );
+            match entry {
+                Ok(entry_id) => { generate.entry_bindings.insert(alias, entry_id); }
+                Err(error) => result["notice"] = json!(error),
+            }
+        }
+        result["entry_bindings"] = json!(generate.entry_bindings);
+        Ok(result)
     }
 
     async fn author_turn(
@@ -315,7 +335,7 @@ impl Workflows {
             .or(turn.previous_trial.as_deref())
             .and_then(|id| self.trial_directory(&generate.session, id).ok())
             .and_then(|path| read_report(&path).ok());
-        let entry_capabilities = [Input::FocusedText, Input::Clipboard, Input::File].map(|kind|
+        let entry_capabilities = [Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File].map(|kind|
             json!({"kind":kind,"modalities":kind.modalities()}));
         let mut context = json!({
             "selected_run":selected_run.as_ref().map(report_summary),
@@ -323,12 +343,14 @@ impl Workflows {
             "dependency_error":generate.dependency_error.as_deref().map(|error| clipped(error, 1024)),
             "previous_activity":(!turn.previous_activity.is_empty()).then_some(&turn.previous_activity),
             "input_entry_capabilities":entry_capabilities,
+            "attached_input_file":generate.input_file.as_deref()
+                .and_then(|path| Path::new(path).file_name()?.to_str()),
         });
         let mut message = String::new();
         let mut notice = None;
         while !turn.cancelled() {
             context["input_bindings"] = self.entries.as_ref().ok().zip(generate.request.draft.as_ref())
-                .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings))
+                .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings, turn.file_alias.as_deref()))
                 .unwrap_or_default();
             context["test_case"] = turn
                 .sample
@@ -399,8 +421,9 @@ impl Workflows {
                 }
             };
             let target = args
-                .node
+                .alias
                 .as_ref()
+                .or(args.node.as_ref())
                 .or(args.script.as_ref())
                 .or(args.parameter.as_ref())
                 .or(args.report.as_ref())
@@ -449,13 +472,25 @@ impl Workflows {
                         if let Err(error) = sample_result {
                             turn.verification_error = Some(error);
                             json!({"error":error})
-                        } else if run {
+                        } else if run && (generate.input_file.is_none() || turn.sample.is_some()) {
                             self.preview(app, host, generate, turn, true).await
                         } else {
                             json!({"revision":turn.revision,"status":turn.verification})
                         }
                     }
                     Err(error) => json!({"error":error}),
+                };
+            } else if kind == AuthorKind::BindInput {
+                context["last_result"] = if args.revision.as_deref() != Some(turn.revision.as_str()) {
+                    json!({"error":"workflowAgentRevisionChanged"})
+                } else if generate.input_file.is_none() {
+                    json!({"error":"workflowInputBindingFileRequired"})
+                } else if let Some(alias) = args.alias.filter(|alias| file_alias(generate.request.draft.as_ref(), alias)) {
+                    turn.file_alias = Some(alias.clone());
+                    turn.changed = true;
+                    json!({"alias":alias,"bound":true})
+                } else {
+                    json!({"error":"workflowInputBindings"})
                 };
             } else if kind == AuthorKind::ReadWorkflow {
                 progress(app, generate, "workflowAgentReading");
@@ -835,6 +870,11 @@ fn progress(app: &AppHandle, request: &Generate, key: &'static str) {
             "session":request.session,"request_id":request.request_id,"key":key,
         }),
     );
+}
+
+fn file_alias(draft: Option<&Workflow>, alias: &str) -> bool {
+    draft.and_then(Workflow::scripted_input)
+        .and_then(|(input, _)| input.sources.get(alias)) == Some(&Input::File)
 }
 
 fn case_address(request: &Generate) -> CaseAddress {

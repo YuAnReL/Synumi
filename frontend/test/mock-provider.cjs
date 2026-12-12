@@ -7,8 +7,16 @@ const { workflowGraphFixture } = require("./workflow-graph-fixture.cjs");
 const pause = Number(process.env.SYNUMI_MOCK_STREAM_PAUSE_MS ?? 200);
 
 function workflowReply(input, instruction) {
+  const file = input.input_bindings?.find(({ kind, bound }) => kind === "file" && !bound);
+  if (input.attached_input_file && file && input.last_result?.error !== "workflowInputBindings" &&
+      input.last_result?.error !== "workflowAgentRevisionChanged") {
+    return { kind: "bind_input", message: "", definition: "", scripts: [], arguments: JSON.stringify({
+      revision: input.tool_context.revision, alias: file.alias,
+    }) };
+  }
   if (input.last_result) {
-    return { kind: "finish", message: "Synthetic preview finished.", definition: "", scripts: [], arguments: "{}" };
+    const message = input.last_result.bound ? "Synthetic attached input bound." : "Synthetic preview finished.";
+    return { kind: "finish", message, definition: "", scripts: [], arguments: "{}" };
   }
   const revision = instruction.match(/^Graph comparison: (initial|edit_prompt|add_node)$/)?.[1];
   if (revision) {

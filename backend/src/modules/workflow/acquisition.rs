@@ -284,7 +284,7 @@ where
         ScriptResult::Ready { data } => match validate_acquired_input(workflow, workspace, &data) {
             Ok(None) => {
                 let original_source = if let Some(alias) =
-                    origin.filter(|alias| input.sources.get(alias) == Some(&Input::FocusedText))
+                    origin.filter(|alias| input.sources.get(alias).is_some_and(|kind| kind.is_focused()))
                 {
                     matches!(cache.lock().await.get(&(alias.clone(), Modality::Text)), Some(Ok(InputRead::Found(original))) if original == &data)
                         .then_some(alias)
