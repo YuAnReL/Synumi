@@ -23,6 +23,11 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 const ENTRY_LIMIT: usize = 64;
+const ENTRY_KINDS: [Input; 4] = [Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File];
+
+pub(super) fn entry_capabilities() -> Value {
+    json!(ENTRY_KINDS.map(|kind| json!({"kind": kind, "modalities": kind.modalities()})))
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -138,7 +143,7 @@ impl InputEntries {
     }
 
     pub(super) fn list(&self) -> Vec<Entry> {
-        [Input::FocusedText, Input::SelectedText, Input::Clipboard]
+        ENTRY_KINDS
             .into_iter()
             .filter_map(default_entry)
             .chain(self.saved.lock().unwrap().iter().cloned())

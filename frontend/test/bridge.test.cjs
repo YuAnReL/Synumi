@@ -1205,6 +1205,55 @@ test("scripted Input binds entries and displays missing modalities with their co
   assert.equal(requests.filter(({ action }) => action === "workflow_input_diagnostic").length, 2);
 });
 
+test("data entries list the host's methods by modality and use that modality when probing", async () => {
+  const methods = [
+    { kind: "focused_text", modalities: ["text"] },
+    { kind: "selected_text", modalities: ["text"] },
+    { kind: "clipboard", modalities: ["text", "image"] },
+    { kind: "file", modalities: ["text", "audio", "image", "video"] },
+  ];
+  const entries = methods.filter(({ kind }) => kind !== "file")
+    .map(({ kind }) => ({ id: kind, revision: "builtin", name: kind, kind }));
+  entries.push({ id: "local", revision: "saved", name: "Sample", kind: "file", path: "C:\\Samples\\sample.wav" });
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_input_methods") return methods;
+    if (action === "workflow_input_entries") return entries;
+    if (action === "workflow_input_entry_probe") return { result: { status: "ready" } };
+  });
+  const click = (id) => byId("workflow-" + id).dispatchEvent(new Event("click"));
+  const method = byId("workflow-entry-kind");
+  const offered = () => method.children.map(({ value }) => value);
+  click("entries-open");
+  await settle();
+  assert.deepEqual(Array.from(offered()), ["focused_text", "selected_text", "clipboard", "file"]);
+  assert.equal(byId("workflow-entry-id-row").hidden, true);
+  assert.equal(byId("workflow-entry-save").hidden, true);
+  method.value = "selected_text";
+  method.dispatchEvent(new Event("change"));
+  click("entry-probe");
+  await settle();
+
+  click("entry-category-image");
+  assert.equal(byId("workflow-entry-category-text").getAttribute("aria-pressed"), "false");
+  assert.equal(byId("workflow-entry-category-image").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(Array.from(offered()), ["clipboard", "file"]);
+  click("entry-probe");
+  await settle();
+
+  click("entry-category-audio");
+  assert.deepEqual(Array.from(offered()), ["file"]);
+  assert.equal(byId("workflow-entry-id-row").hidden, false);
+  assert.equal(byId("workflow-entry-id").value, "local");
+  click("entry-probe");
+  await settle();
+  const probes = requests.filter(({ action }) => action === "workflow_input_entry_probe").map(({ value }) => ({ ...value }));
+  assert.deepEqual(probes, [
+    { id: "selected_text", modality: "text" },
+    { id: "clipboard", modality: "image" },
+    { id: "local", modality: "audio" },
+  ]);
+});
+
 test("the workflow conversation applies the Agent's binding for an attached input file", async () => {
   const file = { id: "reference-file", revision: "saved", name: "reference.png", kind: "file" };
   const focused = { id: "focused_text", revision: "builtin", name: "Focused text", kind: "focused_text" };

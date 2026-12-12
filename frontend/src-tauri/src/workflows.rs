@@ -286,6 +286,7 @@ impl Workflows {
                     "builtin":item.id == DEFAULT_WORKFLOW_ID})
             }).collect())),
             "workflow_read" => self.saved(value.as_str().ok_or("workflowMissing")?).map(|item| item.value()),
+            "workflow_input_methods" => Ok(acquisition::entry_capabilities()),
             "workflow_input_entries" => Ok(json!(self.entries.as_ref().map_err(|error| *error)?.list())),
             "workflow_input_entry_save" => {
                 let edit = serde_json::from_value(value).map_err(|_| "workflowInputEntryInvalid")?;

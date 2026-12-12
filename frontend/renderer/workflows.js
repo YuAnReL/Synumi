@@ -7,9 +7,9 @@
   const { text } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
-  const entryModes = { focused_text: ["text"], selected_text: ["text"], clipboard: ["text", "image"], file: Object.keys(modes) };
+  const entryCategories = ["text", "image", "audio"];
   const entryLabels = { focused_text: "workflowInputFocusedEntry", selected_text: "workflowInputSelectedEntry",
-    clipboard: "workflowInputClipboardEntry", file: "workflowFile" };
+    clipboard: "workflowInputClipboardEntry", file: "workflowInputLocalFile" };
   const modeName = (kind) => say("workflow" + modes[kind], kind);
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
@@ -26,6 +26,7 @@
   let parameterInputs = [];
   let dependenciesReady = true, dependencyError = "", dependencyReport = null;
   let entries = [], bindings = new Map(), bindingControls = [];
+  let entryCategory = "text", entryMethods = [];
   let entryPath = null, savedRevision = null, latestInput = null;
   const graph = ui("graph");
 
@@ -424,7 +425,7 @@
     if (result.status === "no_match") return say("workflowInputNoMatch");
     return say("workflowInputFault_" + result.code, say("workflowOperationFailed"));
   }
-  function renderAcquisition(target, result, preview = null) {
+  function renderAcquisition(target, result, preview = null, modality = null) {
     target.replaceChildren(elem("p", acquisitionStatus(result)));
     if (result.status === "no_match") {
       const missing = new Set(result.missingModalities);
@@ -446,7 +447,7 @@
     }
     if (preview?.text != null) target.append(elem("pre", preview.text));
     if (preview?.audio) target.append(elem("p", modeName("audio")));
-    if (preview?.vision) target.append(elem("p", say("workflowImage") + " / " + say("workflowVideo")));
+    if (preview?.vision) target.append(elem("p", modality ? modeName(modality) : say("workflowImage") + " / " + say("workflowVideo")));
     if (preview?.image && window.createImageBitmap) {
       const canvas = elem("canvas");
       target.append(canvas);
@@ -484,37 +485,48 @@
     const selected = entries.find((entry) => entry.id === ui("entry-id").value);
     const fixed = selected?.revision === "builtin";
     const kind = ui("entry-kind").value;
+    for (const category of entryCategories) ui("entry-category-" + category).disabled = busy;
     ui("entry-id").disabled = busy;
-    ui("entry-kind").disabled = busy || Boolean(selected);
+    ui("entry-kind").disabled = busy || !kind;
     for (const field of ["entry-name", "entry-selection", "entry-file"]) ui(field).disabled = busy || fixed;
-    ui("entry-save").disabled = busy || fixed || !ui("entry-name").value.trim()
+    ui("entry-save").disabled = busy || !kind || fixed || !ui("entry-name").value.trim()
       || (kind === "file" && !entryPath);
     ui("entry-probe").disabled = busy || !selected;
-    ui("entry-modality").disabled = busy || !selected;
-  }
-  function drawEntryKind() {
-    const kind = ui("entry-kind").value;
-    ui("entry-scope-row").hidden = kind !== "focused_text";
-    ui("entry-file-row").hidden = kind !== "file";
-    ui("entry-path").textContent = entryPath ?? "";
-    ui("entry-modality").replaceChildren(...(entryModes[kind] ?? []).map((mode) => new Option(modeName(mode), mode)));
-    ui("entry-modality").value = entryModes[kind]?.[0] ?? "";
-    update();
   }
   function populateEntryForm() {
     const entry = entries.find((item) => item.id === ui("entry-id").value);
+    const kind = ui("entry-kind").value;
+    const editable = kind === "file" || Boolean(entry && entry.revision !== "builtin");
     entryPath = entry?.path ?? null;
     ui("entry-name").value = entry ? entryName(entry) : "";
-    ui("entry-kind").value = entry?.kind ?? "file";
     ui("entry-selection").checked = Boolean(entry?.selected_only);
+    ui("entry-name-row").hidden = !editable;
+    ui("entry-scope-row").hidden = !editable || kind !== "focused_text";
+    ui("entry-file-row").hidden = kind !== "file";
+    ui("entry-save").hidden = !editable;
+    ui("entry-path").textContent = entryPath ?? "";
     ui("entry-result").replaceChildren();
-    drawEntryKind();
+    update();
   }
   function drawEntryList(selected) {
-    ui("entry-id").replaceChildren(new Option(say("workflowInputNewEntry"), ""),
-      ...entries.map((entry) => new Option(entryName(entry), entry.id)));
-    ui("entry-id").value = selected ?? "";
+    const kind = ui("entry-kind").value;
+    const available = entries.filter((entry) => entry.kind === kind);
+    const options = available.map((entry) => new Option(entryName(entry), entry.id));
+    if (kind === "file") options.push(new Option(say("workflowInputNewEntry"), ""));
+    ui("entry-id").replaceChildren(...options);
+    ui("entry-id").value = options.some((option) => option.value === selected) ? selected : options[0]?.value ?? "";
+    ui("entry-id-row").hidden = kind !== "file" && options.length < 2;
     populateEntryForm();
+  }
+  function drawEntryCategory() {
+    for (const category of entryCategories) {
+      ui("entry-category-" + category).setAttribute("aria-pressed", String(category === entryCategory));
+    }
+    const methods = entryMethods.filter(({ modalities }) => modalities.includes(entryCategory));
+    const previous = ui("entry-kind").value;
+    ui("entry-kind").replaceChildren(...methods.map(({ kind }) => new Option(say(entryLabels[kind], kind), kind)));
+    ui("entry-kind").value = methods.some(({ kind }) => kind === previous) ? previous : methods[0]?.kind ?? "";
+    drawEntryList();
   }
   function draw() {
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
@@ -887,12 +899,13 @@
   window.addEventListener("pagehide", closeSession);
   ui("new").addEventListener("click", () => void perform(() => openDraft()));
   ui("entries-open").addEventListener("click", () => void perform(async () => {
-    await loadEntries();
+    const [, methods] = await Promise.all([loadEntries(), call("input_methods")]);
+    entryMethods = methods;
     ui("editor").hidden = true;
     ui("welcome").hidden = true;
     ui("entries-panel").hidden = false;
-    drawEntryList();
-    ui("entry-id").focus();
+    drawEntryCategory();
+    ui("entry-category-" + entryCategory).focus();
   }));
   ui("entries-back").addEventListener("click", () => {
     ui("entry-result").replaceChildren();
@@ -903,13 +916,23 @@
     ui("entries-open").focus();
     update();
   });
+  for (const category of entryCategories) {
+    ui("entry-category-" + category).addEventListener("click", () => {
+      if (entryCategory === category) return;
+      entryCategory = category;
+      drawEntryCategory();
+    });
+  }
   ui("entry-id").addEventListener("change", populateEntryForm);
-  ui("entry-kind").addEventListener("change", drawEntryKind);
+  ui("entry-kind").addEventListener("change", () => drawEntryList());
   ui("entry-name").addEventListener("input", update);
   ui("entry-file").addEventListener("click", () => void perform(async () => {
     const path = await call("input_entry_choose_file");
-    if (path) entryPath = path;
-    drawEntryKind();
+    if (path) {
+      entryPath = path;
+      ui("entry-path").textContent = path;
+      ui("entry-result").replaceChildren();
+    }
   }));
   ui("entry-save").addEventListener("click", () => void perform(async () => {
     const kind = ui("entry-kind").value;
@@ -929,9 +952,9 @@
     target.textContent = ["focused_text", "selected_text"].includes(ui("entry-kind").value) ? say("workflowInputFocusPrompt") : "";
     try {
       const { result, preview } = await call("input_entry_probe", {
-        id: ui("entry-id").value, modality: ui("entry-modality").value,
+        id: ui("entry-id").value, modality: entryCategory,
       });
-      renderAcquisition(target, result, preview);
+      renderAcquisition(target, result, preview, entryCategory);
     } catch (error) {
       target.textContent = say(String(error), say("workflowOperationFailed"));
     }

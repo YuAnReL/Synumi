@@ -216,6 +216,8 @@ input::placeholder { color: var(--muted-text); }
 #workflow-tools > details[open] > summary { margin-bottom: 7px; }
 #workflow-tools button:not(#workflow-freeze) { padding: 6px 8px; }
 #workflow-entries-panel .workflow-group { margin: 14px var(--settings-gutter); }
+.workflow-entry-categories { flex-wrap: wrap; }
+.workflow-entry-categories [aria-pressed="true"] { border-color: var(--accent-outline); color: var(--settings-accent); }
 #workflow-entry-path, #workflow-input-script, #workflow-input-probe-result, #workflow-entry-result { overflow-wrap: anywhere; }
 #workflow-input-script, #workflow-input-probe-result pre, #workflow-entry-result pre { white-space: pre-wrap; }
 #workflow-input-probe-result canvas, #workflow-entry-result canvas { max-width: 100%; height: auto; }

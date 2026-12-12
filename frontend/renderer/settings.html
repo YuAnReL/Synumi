@@ -172,23 +172,22 @@
               <button id="workflow-entries-back" type="button" class="secondary" data-i18n="workflows">Workflows</button>
             </header>
             <section class="settings-group workflow-group">
-              <label class="workflow-field"><span data-i18n="workflowInputEntry">Entry</span><select id="workflow-entry-id"></select></label>
-              <label class="workflow-field"><span data-i18n="workflowInputEntryName">Name</span><input id="workflow-entry-name" maxlength="120"></label>
-              <label class="workflow-field"><span data-i18n="workflowInputSource">Source</span>
-                <select id="workflow-entry-kind">
-                  <option value="focused_text" data-i18n="workflowInputFocusedEntry" disabled>Focused text</option>
-                  <option value="selected_text" data-i18n="workflowInputSelectedEntry" disabled>Selected text</option>
-                  <option value="clipboard" data-i18n="workflowInputClipboardEntry" disabled>Clipboard</option>
-                  <option value="file" data-i18n="workflowFile">File</option>
-                </select>
+              <div class="workflow-actions workflow-entry-categories" role="group" aria-label="Input modality" data-i18n-aria-label="workflowInputCategory">
+                <button id="workflow-entry-category-text" type="button" class="secondary" aria-pressed="true" data-i18n="workflowText">Text</button>
+                <button id="workflow-entry-category-image" type="button" class="secondary" aria-pressed="false" data-i18n="workflowImage">Image</button>
+                <button id="workflow-entry-category-audio" type="button" class="secondary" aria-pressed="false" data-i18n="workflowAudio">Audio</button>
+              </div>
+              <label class="workflow-field"><span data-i18n="workflowInputMethod">Acquisition method</span>
+                <select id="workflow-entry-kind"></select>
               </label>
-              <label id="workflow-entry-scope-row" class="workflow-field"><span><input id="workflow-entry-selection" type="checkbox"> <span data-i18n="workflowInputSelectionOnly">Read selected text only</span></span></label>
+              <label id="workflow-entry-id-row" class="workflow-field" hidden><span data-i18n="workflowInputEntry">Entry</span><select id="workflow-entry-id"></select></label>
+              <label id="workflow-entry-name-row" class="workflow-field" hidden><span data-i18n="workflowInputEntryName">Name</span><input id="workflow-entry-name" maxlength="120"></label>
+              <label id="workflow-entry-scope-row" class="workflow-field" hidden><span><input id="workflow-entry-selection" type="checkbox"> <span data-i18n="workflowInputSelectionOnly">Read selected text only</span></span></label>
               <div id="workflow-entry-file-row" class="workflow-actions" hidden>
                 <button id="workflow-entry-file" type="button" class="secondary" data-i18n="workflowInputChooseFile">Choose file</button>
                 <span id="workflow-entry-path"></span>
               </div>
-              <button id="workflow-entry-save" type="button" class="secondary" data-i18n="workflowInputSaveEntry">Save entry</button>
-              <label class="workflow-field"><span data-i18n="workflowNodeModalities">Modalities</span><select id="workflow-entry-modality"></select></label>
+              <button id="workflow-entry-save" type="button" class="secondary" data-i18n="workflowInputSaveEntry" hidden>Save entry</button>
               <button id="workflow-entry-probe" type="button" class="secondary" data-i18n="workflowInputProbe">Test acquisition</button>
               <div id="workflow-entry-result" role="status"></div>
             </section>

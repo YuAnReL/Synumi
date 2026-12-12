@@ -335,14 +335,12 @@ impl Workflows {
             .or(turn.previous_trial.as_deref())
             .and_then(|id| self.trial_directory(&generate.session, id).ok())
             .and_then(|path| read_report(&path).ok());
-        let entry_capabilities = [Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File].map(|kind|
-            json!({"kind":kind,"modalities":kind.modalities()}));
         let mut context = json!({
             "selected_run":selected_run.as_ref().map(report_summary),
             "selected_trial":selected_trial.as_ref().map(report_summary),
             "dependency_error":generate.dependency_error.as_deref().map(|error| clipped(error, 1024)),
             "previous_activity":(!turn.previous_activity.is_empty()).then_some(&turn.previous_activity),
-            "input_entry_capabilities":entry_capabilities,
+            "input_entry_capabilities":super::acquisition::entry_capabilities(),
             "attached_input_file":generate.input_file.as_deref()
                 .and_then(|path| Path::new(path).file_name()?.to_str()),
         });

@@ -58,7 +58,7 @@ To preview the guide every time you open Synumi, add `--debug-guide` to a Window
 
 ## Workflows
 
-Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes an Input script and declares its entry aliases and required modalities. Create or edit reusable sources in **Data entries**. Use **Input configuration** to bind aliases to entries on this device. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
+Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes the Input script. For a fixed local file, attach it in the conversation so the Agent can bind it. Open **Data entries** and choose Text, Image, or Audio to try an acquisition method or manage reusable files. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
 
 Use **Test acquisition** to try the bound sources and inspect what matched. For focused text, switch to the source app within three seconds. Use **Test draft** to exercise the downstream logic with saved text or media, including historical inputs. Test runs can write temporary files inside their workspace. Enable real actions to allow script network requests and clipboard delivery. Testing write-back shows a preview. A frozen workflow only offers Apply for a verified original focus capture.
 

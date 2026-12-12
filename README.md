@@ -66,7 +66,7 @@ In the workflow editor, use the same message box to describe a new workflow, req
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
-Manage reusable sources under **Dashboard → Workflows → Data entries**. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
+Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
 
 Ask the Agent to use selected text for a selection-only workflow. For a fixed file, choose **Attach input file** in the workflow conversation and describe when to use it. The Agent binds it to the draft for acquisition testing and freezing.
 
