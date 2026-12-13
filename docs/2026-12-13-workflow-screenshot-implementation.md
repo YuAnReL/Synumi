@@ -7,6 +7,7 @@
 - 宿主把选区限制在发起窗口所在的显示器。选区用显示器宽高的比例表示。原生连接器按实际帧尺寸换算边界并裁出 PNG，左边和顶边向下取整，右边和底边向上取整。确认后隐藏选区窗口，获取一帧并关闭捕获会话。 [宿主](../frontend/src-tauri/src/host/screenshot.rs)
 - Windows 使用 Windows Graphics Capture 读取对应显示器的帧，再通过 Direct3D 读出选区。macOS 使用 ScreenCaptureKit，并从采集过滤器中排除 Synumi 的窗口。macOS 14 起使用单帧接口，macOS 13 取第一个完整流帧。捕获与屏幕授权分开处理，系统拒绝时界面提供打开系统设置的操作。 [Windows 连接器](../frontend/platforms/windows/src/screenshot.rs) · [macOS 连接器](../frontend/platforms/macos/src/screenshot.m)
 - macOS 使用目标显示器的 AppKit 屏幕坐标放置选区和编辑器。选区覆盖整块显示器，编辑器在可用区域居中。捕获分辨率取自当前显示模式的像素尺寸，2× 屏幕保留全分辨率。 [Apple 屏幕坐标](https://developer.apple.com/documentation/appkit/nsscreen) · [Core Graphics 显示模式](https://developer.apple.com/documentation/coregraphics/cgdisplaymode?language=objc)
+- macOS 捕获期间保留拥有焦点的选区窗口，ScreenCaptureKit 排除 Synumi 的窗口。这样在切换到编辑器时可以保留窗口焦点。Windows 等待选区隐藏后再读取桌面帧。
 - 编辑器支持自由画笔、箭头、矩形、颜色、裁剪和撤销。标注与裁剪使用图片像素坐标，预览按窗口缩放。重新框选或取消会释放旧编辑状态。专用窗口只持有截图命令权限，宿主校验窗口、会话和操作阶段。交付前重新解码 PNG，检查大小和尺寸。 [共享编辑器](../frontend/renderer/screenshot.js) · [截图窗口权限](../frontend/src-tauri/capabilities/screenshot.json)
 
 ## PNG 交付和工作流兼容
@@ -26,7 +27,8 @@
 - Mac 的 1× 和 2× 屏幕分别测得 2560×1440 和 2256×3008 捕获像素。使用真实 AppKit 窗口双向验证选区范围和编辑器位置，再用这两种尺寸的合成帧验证裁切的颜色和像素尺寸。 [原生定位和裁切测试](../frontend/platforms/macos/tests/screenshot_layout.m)
 - 在 Mac 上调用原生剪贴板写入一张 27×19 的合成 PNG。独立 AppKit 进程从系统剪贴板读回相同字节，解码后的像素尺寸一致。
 - 在未获得录屏权限的 Mac 测试进程中调用实际捕获连接器，得到权限拒绝且没有返回图像。
-- Windows 验收时系统只报告一块显示器。Mac 的全局快捷键和焦点写回需在解锁后的图形会话内验收。实际桌面捕获和完整表单交付还需为验收包开启屏幕录制。
+- 开启录屏权限后，在 Mac 的 1× 屏幕捕获真实合成窗口、画笔标注并复制。独立 AppKit 进程读取了 200×120 的标注 PNG。测试中重新激活了编辑器，随后调整了 macOS 捕获期间的窗口焦点处理。该修复通过 macOS 锁定构建、34 项宿主测试和 Windows 锁定检查。
+- Windows 验收时系统只报告一块显示器。Mac 的全局快捷键、焦点写回、2× 屏幕真实捕获和完整表单交付仍需实测。
 
 在连接了不同缩放屏幕的 Mac 上，可以从仓库根目录运行隐藏窗口的几何和裁切测试。它使用合成帧，无需录屏授权。
 

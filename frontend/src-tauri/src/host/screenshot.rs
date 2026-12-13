@@ -400,9 +400,13 @@ async fn capture(window: &WebviewWindow, region: [f64; 4]) -> Result<Value, &'st
     };
     let display_id = display.id;
     let result = async {
-        window.hide().map_err(|_| FAILED)?;
-        // Let the compositor finish removing the selector before starting the capture session.
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        #[cfg(windows)]
+        {
+            window.hide().map_err(|_| FAILED)?;
+            // Windows captures the composed display, so wait for the selector to disappear.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // ScreenCaptureKit excludes Synumi, so the selector can keep focus on macOS.
         session_for(&mut host.screenshots.0.lock().unwrap(), window)?;
         tauri::async_runtime::spawn_blocking(move || capture_native(display_id, region))
             .await
