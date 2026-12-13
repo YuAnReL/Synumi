@@ -3,6 +3,7 @@ use std::ffi::c_void;
 
 extern "C" {
     fn wr_screenshot_display(window: *mut c_void) -> u32;
+    fn wr_screenshot_place(window: *mut c_void, display: u32, width: f64, height: f64) -> f64;
     fn wr_screenshot_permission() -> bool;
     fn wr_screenshot_open_permissions() -> bool;
     fn wr_screenshot_capture(
@@ -22,6 +23,18 @@ extern "C" {
 pub unsafe fn display_for_window(window: *mut c_void) -> Option<isize> {
     let display = wr_screenshot_display(window);
     (display != 0).then_some(display as isize)
+}
+
+/// Place a live borderless NSWindow on the AppKit main thread. An editor size is given in points.
+/// The returned zoom fits the specified editor into the display's usable area.
+pub unsafe fn place_on_display(
+    window: *mut c_void,
+    display: isize,
+    editor_size: Option<(f64, f64)>,
+) -> Option<f64> {
+    let (width, height) = editor_size.unwrap_or((0.0, 0.0));
+    let zoom = wr_screenshot_place(window, display as u32, width, height);
+    (zoom > 0.0).then_some(zoom)
 }
 
 pub fn permission() -> bool {

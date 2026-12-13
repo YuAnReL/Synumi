@@ -1,4 +1,6 @@
-use super::{app_page, fit_panel, launcher, Host, Settings};
+#[cfg(windows)]
+use super::fit_panel;
+use super::{app_page, launcher, Host, Settings};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
@@ -6,9 +8,11 @@ use serde_json::{json, Value};
 use std::{io::Cursor, path::PathBuf, sync::Mutex, time::Duration};
 use synumi_refinement::modules::workflow::MAX_SAMPLE_MEDIA;
 use tauri::{
-    webview::NewWindowResponse, AppHandle, Manager, Monitor, PhysicalPosition, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(windows)]
+use tauri::{Monitor, PhysicalPosition};
 use tokio::sync::oneshot;
 
 const PREFIX: &str = "workflow-screenshot-";
@@ -25,11 +29,17 @@ pub(super) struct Screenshots(Mutex<Option<Session>>);
 struct Session {
     label: String,
     parent: WebviewWindow,
-    display: isize,
-    monitor: Monitor,
+    display: Display,
     use_in_form: bool,
     phase: Phase,
     complete: oneshot::Sender<Option<Vec<u8>>>,
+}
+
+#[derive(Clone)]
+struct Display {
+    id: isize,
+    #[cfg(windows)]
+    monitor: Monitor,
 }
 
 enum Phase {
@@ -76,7 +86,6 @@ pub(super) async fn open(
     use_in_form: bool,
 ) -> Result<Option<Vec<u8>>, &'static str> {
     let app = parent.app_handle();
-    let monitor = parent.current_monitor().ok().flatten().ok_or(FAILED)?;
     let display = selected_display(parent).await?;
     let label = format!("{PREFIX}{}", uuid::Uuid::new_v4());
     let (complete, wait) = oneshot::channel();
@@ -90,7 +99,6 @@ pub(super) async fn open(
             label: label.clone(),
             parent: parent.clone(),
             display,
-            monitor,
             use_in_form,
             phase: Phase::Selecting,
             complete,
@@ -110,7 +118,7 @@ pub(super) async fn open(
     }
 }
 
-async fn selected_display(parent: &WebviewWindow) -> Result<isize, &'static str> {
+async fn selected_display(parent: &WebviewWindow) -> Result<Display, &'static str> {
     if !launcher::owns_foreground(parent) {
         return Err(STALE);
     }
@@ -120,12 +128,16 @@ async fn selected_display(parent: &WebviewWindow) -> Result<isize, &'static str>
         .clone()
         .run_on_main_thread(move || {
             #[cfg(windows)]
-            let display = parent.hwnd().ok().and_then(|window| {
-                crate::platform_input::screenshot::monitor_for_window(window.0 as isize)
-            });
+            let display = (|| {
+                let window = parent.hwnd().ok()?;
+                let id = crate::platform_input::screenshot::monitor_for_window(window.0 as isize)?;
+                let monitor = parent.current_monitor().ok().flatten()?;
+                Some(Display { id, monitor })
+            })();
             #[cfg(target_os = "macos")]
             let display = parent.ns_window().ok().and_then(|window| unsafe {
                 crate::platform_input::screenshot::display_for_window(window)
+                    .map(|id| Display { id })
             });
             let _ = reply.send(display);
         })
@@ -171,24 +183,37 @@ async fn open_window(app: &AppHandle, label: &str) -> Result<(), &'static str> {
 
 fn select_region(window: &WebviewWindow) -> Result<(), &'static str> {
     let host = window.state::<Host>();
-    let (parent, monitor) = {
+    let (parent, display) = {
         let mut active = host.screenshots.0.lock().unwrap();
         let session = session_for(&mut active, window)?;
         session.phase = Phase::Selecting;
-        (session.parent.clone(), session.monitor.clone())
+        (session.parent.clone(), session.display.clone())
     };
     #[cfg(target_os = "macos")]
     if !crate::platform_input::screenshot::permission() {
         session_for(&mut host.screenshots.0.lock().unwrap(), window)?.phase = Phase::Failed(DENIED);
-        return show_editor(window, &monitor);
+        return show_editor(window, &display);
     }
+    place_selector(window, &display)?;
     parent.hide().map_err(|_| FAILED)?;
     let _ = window.set_zoom(1.0);
-    window
-        .set_position(*monitor.position())
-        .map_err(|_| FAILED)?;
-    window.set_size(*monitor.size()).map_err(|_| FAILED)?;
     show_focused(window)
+}
+
+#[cfg(windows)]
+fn place_selector(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
+    window
+        .set_position(*display.monitor.position())
+        .map_err(|_| FAILED)?;
+    window.set_size(*display.monitor.size()).map_err(|_| FAILED)
+}
+
+#[cfg(target_os = "macos")]
+fn place_selector(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
+    let native = window.ns_window().map_err(|_| FAILED)?;
+    unsafe { crate::platform_input::screenshot::place_on_display(native, display.id, None) }
+        .ok_or(FAILED)?;
+    Ok(())
 }
 
 fn show_focused(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -210,7 +235,9 @@ fn desktop_window(window: &WebviewWindow) -> Option<isize> {
     super::desktop::review_focus(window)
 }
 
-fn show_editor(window: &WebviewWindow, monitor: &Monitor) -> Result<(), &'static str> {
+#[cfg(windows)]
+fn show_editor(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
+    let monitor = &display.monitor;
     let work = monitor.work_area();
     let size = fit_panel(
         window,
@@ -226,6 +253,21 @@ fn show_editor(window: &WebviewWindow, monitor: &Monitor) -> Result<(), &'static
             work.position.y + (work.size.height.saturating_sub(size.height) / 2) as i32,
         ))
         .map_err(|_| FAILED)?;
+    show_focused(window)
+}
+
+#[cfg(target_os = "macos")]
+fn show_editor(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
+    let native = window.ns_window().map_err(|_| FAILED)?;
+    let zoom = unsafe {
+        crate::platform_input::screenshot::place_on_display(
+            native,
+            display.id,
+            Some((EDITOR_WIDTH, EDITOR_HEIGHT)),
+        )
+    }
+    .ok_or(FAILED)?;
+    let _ = window.set_zoom(zoom);
     show_focused(window)
 }
 
@@ -347,21 +389,22 @@ async fn capture(window: &WebviewWindow, region: [f64; 4]) -> Result<Value, &'st
         return Err("workflowScreenshotRegion");
     }
     let host = window.state::<Host>();
-    let (display, monitor) = {
+    let display = {
         let mut active = host.screenshots.0.lock().unwrap();
         let session = session_for(&mut active, window)?;
         if !matches!(session.phase, Phase::Selecting) {
             return Err("workflowScreenshotBusy");
         }
         session.phase = Phase::Capturing;
-        (session.display, session.monitor.clone())
+        session.display.clone()
     };
+    let display_id = display.id;
     let result = async {
         window.hide().map_err(|_| FAILED)?;
         // Let the compositor finish removing the selector before starting the capture session.
         tokio::time::sleep(Duration::from_millis(100)).await;
         session_for(&mut host.screenshots.0.lock().unwrap(), window)?;
-        tauri::async_runtime::spawn_blocking(move || capture_native(display, region))
+        tauri::async_runtime::spawn_blocking(move || capture_native(display_id, region))
             .await
             .map_err(|_| FAILED)?
     }
@@ -382,7 +425,7 @@ async fn capture(window: &WebviewWindow, region: [f64; 4]) -> Result<Value, &'st
     let moved = window.clone();
     window
         .run_on_main_thread(move || {
-            let _ = reply.send(show_editor(&moved, &monitor));
+            let _ = reply.send(show_editor(&moved, &display));
         })
         .map_err(|_| FAILED)?;
     shown.await.map_err(|_| FAILED)??;

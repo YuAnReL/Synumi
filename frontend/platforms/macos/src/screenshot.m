@@ -13,6 +13,36 @@ uint32_t wr_screenshot_display(void *raw) {
     return [((__bridge NSWindow *)raw).screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
 }
 
+double wr_screenshot_place(void *raw, uint32_t displayId, double editorWidth, double editorHeight) {
+    NSWindow *window = (__bridge NSWindow *)raw;
+    for (NSScreen *screen in NSScreen.screens) {
+        if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] != displayId) continue;
+        NSRect frame = screen.frame;
+        double zoom = 1.0;
+        if (editorWidth > 0 && editorHeight > 0) {
+            NSRect available = screen.visibleFrame;
+            if (NSIsEmptyRect(available)) return 0;
+            zoom = fmin(1.0, fmin(NSWidth(available) / editorWidth, NSHeight(available) / editorHeight));
+            double width = editorWidth * zoom;
+            double height = editorHeight * zoom;
+            frame = NSMakeRect(NSMidX(available) - width / 2, NSMidY(available) - height / 2, width, height);
+        }
+        // Both rectangles are expressed in global AppKit points, including on a scaled display.
+        [window setFrame:frame display:YES animate:NO];
+        return zoom;
+    }
+    return 0;
+}
+
+static bool displayPixelSize(uint32_t displayId, size_t *width, size_t *height) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displayId);
+    if (!mode) return false;
+    *width = CGDisplayModeGetPixelWidth(mode);
+    *height = CGDisplayModeGetPixelHeight(mode);
+    CGDisplayModeRelease(mode);
+    return *width && *height && *width <= 34000000 / *height;
+}
+
 bool wr_screenshot_permission(void) {
     __block BOOL granted = NO;
     onMain(^{ granted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess(); });
@@ -123,10 +153,11 @@ int wr_screenshot_capture(uint32_t displayId, double left, double top, double ri
             if (application.processID == getpid()) [excluded addObject:application];
         }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+        size_t width, height;
+        if (!displayPixelSize(displayId, &width, &height)) return WRUnavailable;
         SCStreamConfiguration *configuration = [SCStreamConfiguration new];
-        configuration.width = CGDisplayPixelsWide(displayId);
-        configuration.height = CGDisplayPixelsHigh(displayId);
-        if (!configuration.width || !configuration.height || configuration.width * configuration.height > 34000000) return WRUnavailable;
+        configuration.width = width;
+        configuration.height = height;
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
         configuration.showsCursor = NO;
         configuration.capturesAudio = NO;
