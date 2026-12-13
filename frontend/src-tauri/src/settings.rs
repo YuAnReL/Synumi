@@ -12,11 +12,11 @@ use tokio::sync::Notify;
 
 pub const WINDOW: &str = "settings";
 #[cfg(windows)]
-pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+R";
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Shift+R";
 #[cfg(target_os = "macos")]
 pub const DEFAULT_SHORTCUT: &str = "Super+Alt+R";
 #[cfg(windows)]
-const DEFAULT_LAUNCHER_SHORTCUT: &str = "Ctrl+Alt+Space";
+const DEFAULT_LAUNCHER_SHORTCUT: &str = "Ctrl+Alt+R";
 #[cfg(target_os = "macos")]
 const DEFAULT_LAUNCHER_SHORTCUT: &str = "Super+Alt+Shift+Space";
 
@@ -59,10 +59,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
         .map(|(_, label)| label)
         .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
-    let launcher_shortcut = current.as_ref()
-        .and_then(|value| value["launcher_shortcut"].as_str())
-        .and_then(self::shortcut)
-        .map_or_else(|| DEFAULT_LAUNCHER_SHORTCUT.into(), |(_, label)| label);
+    let launcher_shortcut = load_launcher_shortcut(current.as_ref(), !legacy_preferences.is_null());
     let refinement = existing["refinement"].clone();
     let ui_language = current
         .as_ref()
@@ -125,6 +122,18 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
         directory,
         legacy,
     ))
+}
+
+fn load_launcher_shortcut(current: Option<&Value>, has_legacy_preferences: bool) -> String {
+    let default = if cfg!(windows) && (current.is_some() || has_legacy_preferences) {
+        "Ctrl+Alt+Space"
+    } else {
+        DEFAULT_LAUNCHER_SHORTCUT
+    };
+    current
+        .and_then(|value| value["launcher_shortcut"].as_str())
+        .and_then(shortcut)
+        .map_or_else(|| default.into(), |(_, label)| label)
 }
 
 fn bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
@@ -395,6 +404,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_launcher_defaults_preserve_saved_and_legacy_shortcuts() {
+        assert_eq!(load_launcher_shortcut(None, false), "Ctrl+Alt+R");
+        assert_eq!(DEFAULT_SHORTCUT, "Ctrl+Alt+Shift+R");
+        assert_eq!(load_launcher_shortcut(None, true), "Ctrl+Alt+Space");
+        let legacy = json!({"shortcut": "Ctrl+Alt+R"});
+        assert_eq!(load_launcher_shortcut(Some(&legacy), false), "Ctrl+Alt+Space");
+        let custom = json!({"launcher_shortcut": "Ctrl+Alt+F6"});
+        assert_eq!(load_launcher_shortcut(Some(&custom), false), "Ctrl+Alt+F6");
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn theme_and_language_saves_preserve_other_preferences() {

@@ -10,7 +10,7 @@
 
 ## Using the shortcut
 
-Put the cursor in a supported text input or select text, then press **Ctrl+Alt+R**. The suggestion appears beside the input as it is generated. The review takes keyboard focus when the suggestion is ready. Edit it if needed, then press **Enter** or **Ctrl+Enter**, or click **Apply refinement**. Use **Shift+Enter** to add a line break while editing. Apply checks the original field again, writes the approved text, and leaves the draft unsent. Press **Esc** with the review focused or switch to another app to cancel.
+Put the cursor in a supported text input or select text, then press **Ctrl+Alt+R** and choose **Polish text**. Press **Ctrl+Alt+Shift+R** to run it directly. The suggestion appears beside the input as it is generated. The review takes keyboard focus when the suggestion is ready. Edit it if needed, then press **Enter** or **Ctrl+Enter**, or click **Apply refinement**. Use **Shift+Enter** to add a line break while editing. Apply checks the original field again, writes the approved text, and leaves the draft unsent. Press **Esc** with the review focused or switch to another app to cancel.
 
 Drag the grip at the top center of the review box to move it. The box grows or shrinks to fit the suggestion as you edit and keeps your chosen position wherever it still fits. It scrolls when the text exceeds the current display's available height. Each new review opens near its source input.
 
@@ -58,7 +58,7 @@ To preview the guide every time you open Synumi, add `--debug-guide` to a Window
 
 ## Workflows
 
-Press **Ctrl+Alt+Space** in the source app to open the workflow list. Select a matched workflow to run, or select a greyed-out item to see its input checks. **Esc** closes the details or list. Change the list shortcut under **Dashboard → General**. For a custom workflow, leave the direct shortcut blank to launch it from the list.
+Press **Ctrl+Alt+R** in the source app to open the workflow list in a new profile. Select a matched workflow to run, or select a greyed-out item to see its input checks. **Esc** closes the details or list. Existing profiles keep their current shortcuts. To switch a profile where **Polish text** already uses **Ctrl+Alt+R**, change and freeze its direct shortcut under **Dashboard → Workflows** first, then set the list shortcut under **Dashboard → General**. For a custom workflow, leave the direct shortcut blank to launch it from the list.
 
 Select **Open input form** workflows to provide the required fields and start them with **Run**. A workflow with its own shortcut can open the same form directly.
 
@@ -106,7 +106,7 @@ $env:WORD_REFINER_API_KEY = 'synthetic-preview-key'
 & frontend/src-tauri/target/release/word-refiner-tauri.exe
 ```
 
-With the test provider running, type `I has a question.` in a supported text input and press **Ctrl+Alt+R**. Watch the read-only preview grow while the original input keeps focus. The test provider pauses between parts. Set `SYNUMI_MOCK_STREAM_PAUSE_MS` before starting it to make the steps easier to observe. Once the complete suggestion is ready, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
+With the test provider running, type `I has a question.` in a supported text input and run **Polish text** from the workflow list or press its direct shortcut. Watch the read-only preview grow while the original input keeps focus. The test provider pauses between parts. Set `SYNUMI_MOCK_STREAM_PAUSE_MS` before starting it to make the steps easier to observe. Once the complete suggestion is ready, press **Enter** and verify that `I have a question.` appears in the original input. Repeat with **Esc**, a suggestion edited using **Shift+Enter**, and a switched window. Close the companion from its tray menu.
 
 Open [the web input fixture](test/web-inputs.html) in Edge to check browser fields. Apply the sample revision in Plain search, Editable ARIA combo and Datalist autocomplete. Run the ARIA combo with its suggestions open and after pressing **Esc** to close them. The page title should stay unchanged after Apply. For Draft changes on blur, trigger review with the sample draft and verify that `Draft changed in the page.` stays intact as the stale review closes. Read-only, fixed-choice, password, and embedded-button fields should show no applicable review.
 

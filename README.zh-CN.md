@@ -32,7 +32,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 1. **启动便携版。** 完整解压 Windows x64 ZIP，运行 `word-refiner-tauri.exe`。Synumi 使用系统的 WebView2 Runtime。如果系统缺少它，请安装 Evergreen Runtime。 [Microsoft WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 2. **配置模型。** 右键点击任务栏通知区域的 Synumi 图标，打开 **Dashboard → 模型服务**。同一菜单里的 **如何润色** 是两页指南，先介绍如何配置模型和选择润色或翻译，再介绍如何使用快捷键。
-3. **润色草稿。** 将光标放在受支持的输入框内，或选中文字，再按 **Ctrl+Alt+R**。建议就绪后可继续编辑，按 **Enter** 或点击 **应用润色** 写回。
+3. **润色草稿。** 将光标放在受支持的输入框内，或选中文字。按 **Ctrl+Alt+R**，在工作流列表里选择「润色文本」。也可以按 **Ctrl+Alt+Shift+R** 直接运行润色。建议就绪后可继续编辑，按 **Enter** 或点击 **应用润色** 写回。
 
 原生文本框、VS Code 中兼容的 Codex 草稿框，以及 Google 搜索框等可编辑的网页联想输入框支持直接写回。在 Windows Terminal 中，先选中文字再按快捷键，然后选择 **复制建议** 并粘贴到需要的位置。 [Windows 使用指南（英文）](frontend/README.md)
 
@@ -58,7 +58,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 ## 设置和隐私
 
-在 Windows 上按 **Ctrl+Alt+Space**，或在 macOS 上按 **⌘⌥⇧空格**，可打开工作流列表。选择已匹配输入的工作流即可运行，点击灰色项可查看未匹配原因。列表快捷键可在 **Dashboard → 常规** 中修改。
+在 Windows 上按 **Ctrl+Alt+R**，或在 macOS 上按 **⌘⌥⇧空格**，可打开工作流列表。选择已匹配输入的工作流即可运行，点击灰色项可查看未匹配原因。列表快捷键可在 **Dashboard → 常规** 中修改。
 
 「打开输入框」中的工作流在你选中后接收文字、图片或媒体文件。需要在运行时手动提供数据，可以让 Agent 生成输入框，填好后点「运行」。
 

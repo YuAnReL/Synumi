@@ -1,6 +1,6 @@
 # 全局工作流启动器第一阶段
 
-Windows 默认按 **Ctrl+Alt+Space**，macOS 默认按 **⌘⌥⇧空格**打开工作流列表。用户可以在 Dashboard 的「常规」修改这个快捷键。匹配的工作流排在前面，检查中的工作流暂时标为「正在匹配」，失配或发生取数故障的工作流排在后面。灰色项可以展开原因。自定义工作流可以把直达快捷键留空，已保存的直达键仍可使用。列表和直达键注册分别报告冲突。 [产品设计](2026-12-12-workflow-launcher-and-screenshot-design.md) · [开发文档](2026-12-12-workflow-launcher-and-screenshot-development.md)
+Windows 新配置默认按 **Ctrl+Alt+R** 打开工作流列表，按 **Ctrl+Alt+Shift+R** 直达内置润色。已有配置沿用保存的快捷键，早期配置没有列表快捷键时沿用 **Ctrl+Alt+Space**。macOS 默认按 **⌘⌥⇧空格**打开列表。用户可以在 Dashboard 的「常规」修改列表快捷键。匹配的工作流排在前面，检查中的工作流暂时标为「正在匹配」，失配或发生取数故障的工作流排在后面。灰色项可以展开原因。自定义工作流可以把直达快捷键留空，已保存的直达键仍可使用。列表和直达键注册分别报告冲突。 [产品设计](2026-12-12-workflow-launcher-and-screenshot-design.md) · [开发文档](2026-12-12-workflow-launcher-and-screenshot-development.md)
 
 ## 取数与运行
 

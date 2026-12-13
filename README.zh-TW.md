@@ -32,7 +32,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 1. **啟動可攜版。** 完整解壓縮 Windows x64 ZIP，執行 `word-refiner-tauri.exe`。Synumi 使用系統的 WebView2 Runtime。若系統缺少它，請安裝 Evergreen Runtime。 [Microsoft WebView2 下載](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 2. **設定模型。** 在工作列通知區域中的 Synumi 圖示上按滑鼠右鍵，開啟 **Dashboard → 模型服務**。同一選單的 **如何潤飾** 是兩頁指南，先說明如何設定模型和選擇潤飾或翻譯，再介紹如何使用快速鍵。
-3. **潤飾草稿。** 將游標放在受支援的輸入框內，或選取文字，再按 **Ctrl+Alt+R**。建議就緒後可以繼續編輯，按 **Enter** 或點選 **套用潤飾** 寫回。
+3. **潤飾草稿。** 將游標放在受支援的輸入框內，或選取文字。按 **Ctrl+Alt+R**，在工作流程清單中選擇「潤飾文字」。也可以按 **Ctrl+Alt+Shift+R** 直接執行潤飾。建議就緒後可以繼續編輯，按 **Enter** 或點選 **套用潤飾** 寫回。
 
 原生文字欄位、VS Code 中相容的 Codex 草稿欄位，以及 Google 搜尋框等可編輯的網頁自動完成欄位支援直接寫回。在 Windows Terminal 中，先選取文字再按快速鍵，然後選擇 **複製建議** 並貼到需要的位置。 [Windows 使用指南（英文）](frontend/README.md)
 
@@ -58,7 +58,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 ## 設定和隱私
 
-在 Windows 按 **Ctrl+Alt+Space**，或在 macOS 按 **⌘⌥⇧空白鍵**，即可打開工作流程清單。選擇輸入符合條件的工作流程即可執行，點選灰色項目可查看原因。可在 **Dashboard → 一般** 變更清單快速鍵。
+在 Windows 按 **Ctrl+Alt+R**，或在 macOS 按 **⌘⌥⇧空白鍵**，即可打開工作流程清單。選擇輸入符合條件的工作流程即可執行，點選灰色項目可查看原因。可在 **Dashboard → 一般** 變更清單快速鍵。
 
 「開啟輸入表單」中的工作流程會在你選取後接收文字、圖片或媒體檔案。需要在執行時手動提供資料，可以請 Agent 產生輸入表單，填好後按「執行」。
 

@@ -32,7 +32,7 @@ In **Dashboard → Workflows → Polish text → Workflow parameters**, turn on 
 
 1. **Launch from the portable ZIP.** Extract the entire Windows x64 ZIP and run `word-refiner-tauri.exe`. Synumi uses the system WebView2 Runtime. If it is missing, install the Evergreen Runtime. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Dashboard → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
-3. **Refine a draft.** Place the cursor in a supported text field or select text, then press **Ctrl+Alt+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
+3. **Refine a draft.** Place the cursor in a supported text field or select text. Press **Ctrl+Alt+R** and choose **Polish text** from the workflow list. To run it directly, press **Ctrl+Alt+Shift+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
 Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/README.md)
 
@@ -58,7 +58,7 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 ## Settings and privacy
 
-Press **Ctrl+Alt+Space** on Windows or **⌘⌥⇧Space** on macOS to open the workflow list. Choose a workflow with matching input to run it, or select a greyed-out item to see what input is missing. Change the list shortcut in **Dashboard → General**.
+Press **Ctrl+Alt+R** on Windows or **⌘⌥⇧Space** on macOS to open the workflow list. Choose a workflow with matching input to run it, or select a greyed-out item to see what input is missing. Change the list shortcut in **Dashboard → General**.
 
 Workflows in **Open input form** collect text, pictures, or media after you select them. Ask the workflow Agent for a form when you want to supply data at run time, then submit it with **Run**.
 
