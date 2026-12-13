@@ -74,6 +74,11 @@
         const summary = element("span", reason(row.diagnostic));
         summary.className = "launcher-reason";
         title.append(summary);
+        if (row.copyTextToRetry) {
+          const hint = element("span", text("workflowLauncherCopyTextToRetry"));
+          hint.className = "launcher-reason";
+          title.append(hint);
+        }
         if (expanded !== row.id) continue;
         const detail = element("div");
         detail.className = "launcher-detail";

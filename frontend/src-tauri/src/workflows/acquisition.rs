@@ -395,16 +395,16 @@ impl Reader {
             return self.scripted(&item.workflow, item.input_bindings.clone()).await;
         }
         match self.legacy(item).await {
-            Ok((InputRead::Found(data), snapshot)) => {
+            Ok((_, InputRead::Found(data), snapshot)) => {
                 let draft = self.draft(&data, snapshot);
                 (InputOutcome::Ready { data, original_source: None }, Some(draft))
             }
-            Ok((InputRead::Unavailable(reason), _)) => {
+            Ok((source, InputRead::Unavailable(reason), _)) => {
                 let modalities = item.workflow.input().map_or(&[Modality::Text][..], |(_, modes)| modes);
                 (InputOutcome::NoMatch(InputMismatch {
                     missing_modalities: modalities.to_vec(),
                     failed_checks: modalities.iter().map(|modality| FailedCheck {
-                        source: None,
+                        source: (source == Input::Clipboard).then(|| "clipboard".into()),
                         modality: Some(*modality),
                         condition: "workflowLauncherReadInput".into(),
                         reason: reason.reason().into(),
@@ -415,7 +415,7 @@ impl Reader {
         }
     }
 
-    async fn legacy(&self, item: &SavedWorkflow) -> SourceCapture {
+    async fn legacy(&self, item: &SavedWorkflow) -> Result<(Input, InputRead, Option<Snapshot>), InputFault> {
         let (kind, modalities) = item.workflow.input().ok_or(InputFault::InvalidRead)?;
         if kind == Input::File {
             let path = item.source.clone().ok_or(InputFault::BindingMissing)?;
@@ -424,22 +424,24 @@ impl Reader {
             for &modality in modalities {
                 let result = self.read(&entry, modality).await?;
                 if !matches!(result.0, InputRead::Unavailable(InputMiss::FormatMissing)) {
-                    return Ok(result);
+                    return Ok((kind, result.0, result.1));
                 }
             }
-            return Ok((InputRead::Unavailable(InputMiss::FormatMissing), None));
+            return Ok((kind, InputRead::Unavailable(InputMiss::FormatMissing), None));
         }
         if kind.is_focused() {
             let entry = default_entry(kind).ok_or(InputFault::InvalidRead)?;
             let result = self.read(&entry, Modality::Text).await?;
             if !matches!(result.0, InputRead::Unavailable(InputMiss::Unreadable)) {
-                return Ok(result);
+                return Ok((kind, result.0, result.1));
             }
         }
         if self.clipboard.copy_age().is_none_or(|age| age > 15_000) {
-            return Ok((InputRead::Unavailable(InputMiss::Empty), None));
+            return Ok((Input::Clipboard, InputRead::Unavailable(InputMiss::Empty), None));
         }
-        self.read(&default_entry(Input::Clipboard).ok_or(InputFault::InvalidRead)?, Modality::Text).await
+        let entry = default_entry(Input::Clipboard).ok_or(InputFault::InvalidRead)?;
+        let (read, snapshot) = self.read(&entry, Modality::Text).await?;
+        Ok((Input::Clipboard, read, snapshot))
     }
 
     fn draft(&self, data: &Data, snapshot: Option<Snapshot>) -> Draft {

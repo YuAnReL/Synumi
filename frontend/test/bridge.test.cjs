@@ -1287,7 +1287,12 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   const pending = { id: "earlier", name: "Earlier workflow", matched: false };
   const ready = { id: "ready", name: "Ready workflow", matched: true, diagnostic: { status: "ready" } };
   const form = { id: "form", name: "Interactive workflow", matched: false, interactive: true };
-  let rows = [pending, { id: "unavailable", name: "Unavailable workflow", matched: false, diagnostic: miss }, form, ready];
+  const polish = {
+    id: "polish", name: "Polish text", builtin: true, matched: false, copyTextToRetry: true,
+    diagnostic: { status: "no_match", missingModalities: ["text"],
+      failedChecks: [{ source: "clipboard", modality: "text", condition: "Read copied text", reason: "There was no text." }] },
+  };
+  let rows = [pending, { id: "unavailable", name: "Unavailable workflow", matched: false, diagnostic: miss }, form, ready, polish];
   const window = { __TAURI__: {
     core: { async invoke(command, args) {
       if (command === "launcher_state") return { language: "en", rows };
@@ -1304,19 +1309,22 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   const list = () => root.children.flatMap((group) => group.children[1].children);
   const ids = () => list().map((item) => item.children[0].dataset.workflowId);
   await settle();
-  assert.deepEqual(ids(), ["ready", "form", "earlier", "unavailable"]);
+  assert.deepEqual(ids(), ["ready", "form", "earlier", "unavailable", "polish"]);
   assert.equal(list()[1].children[0].disabled, undefined);
-  const disabled = list().at(-1).children[0];
+  const polishRow = list()[4].children[0];
+  assert.match(polishRow.children[0].children[1].textContent, /copy the text in the original app.*within 15 seconds/);
+  const disabled = list()[3].children[0];
+  assert.equal(disabled.children[0].children.length, 1);
   disabled.focus();
   disabled.dispatchEvent(new Event("click"));
   await settle();
   assert.equal(document.activeElement.dataset.workflowId, "unavailable");
-  assert.match(list().at(-1).children[1].children[0].textContent, /Read copied image.*There was no image/);
+  assert.match(list()[3].children[1].children[0].textContent, /Read copied image.*There was no image/);
   assert.deepEqual(actions, []);
   rows = [{ ...pending, matched: true, diagnostic: { status: "ready" } }, ...rows.slice(1)];
   changed();
   await settle();
-  assert.deepEqual(ids(), ["earlier", "ready", "form", "unavailable"]);
+  assert.deepEqual(ids(), ["earlier", "ready", "form", "unavailable", "polish"]);
   assert.equal(document.activeElement.dataset.workflowId, "unavailable");
   const first = list()[2].children[0];
   first.dispatchEvent(new Event("click"));

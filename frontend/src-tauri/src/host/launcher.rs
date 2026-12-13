@@ -14,6 +14,7 @@ use std::{
     },
     time::Duration,
 };
+use synumi_refinement::modules::workflow::{Input, Modality};
 use tauri::{
     webview::NewWindowResponse, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -48,6 +49,26 @@ struct Row {
     item: Arc<SavedWorkflow>,
     diagnostic: Option<InputDiagnostic>,
     matched: Option<Matched>,
+}
+
+impl Row {
+    fn copy_text_to_retry(&self) -> bool {
+        let Some(InputDiagnostic::NoMatch(details)) = &self.diagnostic else {
+            return false;
+        };
+        if !self.item.is_builtin() || !details.missing_modalities.contains(&Modality::Text) {
+            return false;
+        }
+        let scripted = self.item.workflow.scripted_input();
+        details.failed_checks.iter().any(|check| {
+            check.modality == Some(Modality::Text)
+                && check.source.as_deref().is_some_and(|alias| {
+                    scripted.map_or(alias == "clipboard", |(input, _)| {
+                        input.sources.get(alias) == Some(&Input::Clipboard)
+                    })
+                })
+        })
+    }
 }
 
 pub(super) struct Matched {
@@ -171,7 +192,9 @@ async fn capture_focus(app: &AppHandle, origin: isize, epoch: u64) -> FocusReads
         Ok(Ok((focused, selected))) => FocusReads::new(focused, selected),
         Ok(Err(Failure::Capture)) => FocusReads::unavailable(InputMiss::Unreadable),
         Ok(Err(_)) => FocusReads::fault(InputFault::ReadFailed),
-        Err(_) => FocusReads::fault(InputFault::Timeout),
+        // A bounded focus read can finish before the connector reports an unsupported control.
+        // Let the workflow apply its own fallback when focus cannot provide text in time.
+        Err(_) => FocusReads::unavailable(InputMiss::Unreadable),
     }
 }
 
@@ -414,6 +437,7 @@ pub(super) fn launcher_state(window: WebviewWindow) -> Result<Value, &'static st
             "builtin": row.item.is_builtin(),
             "shortcut": row.item.shortcut,
             "diagnostic": row.diagnostic,
+            "copyTextToRetry": row.copy_text_to_retry(),
             "matched": row.matched.is_some(),
             "interactive": row.item.workflow.interactive_input().is_some(),
         })).collect::<Vec<_>>(),
