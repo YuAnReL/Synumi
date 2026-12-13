@@ -60,6 +60,9 @@ impl SavedWorkflow {
 
     fn stored(&self) -> Value {
         let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile});
+        if self.is_builtin() && !self.shortcut.is_empty() {
+            value["shortcut_user_set"] = json!(true);
+        }
         if !self.input_bindings.is_empty() {
             value["input_bindings"] = json!(self.input_bindings);
         }
@@ -78,6 +81,8 @@ struct Stored {
     id: String,
     #[serde(default)]
     shortcut: String,
+    #[serde(default)]
+    shortcut_user_set: bool,
     revision: Option<String>,
     profile: Option<String>,
     source: Option<String>,
@@ -91,6 +96,7 @@ struct Stored {
 struct Freeze {
     id: Option<String>,
     session: Option<String>,
+    #[serde(default)]
     shortcut: String,
     source: Option<String>,
     profile: Option<String>,
@@ -152,7 +158,7 @@ pub struct Workflows {
 }
 
 impl Workflows {
-    pub fn load(directory: &Path, shortcut: String, refinement: Value) -> Result<Self, &'static str> {
+    pub fn load(directory: &Path, legacy_shortcut: String, refinement: Value) -> Result<Self, &'static str> {
         let root = directory.join("modules");
         let records: Vec<Stored> =
             match workflow::read_bounded(&root.join("workflows.json"), MAX_FILE_BYTES) {
@@ -164,13 +170,19 @@ impl Workflows {
             return Err("workflowReadFailed");
         }
         let mut saved: Vec<SavedWorkflow> = Vec::new();
-        for record in records {
+        let mut changed = false;
+        for mut record in records {
             if !valid_id(&record.id)
                 || (!record.shortcut.is_empty() && settings::shortcut(&record.shortcut).is_none())
-                || (record.id == DEFAULT_WORKFLOW_ID && record.shortcut.is_empty())
                 || saved.iter().any(|entry| entry.id == record.id)
             {
                 return Err("workflowReadFailed");
+            }
+            if record.id == DEFAULT_WORKFLOW_ID && !record.shortcut_user_set
+                && was_default_polish_shortcut(&record.shortcut)
+            {
+                record.shortcut.clear();
+                changed = true;
             }
             let (workflow, revision) = match (record.workflow, record.revision) {
                 (Some(workflow), None) => (workflow, String::new()),
@@ -198,7 +210,15 @@ impl Workflows {
             });
         }
         if !saved.iter().any(|entry| entry.id == DEFAULT_WORKFLOW_ID) {
+            let shortcut = if was_default_polish_shortcut(&legacy_shortcut) {
+                String::new()
+            } else {
+                legacy_shortcut
+            };
             saved.insert(0, default_workflow(shortcut, refinement)?);
+            changed = true;
+        }
+        if changed {
             fs::create_dir_all(&root).map_err(|_| "workflowSaveFailed")?;
             let bytes = serde_json::to_vec(&saved.iter().map(SavedWorkflow::stored).collect::<Vec<_>>())
                 .map_err(|_| "workflowSaveFailed")?;
@@ -248,7 +268,7 @@ impl Workflows {
                 *self.launcher_binding.lock().unwrap() = Some(binding);
             }
         }
-        self.saved(DEFAULT_WORKFLOW_ID).is_ok_and(|item| item.registered.is_some())
+        self.launcher_binding.lock().unwrap().is_some()
     }
 
     pub fn launcher_state(&self, settings: &settings::Settings) -> Value {
@@ -296,10 +316,6 @@ impl Workflows {
 
     pub fn current_revision(&self, item: &SavedWorkflow) -> bool {
         self.saved(&item.id).is_ok_and(|current| current.revision == item.revision)
-    }
-
-    pub fn default_shortcut(&self) -> String {
-        self.saved(DEFAULT_WORKFLOW_ID).map_or_else(|_| settings::DEFAULT_SHORTCUT.into(), |item| item.shortcut.clone())
     }
 
     fn saved(&self, id: &str) -> Result<Arc<SavedWorkflow>, &'static str> {
@@ -667,7 +683,7 @@ impl Workflows {
                 return Err("workflowModelModality");
             }
         }
-        let (binding, shortcut) = if freeze.shortcut.trim().is_empty() && freeze.id.as_deref() != Some(DEFAULT_WORKFLOW_ID) {
+        let (binding, shortcut) = if freeze.shortcut.trim().is_empty() {
             (None, String::new())
         } else {
             let (binding, label) = settings::shortcut(&freeze.shortcut).ok_or("workflowInvalidShortcut")?;
@@ -689,8 +705,9 @@ impl Workflows {
             None if next.len() > MAX_WORKFLOWS => return Err("workflowLimit"),
             None => next.len(),
         };
+        let launcher = settings::shortcut(&app.state::<settings::Settings>().launcher_shortcut());
         if binding.is_some_and(|binding| {
-            *self.launcher_binding.lock().unwrap() == Some(binding)
+            launcher.is_some_and(|(configured, _)| configured == binding)
                 || next.iter().enumerate().any(|(position, item)| {
                     position != index
                         && settings::shortcut(&item.shortcut).is_some_and(|(old, _)| old == binding)
@@ -773,6 +790,15 @@ fn evaluate_test_case(record: &mut Value, case: &test_cases::TestCase) {
         }
     }
     record["test_evaluation"] = evaluation;
+}
+
+fn was_default_polish_shortcut(label: &str) -> bool {
+    #[cfg(windows)]
+    let defaults = ["Ctrl+Alt+R", "Ctrl+Alt+Shift+R"];
+    #[cfg(target_os = "macos")]
+    let defaults = ["Super+Alt+R"];
+    let Some((binding, _)) = settings::shortcut(label) else { return false };
+    defaults.iter().any(|label| settings::shortcut(label).is_some_and(|(default, _)| default == binding))
 }
 
 fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &'static str> {
@@ -914,4 +940,65 @@ fn reports(root: &Path) -> Vec<Value> {
             .then_with(|| second["id"].as_str().cmp(&first["id"].as_str()))
     });
     records
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    const FORMER_DEFAULTS: &[&str] = &["Ctrl+Alt+R", "Ctrl+Alt+Shift+R"];
+    #[cfg(target_os = "macos")]
+    const FORMER_DEFAULTS: &[&str] = &["Super+Alt+R"];
+
+    #[test]
+    fn builtin_is_seeded_without_a_shortcut_for_fresh_and_legacy_default_profiles() {
+        for label in std::iter::once("").chain(FORMER_DEFAULTS.iter().copied()) {
+            let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+            for _ in 0..2 {
+                let store = Workflows::load(&directory, label.into(), Value::Null).unwrap();
+                let candidates = store.launch_candidates();
+                assert_eq!(candidates.len(), 1);
+                assert!(candidates[0].is_builtin());
+                assert!(candidates[0].shortcut.is_empty());
+            }
+            fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn migration_retires_old_defaults_and_preserves_user_assigned_shortcuts() {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let root = directory.join("modules");
+        let index = root.join("workflows.json");
+        let old_default = FORMER_DEFAULTS[0];
+        let mut builtin = default_workflow(old_default.into(), json!({"translate":true})).unwrap();
+        builtin.revision = Uuid::new_v4().to_string();
+        let definition = definition_path(&root, &builtin.id, &builtin.revision);
+        fs::create_dir_all(definition.parent().unwrap()).unwrap();
+        workflow::bundle::write_directory(&builtin.workflow, &definition).unwrap();
+
+        let mut custom = default_workflow(FORMER_DEFAULTS.last().unwrap().to_string(), Value::Null).unwrap();
+        custom.id = Uuid::new_v4().to_string();
+        let mut old_record = builtin.stored();
+        old_record.as_object_mut().unwrap().remove("shortcut_user_set");
+        fs::write(&index, json!([old_record, custom.stored()]).to_string()).unwrap();
+
+        let store = Workflows::load(&directory, old_default.into(), Value::Null).unwrap();
+        let migrated = store.saved(&builtin.id).unwrap();
+        assert!(migrated.shortcut.is_empty());
+        assert_eq!(migrated.revision, builtin.revision);
+        assert_eq!(migrated.value()["workflow"]["parameters"]["translate"]["value"], true);
+        assert_eq!(store.saved(&custom.id).unwrap().shortcut, custom.shortcut);
+        let records: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        assert_eq!(records[0]["shortcut"], "");
+
+        old_record["shortcut"] = json!("Ctrl+Alt+F8");
+        for record in [old_record, builtin.stored()] {
+            fs::write(&index, json!([record]).to_string()).unwrap();
+            let store = Workflows::load(&directory, old_default.into(), Value::Null).unwrap();
+            assert_eq!(store.saved(&builtin.id).unwrap().shortcut, record["shortcut"].as_str().unwrap());
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

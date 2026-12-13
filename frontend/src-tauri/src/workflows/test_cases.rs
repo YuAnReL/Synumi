@@ -202,8 +202,7 @@ mod tests {
             session: uuid(),
             workflow: Some(super::super::DEFAULT_WORKFLOW_ID.into()),
         };
-        let workflow =
-            Workflows::load(&root, settings::DEFAULT_SHORTCUT.into(), Value::Null).unwrap();
+        let workflow = Workflows::load(&root, String::new(), Value::Null).unwrap();
         let first = TestCase::new(
             Sample {
                 text: Some("first input".into()),
@@ -227,8 +226,7 @@ mod tests {
             workflow.update_test_case(&address, Some(&first.revision), &first),
             Err("workflowTestCaseChanged")
         );
-        let reopened =
-            Workflows::load(&root, settings::DEFAULT_SHORTCUT.into(), Value::Null).unwrap();
+        let reopened = Workflows::load(&root, String::new(), Value::Null).unwrap();
         let case = reopened.load_test_case(&address).unwrap().unwrap();
         assert_eq!(case.sample.text.as_deref(), Some("first input"));
         assert_eq!(case.expectation, user.expectation);

@@ -249,7 +249,7 @@
                   <h3 data-i18n="workflowParameters">Workflow parameters</h3>
                   <p id="workflow-parameters-empty" class="muted" data-i18n="workflowParametersEmpty">Ask the Agent to add settings you can adjust here.</p>
                   <div id="workflow-parameter-fields"></div>
-                  <p id="workflow-parameters-hint" class="muted" data-i18n="workflowParametersHint">Freeze the workflow to use these settings with its shortcut.</p>
+                  <p id="workflow-parameters-hint" class="muted" data-i18n="workflowParametersHint">Freeze the workflow to use these settings in future runs.</p>
                 </section>
                 <details id="workflow-dependencies" hidden open>
                   <summary data-i18n="workflowDependencies">npm dependencies</summary>
@@ -341,8 +341,8 @@
                   <div id="workflow-history-detail"></div>
                 </details>
                 <div id="workflow-publish" class="workflow-actions workflow-publish" hidden>
-                  <label class="workflow-field"><span data-i18n="workflowShortcut">Shortcut (e.g. Ctrl+Alt+M)</span>
-                    <input id="workflow-shortcut" dir="ltr" maxlength="100" placeholder="Ctrl+Alt+M" spellcheck="false" autocomplete="off">
+                  <label class="workflow-field"><span data-i18n="workflowShortcut">Direct shortcut (optional)</span>
+                    <input id="workflow-shortcut" dir="ltr" maxlength="100" spellcheck="false" autocomplete="off" aria-describedby="workflow-optional-shortcut">
                   </label>
                   <p id="workflow-optional-shortcut" class="muted" data-i18n="workflowLauncherOptional">Leave blank to launch this workflow from the list.</p>
                   <button id="workflow-record-shortcut" type="button" class="secondary" data-i18n="workflowRecordShortcut">Record shortcut</button>

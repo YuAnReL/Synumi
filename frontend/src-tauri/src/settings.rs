@@ -12,10 +12,6 @@ use tokio::sync::Notify;
 
 pub const WINDOW: &str = "settings";
 #[cfg(windows)]
-pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Shift+R";
-#[cfg(target_os = "macos")]
-pub const DEFAULT_SHORTCUT: &str = "Super+Alt+R";
-#[cfg(windows)]
 const DEFAULT_LAUNCHER_SHORTCUT: &str = "Ctrl+Alt+R";
 #[cfg(target_os = "macos")]
 const DEFAULT_LAUNCHER_SHORTCUT: &str = "Super+Alt+Shift+Space";
@@ -28,7 +24,7 @@ pub struct Settings {
 }
 
 struct Preferences {
-    shortcut: String,
+    legacy_shortcut: String,
     launcher_shortcut: String,
     refinement: Value,
     ui_language: String,
@@ -56,9 +52,9 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     };
     let current = read(&file);
     let existing = current.as_ref().unwrap_or(&legacy_preferences);
-    let shortcut = shortcut(existing["shortcut"].as_str().unwrap_or(DEFAULT_SHORTCUT))
+    let legacy_shortcut = existing["shortcut"].as_str().and_then(shortcut)
         .map(|(_, label)| label)
-        .unwrap_or_else(|| DEFAULT_SHORTCUT.into());
+        .unwrap_or_default();
     let launcher_shortcut = load_launcher_shortcut(current.as_ref(), !legacy_preferences.is_null());
     let refinement = existing["refinement"].clone();
     let ui_language = current
@@ -103,14 +99,14 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
     if !file.exists() {
         seed(
             &file,
-            &encode(&shortcut, &launcher_shortcut, &refinement, &ui_language, ui_theme),
+            &encode(&legacy_shortcut, &launcher_shortcut, &refinement, &ui_language, ui_theme),
         )?;
     }
     Ok((
         Settings {
             file,
             preferences: Mutex::new(Preferences {
-                shortcut,
+                legacy_shortcut,
                 launcher_shortcut,
                 refinement,
                 ui_language,
@@ -175,16 +171,17 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn encode(shortcut: &str, launcher_shortcut: &str, refinement: &Value, ui_language: &str, ui_theme: &str) -> Vec<u8> {
-    json!({
-        "shortcut": shortcut,
+fn encode(legacy_shortcut: &str, launcher_shortcut: &str, refinement: &Value, ui_language: &str, ui_theme: &str) -> Vec<u8> {
+    let mut value = json!({
         "launcher_shortcut": launcher_shortcut,
         "refinement": refinement,
         "ui_language": ui_language,
         "ui_theme": ui_theme,
-    })
-    .to_string()
-    .into_bytes()
+    });
+    if !legacy_shortcut.is_empty() {
+        value["shortcut"] = json!(legacy_shortcut);
+    }
+    value.to_string().into_bytes()
 }
 
 fn ui_language(value: &Value) -> Option<&str> {
@@ -235,7 +232,7 @@ impl Settings {
 
     pub fn default_workflow_seed(&self) -> (String, Value) {
         let preferences = self.preferences.lock().unwrap();
-        (preferences.shortcut.clone(), preferences.refinement.clone())
+        (preferences.legacy_shortcut.clone(), preferences.refinement.clone())
     }
 
     pub fn launcher_shortcut(&self) -> String {
@@ -246,7 +243,7 @@ impl Settings {
         let _guard = self.save.lock().await;
         let mut preferences = self.preferences.lock().unwrap();
         let bytes = encode(
-            &preferences.shortcut,
+            &preferences.legacy_shortcut,
             &shortcut,
             &preferences.refinement,
             &preferences.ui_language,
@@ -283,7 +280,7 @@ impl Settings {
         let _guard = self.save.lock().await;
         let mut preferences = self.preferences.lock().unwrap();
         let bytes = encode(
-            &preferences.shortcut,
+            &preferences.legacy_shortcut,
             &preferences.launcher_shortcut,
             &preferences.refinement,
             language,
@@ -298,7 +295,7 @@ impl Settings {
         let theme = ui_theme(value).ok_or("Invalid interface theme.")?;
         let mut preferences = self.preferences.lock().unwrap();
         let bytes = encode(
-            &preferences.shortcut,
+            &preferences.legacy_shortcut,
             &preferences.launcher_shortcut,
             &preferences.refinement,
             &preferences.ui_language,
@@ -409,7 +406,6 @@ mod tests {
     #[test]
     fn windows_launcher_defaults_preserve_saved_and_legacy_shortcuts() {
         assert_eq!(load_launcher_shortcut(None, false), "Ctrl+Alt+R");
-        assert_eq!(DEFAULT_SHORTCUT, "Ctrl+Alt+Shift+R");
         assert_eq!(load_launcher_shortcut(None, true), "Ctrl+Alt+Space");
         let legacy = json!({"shortcut": "Ctrl+Alt+R"});
         assert_eq!(load_launcher_shortcut(Some(&legacy), false), "Ctrl+Alt+Space");
@@ -424,7 +420,7 @@ mod tests {
         let settings = Settings {
             file: file.clone(),
             preferences: Mutex::new(Preferences {
-                shortcut: "Ctrl+Alt+F8".into(),
+                legacy_shortcut: "Ctrl+Alt+F8".into(),
                 launcher_shortcut: "Ctrl+Alt+F7".into(),
                 refinement: refinement.clone(),
                 ui_language: "zh-TW".into(),

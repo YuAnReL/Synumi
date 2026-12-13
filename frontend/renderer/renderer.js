@@ -120,7 +120,7 @@ function render(value) {
     byId("guide-settings-location").textContent = text(mac ? "guideSettingsMac" : "guideSettingsWindows");
     byId("guide-accessibility").hidden = !mac;
     showGuidePage(enteringGuide || !guideSetup.hidden);
-    const keys = (state.shortcut || (mac ? "Super+Alt+R" : "Ctrl+Alt+Shift+R")).split("+");
+    const keys = (state.shortcut || (mac ? "Super+Alt+Shift+Space" : "Ctrl+Alt+R")).split("+");
     byId("shortcut-keys").replaceChildren(...keys.flatMap((key, index) => {
       const cap = document.createElement("kbd");
       cap.textContent = mac ? ({ Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }[key] || key) : key;

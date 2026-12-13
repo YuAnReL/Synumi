@@ -56,7 +56,7 @@ enum Notice {
     Hidden,
     Welcome { first_launch: bool },
     Problem(Failure),
-    ShortcutUnavailable,
+    LauncherShortcutUnavailable,
     DraftProblem {
         id: u64,
         error: Failure,
@@ -159,9 +159,9 @@ impl Review {
             Notice::Problem(error) | Notice::DraftProblem { error, .. } => {
                 json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()})
             }
-            Notice::ShortcutUnavailable => {
-                json!({"phase":"setup-error", "message_key":"shortcutUnavailable",
-                    "message":"The refinement shortcut is already in use. Choose another shortcut in the Dashboard."})
+            Notice::LauncherShortcutUnavailable => {
+                json!({"phase":"setup-error", "message_key":"workflowLauncherShortcutUnavailable",
+                    "message":"The workflow list shortcut is unavailable. Choose another combination in Dashboard → General."})
             }
         }
     }
@@ -1112,9 +1112,7 @@ fn review_state(window: WebviewWindow, app: AppHandle) -> Result<Value, &'static
     authorize(&window)?;
     let settings = app.state::<Settings>();
     let host = app.state::<Host>();
-    let shortcut = host.workflows.as_ref().ok().map_or_else(
-        || settings::DEFAULT_SHORTCUT.into(), Workflows::default_shortcut,
-    );
+    let shortcut = settings.launcher_shortcut();
     let (mut view, bounds) = {
         let review = host.review.lock().unwrap();
         let bounds = review.gate.job()
@@ -1360,7 +1358,7 @@ pub fn run() {
                 crate::platform_input::system::track_activations();
             }
             let (settings, directory, legacy) = settings::initialize(app.handle())?;
-            let (default_shortcut, refinement) = settings.default_workflow_seed();
+            let (legacy_shortcut, refinement) = settings.default_workflow_seed();
             app.manage(Host {
                 review: Mutex::new(Review::new()),
                 origin_epoch: AtomicU64::new(0),
@@ -1370,7 +1368,7 @@ pub fn run() {
                 screenshots: Default::default(),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
-                workflows: Workflows::load(&directory, default_shortcut, refinement),
+                workflows: Workflows::load(&directory, legacy_shortcut, refinement),
                 module_host: ModuleHost::new(directory, legacy),
                 clipboard_listener: clipboard::Listener::start(),
                 #[cfg(windows)]
@@ -1399,16 +1397,16 @@ pub fn run() {
             }
             let startup = std::env::args_os().any(|argument| argument == "--startup");
             let settings = app.state::<Settings>();
-            let registered = app.state::<Host>().workflows.as_ref().is_ok_and(|workflows| workflows.register(app.handle()));
-            if !registered && !startup {
-                cancel(app.handle(), None, Notice::ShortcutUnavailable);
+            let launcher_registered = app.state::<Host>().workflows.as_ref().is_ok_and(|workflows| workflows.register(app.handle()));
+            if !launcher_registered && !startup {
+                cancel(app.handle(), None, Notice::LauncherShortcutUnavailable);
             }
             if std::env::args_os().skip(1).any(|argument| argument == "--dashboard" || argument == "--settings") {
                 request_settings(app.handle());
             } else if std::env::args_os().skip(1).any(|argument| argument == DEBUG_GUIDE_FLAG) {
                 welcome(app.handle(), false);
             } else if !startup
-                && registered
+                && launcher_registered
                 && app.state::<Host>().module_host.is_ok()
                 && settings.needs_welcome()
             {

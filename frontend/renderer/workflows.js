@@ -107,8 +107,7 @@
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
     ui("test-save").disabled = busy || !caseDirty;
-    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || (builtin && !ui("shortcut").value.trim());
-    ui("optional-shortcut").hidden = builtin;
+    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady;
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
@@ -159,7 +158,8 @@
         label.className = "muted";
         open.append(" · ", label);
       }
-      row.append(open, elem("kbd", item.shortcut));
+      row.append(open);
+      if (item.shortcut) row.append(elem("kbd", item.shortcut));
       return row;
     }));
   }
@@ -232,8 +232,9 @@
     draw();
     await refreshDependencies();
     if (id) await loadHistory();
-    status(saved && !saved.registered ? "workflowShortcutUnavailable"
-      : saved?.input_migration ? "workflowInputMigration" : "", Boolean(saved && !saved.registered));
+    const shortcutUnavailable = Boolean(saved?.shortcut && !saved.registered);
+    status(shortcutUnavailable ? "workflowShortcutUnavailable"
+      : saved?.input_migration ? "workflowInputMigration" : "", shortcutUnavailable);
     ui("request").focus({ preventScroll: true });
   }
 

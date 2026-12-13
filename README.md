@@ -4,7 +4,7 @@
 
 **Polish and translate drafts where you write.**
 
-Synumi is a desktop app for refining English drafts, from coding prompts to everyday messages. Press a shortcut to see a suggestion beside your input, edit it if needed, and apply it. You send the draft from the original app when you're ready.
+Synumi is a desktop app for refining English drafts, from coding prompts to everyday messages. Choose **Polish text** from the workflow list to see a suggestion beside your input, edit it if needed, and apply it. You send the draft from the original app when you're ready.
 
 Synumi improves grammar and wording while preserving your meaning, tone and requirements. It keeps the code, paths, links and Markdown in your draft.
 
@@ -32,16 +32,16 @@ In **Dashboard → Workflows → Polish text → Workflow parameters**, turn on 
 
 1. **Launch from the portable ZIP.** Extract the entire Windows x64 ZIP and run `word-refiner-tauri.exe`. Synumi uses the system WebView2 Runtime. If it is missing, install the Evergreen Runtime. [Microsoft WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 2. **Set up a model.** Right-click the Synumi icon in the notification area and open **Dashboard → Model provider**. The same menu offers **How to refine**, a two-page guide to model setup, refinement and translation, and using the shortcut.
-3. **Refine a draft.** Place the cursor in a supported text field or select text. Press **Ctrl+Alt+R** and choose **Polish text** from the workflow list. To run it directly, press **Ctrl+Alt+Shift+R**. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
+3. **Refine a draft.** Place the cursor in a supported text field or select text. Press **Ctrl+Alt+R** and choose **Polish text** from the workflow list. When the suggestion is ready, edit it if needed and press **Enter** or choose **Apply refinement**.
 
-Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and press the shortcut, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/README.md)
+Synumi can apply directly in supported fields such as native text boxes, compatible Codex drafts in VS Code, and editable web autocomplete fields such as Google Search. In Windows Terminal, select text and run **Polish text** from the list, then choose **Copy suggestion** and paste the result where you need it. [Windows user guide](frontend/README.md)
 
 ### macOS (Apple Silicon)
 
 1. **Install on macOS 13 or later.** Open the Apple Silicon DMG, drag **Synumi** into **Applications**, and launch it from there.
 2. **Set up a model.** Click the Synumi menu bar icon and open **Dashboard → Model provider**. The same menu offers the two-page **How to refine** guide.
 3. **Allow access to focused inputs.** In **Dashboard → General → Accessibility**, select **Open System Settings**. Under **Privacy & Security → Accessibility**, turn on Synumi. Add it from **Applications** if it is missing, then return to Synumi and select **Check again**.
-4. **Refine a draft.** Place the cursor in a supported text field or select text, then press **⌘⌥R**. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
+4. **Refine a draft.** Place the cursor in a supported text field or select text. Press **⌘⌥⇧Space** and choose **Polish text** from the workflow list. In supported native text fields, choose **Apply refinement**. In readable web fields, choose **Copy suggestion** and paste with **⌘V**.
 
 [macOS user guide](frontend/README.macos.md)
 
@@ -52,9 +52,9 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 ## Work with drafts
 
-- **Choose what to refine.** The shortcut uses selected text first. In fields that expose the caret, it uses the current paragraph on first use and can continue from the last verified Apply position. Fields that expose only their full value use the whole draft.
-- **Use copied text.** When Synumi cannot read the focused input, copy the text and press the shortcut within 15 seconds. Edit the suggestion if needed, choose **Copy suggestion**, and paste it yourself. macOS may prompt for permission to read the clipboard.
-- **Review before applying.** The suggestion appears as it is generated. Once it is ready, use **Shift+Enter** for a line break and **Enter** to apply or copy, as indicated in the popup. Press **Esc** or switch apps to cancel. If you edit the original draft, use the shortcut again for a fresh suggestion.
+- **Choose what to refine.** Polish text uses selected text first. In fields that expose the caret, it uses the current paragraph on first use and can continue from the last verified Apply position. Fields that expose only their full value use the whole draft.
+- **Use copied text.** When Synumi cannot read the focused input, copy the text and open the workflow list within 15 seconds, then choose **Polish text**. Edit the suggestion if needed, choose **Copy suggestion**, and paste it yourself. macOS may prompt for permission to read the clipboard.
+- **Review before applying.** The suggestion appears as it is generated. Once it is ready, use **Shift+Enter** for a line break and **Enter** to apply or copy, as indicated in the popup. Press **Esc** or switch apps to cancel. If you edit the original draft, run the workflow again for a fresh suggestion.
 
 ## Settings and privacy
 
@@ -62,15 +62,15 @@ Press **Ctrl+Alt+R** on Windows or **⌘⌥⇧Space** on macOS to open the workf
 
 Workflows in **Open input form** collect text, pictures, or media after you select them. Ask the workflow Agent for a form when you want to supply data at run time, then submit it with **Run**.
 
-Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Open the built-in **Polish text** workflow to customize its shortcut, writing style or translation target. With language conversion off, Synumi refines English and leaves other languages as written.
+Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Workflows launch from the list by default. To add or remove a direct shortcut, open the workflow in the Dashboard, edit **Direct shortcut (optional)**, and select **Freeze workflow**. The built-in **Polish text** workflow also offers writing style and translation settings. With language conversion off, Synumi refines English and leaves other languages as written.
 
-Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them from the shortcut.
+Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them in future runs.
 
-In the workflow editor, use the same message box to describe a new workflow, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** when you want the shortcut to use the new draft.
+In the workflow editor, use the same message box to describe a new workflow, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** to make the new draft available in the workflow list.
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
-Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
+Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.
 
 Choose **Data entries → Image → Take screenshot** to capture an area of the display. Crop or annotate the image, then select **Copy image** or **Save PNG**. An interactive form that offers **Take screenshot** also lets you select **Use this image**, review the preview, and select **Run**.
 

@@ -12,7 +12,7 @@ if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorActio
 $profile = Join-Path (Resolve-Path -LiteralPath $TestDirectory).Path ("first-launch-" + [guid]::NewGuid())
 [void][IO.Directory]::CreateDirectory($profile)
 $marker = Join-Path $profile 'welcome-shown'
-'{"shortcut":"Ctrl+Alt+Shift+F11"}' | Set-Content -LiteralPath (Join-Path $profile 'preferences.json')
+'{"launcher_shortcut":"Ctrl+Alt+Shift+F11"}' | Set-Content -LiteralPath (Join-Path $profile 'preferences.json')
 $testEnvironment = @{
     WORD_REFINER_TAURI_DATA = $profile
     WORD_REFINER_TAURI_SETTINGS = $null

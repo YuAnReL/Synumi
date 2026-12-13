@@ -1,0 +1,16 @@
+# Workflow list as the default launch path
+
+New and imported workflows could already be frozen with a blank shortcut. The built-in Polish text workflow still received a direct shortcut, and first launch depended on registering that key. Polish text now follows the same setup as the other workflows. The workflow list opens with **Ctrl+Alt+R** on fresh Windows profiles and **⌘⌥⇧Space** on macOS.
+
+The Dashboard accepts a blank direct shortcut for any workflow. To add or remove a direct binding, edit **Direct shortcut (optional)** and select **Freeze workflow**. The host checks a proposed binding against the configured list shortcut and other workflows, registers a new binding before saving, and unregisters a replaced or cleared binding after the save succeeds. First launch checks the list shortcut registration. The welcome guide uses the saved list shortcut and explains how to select Polish text.
+
+The built-in seed starts with an empty shortcut in a fresh profile. When upgrading, the host clears the former built-in defaults from unmarked Polish text records. Those defaults were **Ctrl+Alt+R** and **Ctrl+Alt+Shift+R** on Windows and **⌘⌥R** on macOS. A legacy record cannot distinguish a manually selected copy of an old default from the original preset. Users who chose the same key can reassign it where available. New direct bindings for Polish text record that choice, so a later launch preserves it. Custom bindings on other keys and workflows, saved workflow revisions, and the list shortcut preference survive the migration. Windows profiles that predate a saved list preference keep the **Ctrl+Alt+Space** fallback. Previous builds require a direct shortcut on Polish text and cannot read the migrated index.
+
+Workflow generation and `.synumi` import keep shortcut configuration in the Dashboard. A user can freeze and run a workflow with its shortcut field blank. The workflow graph and exported package format stay compatible.
+
+## Validation
+
+- All 45 renderer tests passed, including freezing Polish text with a blank shortcut and clearing a previously saved binding.
+- The locked Windows host check and release build passed. The Windows host suite passed 42 tests, including the review gate, and skipped its optional public issuer probe. The 43 backend tests passed against an isolated copy using dependencies from the desktop lockfile. The standalone offline dependency resolution had only a yanked `serde` version in its cache.
+- The locked Apple Silicon macOS host check and all 36 host tests passed in an isolated checkout on the development Mac. Native macOS shortcut operation was outside this verification.
+- The embedded Windows WebView2 Dashboard opened with a blank Polish text shortcut and saved, registered, and cleared a direct binding. First-launch and guide checks passed. The Windows session could not register **Ctrl+Alt+R**, so the live launcher check used a free combination. From a synthetic native text field, the launcher opened, ran an unbound workflow once, dismissed on switching windows, and rejected a changed draft. Two repeated-click fixture runs timed out waiting for the review. The same build passed the single-click check. All checks used local fixtures and made no live model calls.

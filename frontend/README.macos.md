@@ -10,15 +10,15 @@ Synumi runs in the menu bar on Apple Silicon Macs with macOS 13 or later.
 2. **Choose a model provider.** Click or right-click the Synumi menu bar icon and open **Dashboard → Model provider**. Connect your ChatGPT account and allow plan usage, then choose a model and select **Save provider**. If the model list fails to load, save the default or select **Refresh models**. For an API provider, enter the model ID and API key and select **Save and test connection**. Saved API keys and account tokens use the macOS Keychain.
 3. **Allow Accessibility access.** In Synumi, open **Dashboard → General → Accessibility** and choose **Open System Settings**. Under **Privacy & Security → Accessibility**, enable Synumi. If it is missing from the list, add it from **Applications**, then return to Synumi and choose **Check again**. This permission lets Synumi work with supported inputs in other apps.
 
-## Using the shortcut
+## Running Polish text
 
-Press **⌘⌥R** in a supported text field. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar for the guide. The first page loops an API setup demo in the earlier layout. The same fields are now in **Dashboard → Model provider**. If your system uses reduced motion, the guide displays a still preview. The instructions below cover model setup, modes and Accessibility. Select **Next** for the before-and-after example and the three shortcut workflows.
+Press **⌘⌥⇧Space** in a supported text field and choose **Polish text** from the workflow list. With a selection, Synumi refines the selection. Otherwise it uses the current paragraph or a verified position from the last successful Apply. Choose **How to refine** from the menu bar for the guide. The first page loops an API setup demo in the earlier layout. The same fields are now in **Dashboard → Model provider**. If your system uses reduced motion, the guide displays a still preview. The instructions below cover model setup, modes and Accessibility. Select **Next** for the before-and-after example and the cursor, selection, and clipboard instructions.
 
 The suggestion streams into the popup while the source app keeps focus. The complete suggestion can be edited after validation. Press **Shift+Enter** for a newline, **Enter** or **Apply refinement** to confirm, or **Esc** to cancel. For a clipboard draft or a field that only supports safe reads, **Enter** copies the suggestion and closes the popup. Use **⌘V** to paste in the original app.
 
 Direct Apply uses the system's selected-text interface for verified native text fields. Web content with readable text uses **Copy suggestion**. Coverage depends on what the focused control exposes to macOS. Password fields are skipped. Synumi leaves sending to the original application.
 
-When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and press **⌘⌥R** within 15 seconds. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Dashboard → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Freeze workflow** before using the shortcut.
+When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and open the list with **⌘⌥⇧Space** within 15 seconds. Choose **Polish text**. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Dashboard → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Freeze workflow** before running it.
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio, then select an acquisition method. Use **Test acquisition** and switch to the source application within three seconds when testing focused or selected text. In a workflow conversation, attach a fixed local file so the Agent can bind it. When scripted Input cannot acquire a required modality, the shortcut ends quietly and **Acquisition diagnostics** shows the failed conditions. On macOS 15.4 or later, the diagnostics identify a clipboard read blocked by the system's explicit deny setting.
 
@@ -26,11 +26,11 @@ Choose **Data entries → Image → Take screenshot** to capture a region on the
 
 ## Preferences and permissions
 
-Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a matched item to run it, or select a greyed-out item to see its input checks. Change the list shortcut under **Dashboard → General**. A custom workflow can launch from the list with its direct shortcut left blank.
+Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a matched item to run it, or select a greyed-out item to see its input checks. Change the list shortcut under **Dashboard → General**. Each workflow launches from the list by default.
 
 Select an item under **Open input form** to supply its fields and start it with **Run**. Interactive workflows with a direct shortcut open the same form.
 
-Change the interface language and appearance in **General**. Change the shortcut in **Workflows → Polish text**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
+Change the interface language and appearance in **General**. To add or remove a direct shortcut, open the workflow, edit **Direct shortcut (optional)**, and select **Freeze workflow**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
 To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Freeze workflow**. The description can contain line breaks and up to 1,000 characters.
 

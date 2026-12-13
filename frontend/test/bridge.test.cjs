@@ -168,12 +168,12 @@ test("the guide selects the localized recording on entry and unloads it when lea
   assert.equal(recording.getAttribute("src"), null);
   assert.equal(motion.getAttribute("srcset"), null);
   titleBar.dispatchEvent(drag);
-  render({ ...state, platform: "macos", shortcut: "Super+Alt+R" });
+  render({ ...state, platform: "macos", shortcut: "Super+Alt+Shift+Space" });
   assert.equal(nodes.get("guide-setup").hidden, false);
   assert.equal(nodes.get("guide-accessibility").hidden, false);
   assert.match(nodes.get("guide-settings-location").textContent, /menu bar/);
   nodes.get("guide-next").dispatchEvent(new Event("click"));
-  assert.equal(nodes.get("shortcut-keys").textContent, "⌘ + ⌥ + R");
+  assert.equal(nodes.get("shortcut-keys").textContent, "⌘ + ⌥ + ⇧ + Space");
   nodes.get("guide-done").dispatchEvent(new Event("click"));
   assert.equal(guide.hidden, true);
   render(state);
@@ -576,7 +576,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     requests.push({ action, value });
     if (action === "workflow_freeze") {
       if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
-      workflow = { ...workflow, ...structuredClone(value) };
+      workflow = { ...workflow, ...structuredClone(value), registered: Boolean(value.shortcut) };
       return workflow;
     }
     if (workflow && action.startsWith("workflow_")) {
@@ -1070,9 +1070,9 @@ function pressShortcut(button, key, options = {}) {
   return event.defaultPrevented;
 }
 
-async function openBuiltInPolish(custom, workflowAction) {
+async function openBuiltInPolish(custom, workflowAction, shortcut = "") {
   const fixture = settingsFixture({ workflowAction, workflow: {
-    id: "78469c4e-9346-4b89-a614-76c1f5a421b7", builtin: !custom, registered: true, shortcut: "Ctrl+Alt+R",
+    id: "78469c4e-9346-4b89-a614-76c1f5a421b7", builtin: !custom, registered: Boolean(shortcut), shortcut,
     workflow: custom ?? JSON.parse(fs.readFileSync(path.resolve(__dirname,
       "../../backend/src/modules/workflow/builtins/polish.json"), "utf8")),
   } });
@@ -1082,7 +1082,7 @@ async function openBuiltInPolish(custom, workflowAction) {
   await settle();
   const row = byId("workflow-list").children[0];
   assert.equal(row.children[0].textContent, custom?.name ?? "Polish text");
-  assert.equal(row.children[1].textContent, "Ctrl+Alt+R");
+  assert.equal(row.children[1]?.textContent ?? "", shortcut);
   row.children[0].dispatchEvent(new Event("click"));
   await settle();
   return fixture;
@@ -1117,6 +1117,8 @@ test("the Dashboard keeps the workflow library and toggles the tools independent
 
 test("the built-in workflow saves its values through the generic parameters panel", async () => {
   const { byId, requests, settle } = await openBuiltInPolish();
+  assert.equal(byId("workflow-shortcut").value, "");
+  assert.doesNotMatch(byId("workflow-status").textContent, /unavailable/);
   assert.equal(byId("workflow-parameters").hidden, false);
   const controls = byId("workflow-parameter-fields").children.map((row) => row.children[1]);
   const param = (name) => controls.find((control) => control.id === "workflow-param-" + name);
@@ -1131,6 +1133,7 @@ test("the built-in workflow saves its values through the generic parameters pane
   language.value = "ja";
   language.dispatchEvent(new Event("change"));
   assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+  assert.equal(byId("workflow-freeze").disabled, false);
   byId("workflow-freeze").dispatchEvent(new Event("click"));
   await settle();
   const { value } = requests.find(({ action }) => action === "workflow_freeze");
@@ -1140,7 +1143,8 @@ test("the built-in workflow saves its values through the generic parameters pane
   assert.deepEqual(saved, {
     translate: true, target_language: "ja", style: "workplace_friendly",
   });
-  assert.equal(value.shortcut, "Ctrl+Alt+R");
+  assert.equal(value.shortcut, "");
+  assert.match(byId("workflow-status").textContent, /Open the workflow list to run it/);
 });
 
 test("custom polish style requires a description and keeps it when switching to a preset", async () => {
@@ -1388,8 +1392,8 @@ test("custom workflow parameters render typed controls and retain falsy override
   assert.deepEqual([parameters.count.value, parameters.prefix.value, parameters.include_date.value], [2.5, "Meeting", false]);
 });
 
-test("the workflow recorder accepts keys and registered shortcuts and saves only when frozen", async () => {
-  const { byId, requests, window, settle } = await openBuiltInPolish();
+test("the workflow recorder accepts registered shortcuts and can replace or clear the binding when frozen", async () => {
+  const { byId, requests, window, settle } = await openBuiltInPolish(null, null, "Ctrl+Alt+R");
   const button = byId("workflow-record-shortcut");
   const input = byId("workflow-shortcut");
   const start = () => { button.focus(); button.dispatchEvent(new Event("click")); };
@@ -1410,6 +1414,13 @@ test("the workflow recorder accepts keys and registered shortcuts and saves only
   byId("workflow-freeze").dispatchEvent(new Event("click"));
   await settle();
   assert.equal(requests.find(({ action }) => action === "workflow_freeze").value.shortcut, "Ctrl+Shift+=");
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(byId("workflow-freeze").disabled, false);
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(requests.filter(({ action }) => action === "workflow_freeze").at(-1).value.shortcut, "");
+  assert.equal(byId("workflow-list").children[0].children.length, 1);
 });
 
 test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {
