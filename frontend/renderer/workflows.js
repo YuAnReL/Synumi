@@ -509,6 +509,7 @@
     ui("entry-save").disabled = busy || !kind || fixed || !ui("entry-name").value.trim()
       || (kind === "file" && !entryPath);
     ui("entry-probe").disabled = busy || !selected;
+    ui("screenshot").disabled = busy;
   }
   function populateEntryForm() {
     const entry = entries.find((item) => item.id === ui("entry-id").value);
@@ -536,6 +537,7 @@
     populateEntryForm();
   }
   function drawEntryCategory() {
+    ui("screenshot").hidden = entryCategory !== "image";
     for (const category of entryCategories) {
       ui("entry-category-" + category).setAttribute("aria-pressed", String(category === entryCategory));
     }
@@ -941,6 +943,9 @@
     });
   }
   ui("entry-id").addEventListener("change", populateEntryForm);
+  ui("screenshot").addEventListener("click", () => void perform(async () => {
+    await call("screenshot_open");
+  }));
   ui("entry-kind").addEventListener("change", () => drawEntryList());
   ui("entry-name").addEventListener("input", update);
   ui("entry-file").addEventListener("click", () => void perform(async () => {

@@ -69,7 +69,7 @@ class ScriptedInputPackageTest(unittest.TestCase):
         self.definition["nodes"][0] = {
             "id": "input", "type": "input", "name": "Image", "mode": "interactive",
             "modalities": ["image"], "fields": [{
-                "modality": "image", "label": "Reference", "required": True, "methods": ["file", "paste"],
+                "modality": "image", "label": "Reference", "required": True, "methods": ["file", "paste", "screenshot"],
             }],
         }
         self.assertEqual(self.package(), {"workflow.json", "scripts/format.js"})

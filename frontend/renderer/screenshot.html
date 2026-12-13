@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="dark.css" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="screenshot.css">
+  <script defer src="messages.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="screenshot.js"></script>
+</head>
+<body>
+  <section id="capture-view" aria-label="Select a screen region" data-i18n-aria-label="workflowScreenshotSelect" hidden>
+    <div id="capture-region"><div id="capture-outline" hidden></div></div>
+    <div class="capture-controls">
+      <p data-i18n="workflowScreenshotSelect">Drag to select a screen region.</p>
+      <button id="capture-cancel" type="button" class="quiet" data-i18n="workflowScreenshotCancel">Cancel</button>
+      <button id="capture-confirm" type="button" class="primary" data-i18n="workflowScreenshotCapture" disabled>Capture</button>
+    </div>
+    <p id="capture-status" role="status"></p>
+  </section>
+  <main id="capture-editor" class="card glass-frame" hidden>
+    <header>
+      <h1 data-i18n="workflowScreenshotEdit">Edit screenshot</h1>
+      <button id="editor-close" type="button" class="quiet" aria-label="Close screenshot" data-i18n-aria-label="workflowScreenshotCancel">×</button>
+    </header>
+    <div id="editor-tools" role="group" aria-label="Annotation tools" data-i18n-aria-label="workflowScreenshotTools" hidden>
+      <button type="button" data-tool="pen" aria-pressed="true" data-i18n="workflowScreenshotPen">Pen</button>
+      <button type="button" data-tool="arrow" aria-pressed="false" data-i18n="workflowScreenshotArrow">Arrow</button>
+      <button type="button" data-tool="rectangle" aria-pressed="false" data-i18n="workflowScreenshotRectangle">Rectangle</button>
+      <button type="button" data-tool="crop" aria-pressed="false" data-i18n="workflowScreenshotCrop">Crop</button>
+      <label id="editor-color-label"><span data-i18n="workflowScreenshotColor">Color</span><input id="editor-color" type="color" value="#eb452e"></label>
+      <button id="editor-undo" type="button" data-i18n="workflowScreenshotUndo" disabled>Undo</button>
+    </div>
+    <div id="editor-stage"><canvas id="editor-canvas" hidden></canvas></div>
+    <p id="editor-status" role="status"></p>
+    <footer>
+      <button id="editor-reselect" type="button" class="quiet" data-i18n="workflowScreenshotReselect">Select again</button>
+      <button id="editor-permissions" type="button" data-i18n="workflowScreenshotSettings" hidden>Open System Settings</button>
+      <div id="editor-delivery" hidden>
+        <button id="editor-save" type="button" data-i18n="workflowScreenshotSave">Save PNG</button>
+        <button id="editor-copy" type="button" class="primary" data-i18n="workflowScreenshotCopy">Copy image</button>
+        <button id="editor-use" type="button" class="primary" data-i18n="workflowScreenshotUse" hidden>Use this image</button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

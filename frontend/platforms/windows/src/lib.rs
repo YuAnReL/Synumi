@@ -4,6 +4,7 @@
 mod context;
 mod control;
 mod native;
+pub mod screenshot;
 mod terminal;
 
 use control::{Method, State};

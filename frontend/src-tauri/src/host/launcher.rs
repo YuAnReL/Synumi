@@ -1,7 +1,7 @@
 use super::{
     acquisition::{self, CaptureWorkspace, FocusReads, Reader},
     app_page, cancel, desktop, finish_shortcut_error, fit_panel, form, run_workflow_input,
-    settings, start_review, workflow_text_input, AppHandle, Data, Draft, Failure, Host,
+    screenshot, settings, start_review, workflow_text_input, AppHandle, Data, Draft, Failure, Host,
     InputDiagnostic, InputFault, InputMiss, InputOutcome, Notice, SavedWorkflow, Settings,
     Workflows, REVIEW_WINDOW, TRAY_WINDOW,
 };
@@ -116,7 +116,7 @@ pub(super) fn shortcut(app: &AppHandle, store: &Workflows) {
             app.get_webview_window(label)
                 .is_some_and(|window| window.is_focused().unwrap_or(false))
         })
-        || form::has_focus(app)
+        || form::has_focus(app) || screenshot::has_focus(app)
         || host.review.lock().unwrap().gate.job().is_some()
     {
         return;

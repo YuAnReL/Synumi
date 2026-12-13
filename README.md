@@ -72,6 +72,8 @@ To create a workflow with another Agent, give it the Synumi Workflow Skill. It c
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions after a shortcut press that did not start a workflow.
 
+Choose **Data entries → Image → Take screenshot** to capture an area of the display. Crop or annotate the image, then select **Copy image** or **Save PNG**. An interactive form that offers **Take screenshot** also lets you select **Use this image**, review the preview, and select **Run**.
+
 Ask the Agent to use selected text for a selection-only workflow. For a fixed file, choose **Attach input file** in the workflow conversation and describe when to use it. The Agent binds it to the draft for acquisition testing and freezing.
 
 For workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)

@@ -153,6 +153,15 @@ pub(crate) fn ignore_version(version: isize) {
     }
 }
 
+pub(crate) fn observe_user_copy(version: isize) {
+    if let Ok(mut recent) = RECENT.lock() {
+        let now = Instant::now();
+        recent.observe(ReadSource { pressed_at: now, version, copy_age: None });
+        recent.ignored = None;
+        recent.earliest = Some(now);
+    }
+}
+
 pub fn ignore_copied_suggestion() {
     ignore_version(system::pasteboard_version());
 }

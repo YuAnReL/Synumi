@@ -22,3 +22,8 @@ commands.allow = ["launcher_state", "launcher_action"]
 identifier = "allow-workflow-input-form"
 description = "Read the current input fields, attach local media, or submit the workflow form."
 commands.allow = ["input_form_state", "input_form_action"]
+
+[[permission]]
+identifier = "allow-workflow-screenshot"
+description = "Use the active screenshot selector and annotation editor."
+commands.allow = ["screenshot_state", "screenshot_action"]

@@ -26,6 +26,8 @@
 
 ## 3. 截图、标注和图片交付
 
+实现与验证见 [截图、标注和图片交付](2026-12-13-workflow-screenshot-implementation.md)。
+
 1. 接入「数据入口 → 图片」与表单图片字段的截图按钮。两处共用一个截图会话，只有用户点按钮才进入选区和权限流程。按设计中的平台方案实现单显示器选区捕获。在确认后移除或排除遮罩和相关窗口，并将选区从界面坐标映射到对应显示器的原图像素。获得有效帧后结束捕获，将裁切结果交给编辑器。 [Windows 原生连接层](../frontend/platforms/windows/) · [macOS 原生连接层](../frontend/platforms/macos/) · [平台方案](2026-12-12-workflow-launcher-and-screenshot-design.md#截图和标注)
 2. 用共享 WebView 编辑器显示图像。裁剪、自由画笔、箭头、矩形和撤销以图片像素坐标记录，缩放只影响预览。交付统一导出合成后的 PNG，并检查实际尺寸、类型和字节数。取消或重新截图时释放被替换的临时图像。
 3. 复制和保存交给宿主调用系统接口。复制成功后按平台剪贴板版本记录一笔用户触发的图片复制，使既有的 15 秒规则可使用该图。保留现有建议结果复制的来源标记。保存调用系统保存对话框。「使用此图」只更新发起请求的表单会话，随后仍需要用户提交运行。 [Windows 剪贴板](../frontend/src-tauri/src/input/clipboard.rs) · [macOS 剪贴板](../frontend/src-tauri/src/input/macos_clipboard.rs) · [图片入口分类](2026-12-12-input-acquisition-categories.md)

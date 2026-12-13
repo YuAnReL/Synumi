@@ -5,7 +5,7 @@ Use graph version 6 when selecting the workflow should open a form. Each field l
 | Modality | Methods |
 | --- | --- |
 | `text` | `typing`, `paste` |
-| `image` | `paste`, `file` |
+| `image` | `paste`, `file`, `screenshot` |
 | `audio` or `video` | `file` |
 
 Use a unique field for each declared modality. A form can use one of image or video, which share the `vision` field. The shortcut list offers form workflows without checking the current selection or clipboard. The app validates the data when the user presses Run. Use Show, Copy, or Review for output from a form.

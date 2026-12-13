@@ -1,0 +1,6 @@
+{
+  "identifier": "screenshot",
+  "description": "Capture a selected screen region and deliver the edited image.",
+  "windows": ["workflow-screenshot-*"],
+  "permissions": ["allow-workflow-screenshot"]
+}

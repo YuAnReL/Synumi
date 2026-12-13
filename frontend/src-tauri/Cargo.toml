@@ -13,6 +13,7 @@ tauri-build = "2"
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 base64 = "0.23"
 fancy-regex = "0.17"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,7 +27,6 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 synumi-windows-input = { path = "../platforms/windows" }
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_UI_Accessibility", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"

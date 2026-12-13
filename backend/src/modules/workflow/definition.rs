@@ -139,6 +139,7 @@ pub enum FormMethod {
     Typing,
     Paste,
     File,
+    Screenshot,
 }
 
 impl FormMethod {
@@ -147,6 +148,7 @@ impl FormMethod {
             Self::Typing => modality == Modality::Text,
             Self::Paste => matches!(modality, Modality::Text | Modality::Image),
             Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video),
+            Self::Screenshot => modality == Modality::Image,
         }
     }
 }

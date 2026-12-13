@@ -22,6 +22,8 @@ When Synumi cannot read the focused input, copy the text with **⌘C** after lau
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio, then select an acquisition method. Use **Test acquisition** and switch to the source application within three seconds when testing focused or selected text. In a workflow conversation, attach a fixed local file so the Agent can bind it. When scripted Input cannot acquire a required modality, the shortcut ends quietly and **Acquisition diagnostics** shows the failed conditions. On macOS 15.4 or later, the diagnostics identify a clipboard read blocked by the system's explicit deny setting.
 
+Choose **Data entries → Image → Take screenshot** to capture a region on the display where the Dashboard is open. On the first attempt, allow Synumi under **System Settings → Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on earlier macOS versions). If macOS asks, quit and reopen Synumi. Crop or annotate the image and then copy it or save it as a PNG. If an interactive form offers **Take screenshot**, **Use this image** returns the edit to its image field.
+
 ## Preferences and permissions
 
 Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a matched item to run it, or select a greyed-out item to see its input checks. Change the list shortcut under **Dashboard → General**. A custom workflow can launch from the list with its direct shortcut left blank.

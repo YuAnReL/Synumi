@@ -36,6 +36,7 @@ use tokio::sync::oneshot;
 
 mod form;
 mod launcher;
+mod screenshot;
 
 const REVIEW_WINDOW: &str = "review";
 const TRAY_WINDOW: &str = "tray-menu";
@@ -172,6 +173,7 @@ struct Host {
     input_attempt: AtomicU64,
     launcher: launcher::Launcher,
     form: form::Forms,
+    screenshots: screenshot::Screenshots,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
     module_host: Result<ModuleHost, Failure>,
@@ -504,6 +506,13 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
 async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, value: Option<Value>) -> Result<Value, &'static str> {
     let host = app.state::<Host>();
     let value = value.unwrap_or(Value::Null);
+    if action == "workflow_screenshot_open" {
+        if window.label() != settings::WINDOW {
+            return Err("Dashboard window required.");
+        }
+        screenshot::open(&window, false).await?;
+        return Ok(Value::Null);
+    }
     if matches!(action.as_str(), "launcher_shortcut_get" | "launcher_shortcut_set") {
         if window.label() != settings::WINDOW {
             return Err("Dashboard window required.");
@@ -932,7 +941,7 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
         return;
     }
     if app.get_webview_window(TRAY_WINDOW).is_some_and(|window| window.is_focused().unwrap_or(false))
-        || launcher::has_focus(app) || form::has_focus(app)
+        || launcher::has_focus(app) || form::has_focus(app) || screenshot::has_focus(app)
     {
         return;
     }
@@ -1333,7 +1342,8 @@ pub fn run() {
         }).build())
         .invoke_handler(tauri::generate_handler![review_state, review_edit, review_resize, review_decision,
             review_dismiss, popup_drag, tray_action, settings_action, settings_window,
-            launcher::launcher_state, launcher::launcher_action, form::input_form_state, form::input_form_action])
+            launcher::launcher_state, launcher::launcher_action, form::input_form_state, form::input_form_action,
+            screenshot::screenshot_state, screenshot::screenshot_action])
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished && app_page(payload.url()) {
                 // A theme can change while a new window is loading.
@@ -1357,6 +1367,7 @@ pub fn run() {
                 input_attempt: AtomicU64::new(0),
                 launcher: Default::default(),
                 form: Default::default(),
+                screenshots: Default::default(),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
                 workflows: Workflows::load(&directory, default_shortcut, refinement),

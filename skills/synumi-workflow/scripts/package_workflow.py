@@ -21,7 +21,7 @@ MODALITIES = ("text", "audio", "image", "video")
 ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file")
 FORM_METHODS = {
     "text": ("typing", "paste"),
-    "image": ("paste", "file"),
+    "image": ("paste", "file", "screenshot"),
     "audio": ("file",),
     "video": ("file",),
 }

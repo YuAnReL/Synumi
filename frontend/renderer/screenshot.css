@@ -1,0 +1,29 @@
+#capture-view { width: 100vw; height: 100vh; color: #fff; }
+#capture-region { position: absolute; inset: 0; cursor: crosshair; touch-action: none; background: rgb(5 10 22 / 35%); overflow: hidden; }
+#capture-region:has(#capture-outline:not([hidden])) { background: transparent; }
+#capture-outline { position: absolute; pointer-events: none; border: 2px solid #e6ecff; box-shadow: 0 0 0 150vmax rgb(5 10 22 / 55%); }
+.capture-controls { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 12px; border-radius: 9px; background: #232836; }
+.capture-controls p { margin: 0 5px 0 0; }
+.capture-controls .quiet { color: #fff; background: transparent; }
+#capture-status { position: absolute; top: 65px; left: 12px; color: #fff; background: #232836; padding: 6px 8px; border-radius: 6px; }
+#capture-status:empty, #editor-status:empty { display: none; }
+#capture-editor { border-radius: 12px; }
+#capture-editor header, #capture-editor footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; }
+#capture-editor header { border-bottom: 1px solid var(--separator); }
+#capture-editor footer { border-top: 1px solid var(--separator); flex-wrap: wrap; }
+#capture-editor h1 { font-size: 19px; margin: 0; }
+#capture-editor button { color: var(--text); background: var(--surface-hover); padding: 7px 10px; }
+#capture-editor button:hover { background: var(--surface-active); }
+#capture-editor button.quiet { background: transparent; }
+#capture-editor button.quiet:hover { background: var(--surface-hover); }
+#capture-editor button.primary, .capture-controls .primary { color: var(--guide-button-text); background: var(--guide-button); }
+#capture-editor button.primary:hover:not(:disabled), .capture-controls .primary:hover:not(:disabled) { background: var(--guide-button-hover); }
+#editor-close { font-size: 19px; line-height: 1; }
+#editor-tools, #editor-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#editor-tools { flex: none; padding: 8px 14px; }
+#editor-tools [aria-pressed="true"] { border-color: var(--accent-outline); }
+#editor-color-label { display: flex; align-items: center; gap: 5px; padding-inline: 5px; }
+#editor-color { cursor: pointer; border: 0; padding: 0; background: none; width: 27px; height: 27px; }
+#editor-stage { display: grid; place-items: center; flex: 1; min-height: 0; padding: 8px 14px; overflow: auto; }
+#editor-canvas { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border: 1px solid var(--separator); cursor: crosshair; touch-action: none; }
+#editor-status { color: var(--review-status-text); margin: 0; padding: 7px 14px; }

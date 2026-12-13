@@ -42,6 +42,8 @@ struct Recent {
 
 impl Recent {
     fn observe(&mut self, sequence: u32, posted_at: u64) {
+        let posted_at = self.update.filter(|(previous, _)| *previous == sequence)
+            .map_or(posted_at, |(_, previous)| previous.max(posted_at));
         self.update = Some((sequence, posted_at));
         if self.ignored != Some(sequence) {
             self.ignored = None;
@@ -140,6 +142,14 @@ pub(crate) fn ignore_copied_suggestion() {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     if let Ok(mut recent) = RECENT.lock() {
         recent.ignored = Some(sequence);
+    }
+}
+
+pub(crate) fn observe_user_copy() {
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    if let Ok(mut recent) = RECENT.lock() {
+        recent.ignored = None;
+        recent.observe(sequence, unsafe { GetTickCount64() });
     }
 }
 

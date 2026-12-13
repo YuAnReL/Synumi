@@ -50,6 +50,7 @@ struct Attachment {
 pub(super) enum FormAction {
     File { modality: Modality },
     PasteImage,
+    Screenshot,
     Remove { modality: Modality },
     Submit { text: Option<String> },
     Cancel,
@@ -329,6 +330,18 @@ pub(super) async fn input_form_action(
                 },
             )
             .await
+        }
+        FormAction::Screenshot => {
+            authorize_method(&activity, Modality::Image, FormMethod::Screenshot)?;
+            let Some(png) = super::screenshot::open(&window, true).await? else { return Ok(Value::Null); };
+            let preview = png.clone();
+            let preview = tauri::async_runtime::spawn_blocking(move || super::screenshot::thumbnail(&preview)).await
+                .map_err(|_| "workflowInvalidMedia")??;
+            let mut attached = attach(&activity, Modality::Image, "Screenshot.png".into(), move |workspace| {
+                workflow::acquire_bytes(workspace, png, Modality::Image)
+            }).await?;
+            attached["preview"] = json!(preview);
+            Ok(attached)
         }
         FormAction::Remove { modality } => {
             let host = activity.app.state::<Host>();

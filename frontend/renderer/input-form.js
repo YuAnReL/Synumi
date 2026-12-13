@@ -77,9 +77,27 @@
       await action("remove", { modality });
       selected(undefined);
     }));
-    function selected(attachment) {
+    const preview = element("canvas");
+    preview.className = "form-preview";
+    preview.hidden = true;
+    let previewRequest = 0;
+    function selected(attachment, encodedImage = "") {
       name.textContent = attachment === undefined ? "" : attachment || text("workflowFormPasted");
       remove.hidden = attachment === undefined;
+      const request = ++previewRequest;
+      preview.hidden = true;
+      if (encodedImage) {
+        const bytes = Uint8Array.from(atob(encodedImage), (char) => char.charCodeAt(0));
+        void createImageBitmap(new Blob([bytes], { type: "image/png" })).then((bitmap) => {
+          if (request === previewRequest) {
+            preview.width = bitmap.width;
+            preview.height = bitmap.height;
+            preview.getContext("2d").drawImage(bitmap, 0, 0);
+            preview.hidden = false;
+          }
+          bitmap.close();
+        }).catch(() => {});
+      }
     }
     if (methods.includes("file")) {
       actions.append(button("workflowInputChooseFile", () => void perform(async () => {
@@ -94,8 +112,14 @@
       });
       actions.append(button("workflowFormPasteImage", pasteImage));
     }
+    if (modality === "image" && methods.includes("screenshot")) {
+      actions.append(button("workflowScreenshotTake", () => void perform(async () => {
+        const result = await action("screenshot");
+        if (result) selected(result.name, result.preview);
+      })));
+    }
     actions.append(remove);
-    group.append(actions, name);
+    group.append(actions, name, preview);
     selected(attachment);
   }
   function render(state) {

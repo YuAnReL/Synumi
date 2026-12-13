@@ -1,6 +1,7 @@
 #![cfg(target_os = "macos")]
 
 pub mod system;
+pub mod screenshot;
 
 use std::{
     ffi::c_void,

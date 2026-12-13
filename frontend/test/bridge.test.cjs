@@ -492,7 +492,7 @@ test("every interface language covers all English message keys and the embedded 
     assert.deepEqual(Object.keys(messages).sort(), keys, code);
     assert.ok(Object.values(messages).every((message) => typeof message === "string" && message.trim()), code);
   }
-  for (const page of ["index.html", "settings.html", "tray.html", "launcher.html", "input-form.html"]) {
+  for (const page of ["index.html", "settings.html", "tray.html", "launcher.html", "input-form.html", "screenshot.html"]) {
     for (const [, key] of rendererSource(page).matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) {
       assert.ok(Object.hasOwn(catalogs.en, key), key);
     }
@@ -1227,6 +1227,7 @@ test("data entries list the host's methods by modality and use that modality whe
   click("entries-open");
   await settle();
   assert.deepEqual(Array.from(offered()), ["focused_text", "selected_text", "clipboard", "file"]);
+  assert.equal(byId("workflow-screenshot").hidden, true);
   assert.equal(byId("workflow-entry-id-row").hidden, true);
   assert.equal(byId("workflow-entry-save").hidden, true);
   method.value = "selected_text";
@@ -1238,11 +1239,16 @@ test("data entries list the host's methods by modality and use that modality whe
   assert.equal(byId("workflow-entry-category-text").getAttribute("aria-pressed"), "false");
   assert.equal(byId("workflow-entry-category-image").getAttribute("aria-pressed"), "true");
   assert.deepEqual(Array.from(offered()), ["clipboard", "file"]);
+  assert.equal(byId("workflow-screenshot").hidden, false);
+  click("screenshot");
+  await settle();
+  assert.equal(requests.filter(({ action }) => action === "workflow_screenshot_open").length, 1);
   click("entry-probe");
   await settle();
 
   click("entry-category-audio");
   assert.deepEqual(Array.from(offered()), ["file"]);
+  assert.equal(byId("workflow-screenshot").hidden, true);
   assert.equal(byId("workflow-entry-id-row").hidden, false);
   assert.equal(byId("workflow-entry-id").value, "local");
   click("entry-probe");

@@ -1,0 +1,25 @@
+# 工作流截图、标注和图片交付
+
+第三阶段给数据入口增加手动截取图片的能力。用户可以从「数据入口 → 图片」打开编辑器，也可以从提供截图方式的交互式图片字段打开。两处共用选区和标注流程。 [产品设计](2026-12-12-workflow-launcher-and-screenshot-design.md) · [开发文档](2026-12-12-workflow-launcher-and-screenshot-development.md)
+
+## 捕获和编辑
+
+- 宿主把选区限制在发起窗口所在的显示器。选区用显示器宽高的比例表示。原生连接器按实际帧尺寸换算边界并裁出 PNG，左边和顶边向下取整，右边和底边向上取整。确认后隐藏选区窗口，获取一帧并关闭捕获会话。 [宿主](../frontend/src-tauri/src/host/screenshot.rs)
+- Windows 使用 Windows Graphics Capture 读取对应显示器的帧，再通过 Direct3D 读出选区。macOS 使用 ScreenCaptureKit，并从采集过滤器中排除 Synumi 的窗口。macOS 14 起使用单帧接口，macOS 13 取第一个完整流帧。捕获与屏幕授权分开处理，系统拒绝时界面提供打开系统设置的操作。 [Windows 连接器](../frontend/platforms/windows/src/screenshot.rs) · [macOS 连接器](../frontend/platforms/macos/src/screenshot.m)
+- 编辑器支持自由画笔、箭头、矩形、颜色、裁剪和撤销。标注与裁剪使用图片像素坐标，预览按窗口缩放。重新框选或取消会释放旧编辑状态。专用窗口只持有截图命令权限，宿主校验窗口、会话和操作阶段。交付前重新解码 PNG，检查大小和尺寸。 [共享编辑器](../frontend/renderer/screenshot.js) · [截图窗口权限](../frontend/src-tauri/capabilities/screenshot.json)
+
+## PNG 交付和工作流兼容
+
+| 操作 | 行为 |
+| --- | --- |
+| 复制图片 | Windows 发布 PNG 和 DIB，macOS 发布 PNG。宿主按系统剪贴板版本记录用户触发的复制，脚本可以继续使用 `lastCopyAgeMs` 做 15 秒判断。 |
+| 保存 PNG | 系统对话框选择路径，再将合成后的图片写入该路径。Windows 在独立线程运行保存对话框，让 WebView 消息循环保持响应。取消后继续编辑。 |
+| 使用此图 | 将合成后的图片交给发起截图的图片字段并显示预览。用户点「运行」后，宿主按表单契约校验并提交。 |
+
+版本 6 的交互式图片字段可以声明 `"screenshot"` 获取方式。Agent 负责按任务需求生成字段定义。现有版本 3 至 5 沿用原有数据来源，脚本可以从剪贴板入口读取已复制的截图。工作流包携带字段声明，截图由本机表单会话持有。 [图定义](../backend/src/modules/workflow/definition.rs) · [表单宿主](../frontend/src-tauri/src/host/form.rs) · [Skill 参考](../skills/synumi-workflow/references/interactive-input.md)
+
+## 验证记录
+
+- Windows 使用锁定依赖通过宿主检查和发布编译。宿主测试 39 项通过、1 项按原配置跳过，Windows 连接器测试 6 项通过。隔离 WebView2 实例已核对真实桌面选区的合成色块，并检查画笔、撤销、矩形、箭头和裁剪结果。系统保存对话框写出的 PNG 与编辑器导出的字节一致，独立 WinForms 能从剪贴板读取图片。工作流快捷键在 15 秒内匹配，超时后回退到文件。「使用此图」回填预览，用户提交后只运行一次。取消截图时没有创建工作流运行。
+- macOS 使用锁定依赖通过宿主检查及发布编译。宿主测试 34 项通过，连接器测试 1 项通过。共享核心测试 44 项通过，打包器测试 4 项通过。渲染层和模拟服务测试 45 项通过。
+- Windows 验收时系统只报告一块显示器。Mac 检测到两块不同缩放的显示器，验收包尚待屏幕录制授权。授权后实测两块屏幕的选区映射、标注导出、第三方剪贴板接收和表单提交。
