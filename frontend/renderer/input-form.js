@@ -5,7 +5,10 @@
   const { text, use } = window.synumiLocale;
   const byId = (id) => document.getElementById(id);
   const fields = byId("form-fields"), status = byId("form-status"), submit = byId("form-submit");
+  const requirements = byId("form-requirements");
   const controls = [];
+  const attachments = new Set();
+  let inputFields = [];
   let busy = false, typed = null, pasteImage = null;
   const action = (kind, fields = {}) => core.invoke("input_form_action", { action: { kind, ...fields } });
   const local = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
@@ -37,15 +40,27 @@
     }
     status.append(checks);
   }
+  function updateSubmit() {
+    const hasInput = ({ modality }) => modality === "text" ? Boolean(typed?.value.trim()) : attachments.has(modality);
+    const missing = inputFields.filter((field) => field.required && !hasInput(field));
+    const hasData = inputFields.some(hasInput);
+    submit.disabled = busy || missing.length > 0 || !hasData;
+    const message = missing.length
+      ? text("workflowLauncherMissing").replace("{modalities}", missing.map((field) => local(field.label)).join(", "))
+      : inputFields.length && !hasData ? text("workflowFormProvideInput") : "";
+    if (requirements.textContent !== message) requirements.textContent = message;
+  }
   async function perform(task) {
     if (busy) return;
     busy = true;
     controls.forEach((control) => { control.disabled = true; });
+    updateSubmit();
     status.textContent = "";
     try { await task(); } catch (failure) { error(failure); }
     finally {
       busy = false;
       controls.forEach((control) => { control.disabled = false; });
+      updateSubmit();
     }
   }
   function addText(field, group) {
@@ -53,6 +68,7 @@
     typed.setAttribute("aria-label", local(field.label));
     typed.setAttribute("aria-required", String(field.required));
     typed.readOnly = !field.methods.includes("typing");
+    typed.addEventListener("input", updateSubmit);
     typed.addEventListener("paste", (event) => {
       if (!field.methods.includes("paste")) {
         event.preventDefault();
@@ -61,6 +77,7 @@
       if (typed.readOnly) {
         event.preventDefault();
         typed.value = event.clipboardData?.getData("text/plain") ?? "";
+        updateSubmit();
       }
     });
     controls.push(typed);
@@ -82,6 +99,8 @@
     preview.hidden = true;
     let previewRequest = 0;
     function selected(attachment, encodedImage = "") {
+      if (attachment === undefined) attachments.delete(modality);
+      else attachments.add(modality);
       name.textContent = attachment === undefined ? "" : attachment || text("workflowFormPasted");
       remove.hidden = attachment === undefined;
       const request = ++previewRequest;
@@ -125,7 +144,8 @@
   function render(state) {
     use(state.language);
     byId("form-title").textContent = state.name;
-    for (const field of state.fields) {
+    inputFields = state.fields;
+    for (const field of inputFields) {
       const group = element("fieldset");
       group.className = "form-field";
       group.append(element("legend", local(field.label) + (field.required ? " *" : "")));
@@ -138,8 +158,7 @@
       else addMedia(field, group, state.attachments[field.modality]);
       fields.append(group);
     }
-    controls.push(submit);
-    submit.disabled = false;
+    updateSubmit();
     (typed ?? controls[0])?.focus();
   }
   const dismiss = () => void action("cancel").catch(() => {});
@@ -155,6 +174,8 @@
   });
   byId("form-content").addEventListener("submit", (event) => {
     event.preventDefault();
+    updateSubmit();
+    if (submit.disabled) return;
     void perform(async () => {
       const reply = await action("submit", { text: typed?.value ?? null });
       if (reply?.diagnostic) diagnostic(reply.diagnostic);

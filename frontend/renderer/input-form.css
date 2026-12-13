@@ -16,7 +16,9 @@
 .form-attachment { margin: 8px 0 0; color: var(--muted-text); overflow-wrap: anywhere; }
 .form-preview { display: block; max-width: 100%; max-height: 160px; object-fit: contain; margin-top: 6px; border: 1px solid var(--separator); }
 #form-content footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--separator); }
-#form-status { color: var(--error-text); font-size: 12px; max-height: 126px; overflow: auto; overflow-wrap: anywhere; }
+#form-requirements, #form-status { font-size: 12px; overflow-wrap: anywhere; }
+#form-requirements { color: var(--muted-text); }
+#form-status { color: var(--error-text); max-height: 126px; overflow: auto; }
 #form-status ul { margin: 0; padding-inline-start: 18px; }
 #form-submit { padding: 8px 20px; background: var(--guide-button); color: var(--guide-button-text); }
 #form-submit:hover:not(:disabled) { background: var(--guide-button-hover); }

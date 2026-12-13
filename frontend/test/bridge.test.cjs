@@ -1337,6 +1337,89 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   assert.deepEqual(actions, [{ action: "run", workflowId: "form" }]);
 });
 
+async function inputFormFixture(fields, attachments = {}, reply = () => null) {
+  const document = new EventTarget();
+  const elements = new Map();
+  const actions = [];
+  class Element extends EventTarget {
+    children = [];
+    textContent = "";
+    value = "";
+    append(...children) { this.children.push(...children); }
+    setAttribute() {}
+    focus() {}
+  }
+  document.getElementById = (id) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  document.createElement = (tag) => Object.assign(new Element(), { tag });
+  document.documentElement = { lang: "en" };
+  document.querySelectorAll = () => [];
+  const window = { __TAURI__: { core: { async invoke(command, args) {
+    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments };
+    actions.push({ ...args.action });
+    return reply(args.action);
+  } } } };
+  loadLocale(window, document);
+  vm.runInNewContext(rendererSource("input-form.js"), { window, document });
+  const settle = () => new Promise(setImmediate);
+  await settle();
+  return { actions, byId: document.getElementById, settle };
+}
+
+test("the input form blocks submission until all required text and attachments are present", async () => {
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "text", label: "Notes", required: true, methods: ["paste"] },
+    { modality: "image", label: "Reference", required: true, methods: ["file"] },
+    { modality: "audio", label: "Recording", required: false, methods: ["file"] },
+  ], {}, (action) => action.kind === "file" ? { name: "reference.png" } : null);
+  const [textField, imageField] = byId("form-fields").children;
+  const input = textField.children.find(({ tag }) => tag === "textarea");
+  const [choose, remove] = imageField.children.find(({ className }) => className === "form-actions").children;
+  const submit = byId("form-submit");
+  const send = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  const paste = (value) => input.dispatchEvent(Object.assign(new Event("paste", { cancelable: true }), {
+    clipboardData: { getData: () => value },
+  }));
+
+  assert.equal(submit.disabled, true);
+  assert.match(byId("form-requirements").textContent, /Notes, Reference/);
+  paste(" \n ");
+  send();
+  assert.deepEqual(actions, []);
+  paste("Draft notes");
+  assert.equal(submit.disabled, true);
+  assert.equal(byId("form-requirements").textContent, "Missing: Reference");
+  choose.dispatchEvent(new Event("click"));
+  assert.equal(submit.disabled, true);
+  await settle();
+  assert.equal(submit.disabled, false);
+  send();
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: "Draft notes" });
+  remove.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(submit.disabled, true);
+  send();
+  assert.equal(actions.filter(({ kind }) => kind === "submit").length, 1);
+});
+
+test("the input form accepts unnamed pasted media and requires data even when every field is optional", async () => {
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "image", label: "Reference", required: false, methods: ["paste"] },
+  ], { image: "" });
+  const [field] = byId("form-fields").children;
+  const [, remove] = field.children.find(({ className }) => className === "form-actions").children;
+  assert.equal(byId("form-submit").disabled, false);
+  remove.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("form-submit").disabled, true);
+  assert.equal(byId("form-requirements").textContent, "Add some input to run this workflow.");
+  byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  assert.deepEqual(actions, [{ kind: "remove", modality: "image" }]);
+});
+
 test("the workflow conversation applies the Agent's binding for an attached input file", async () => {
   const file = { id: "reference-file", revision: "saved", name: "reference.png", kind: "file" };
   const focused = { id: "focused_text", revision: "builtin", name: "Focused text", kind: "focused_text" };

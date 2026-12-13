@@ -20,8 +20,11 @@
     <form id="form-content">
       <div id="form-fields"></div>
       <footer>
-        <div id="form-status" role="status"></div>
-        <button id="form-submit" type="submit" data-i18n="workflowFormRun" disabled>Run</button>
+        <div>
+          <div id="form-requirements" role="status"></div>
+          <div id="form-status" role="status"></div>
+        </div>
+        <button id="form-submit" type="submit" aria-describedby="form-requirements" data-i18n="workflowFormRun" disabled>Run</button>
       </footer>
     </form>
   </main>
