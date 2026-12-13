@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
+    self, AuthorRequest, Input, LaunchCondition, Output, Report, Run, Sample, Workflow,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -101,6 +101,7 @@ struct Freeze {
     source: Option<String>,
     profile: Option<String>,
     workflow: Workflow,
+    launch_condition: Option<LaunchCondition>,
     #[serde(default)]
     entry_bindings: acquisition::BindingIds,
 }
@@ -651,6 +652,9 @@ impl Workflows {
         freeze: Freeze,
     ) -> Result<Value, &'static str> {
         freeze.workflow.validate()?;
+        if let Some(condition) = freeze.launch_condition {
+            condition.validate(&freeze.workflow)?;
+        }
         let input_bindings = if freeze.workflow.scripted_input().is_some() {
             self.entries.as_ref().map_err(|error| *error)?.resolve(&freeze.workflow, &freeze.entry_bindings)?
         } else {

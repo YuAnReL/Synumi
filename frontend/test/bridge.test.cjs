@@ -576,7 +576,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     requests.push({ action, value });
     if (action === "workflow_freeze") {
       if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
-      workflow = { ...workflow, ...structuredClone(value), registered: Boolean(value.shortcut) };
+      workflow = { ...workflow, ...structuredClone(value), id: value.id ?? "new-workflow", registered: Boolean(value.shortcut) };
       return workflow;
     }
     if (workflow && action.startsWith("workflow_")) {
@@ -1368,6 +1368,55 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   const frozen = requests.find(({ action }) => action === "workflow_freeze");
   assert.deepEqual({ ...frozen.value.entry_bindings }, { focused: focused.id, reference: file.id });
   assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
+});
+
+test("the editor applies the selected launch condition before freezing and restores it on reopen", async () => {
+  const formInput = { id: "input", type: "input", mode: "interactive", modalities: ["text"],
+    fields: [{ label: "Notes", modality: "text", required: true, methods: ["typing"] }] };
+  const form = { version: 6, name: "Notes", nodes: [formInput], routes: [], wires: [] };
+  const matching = { ...form, version: 3, nodes: [{ id: "input", type: "input", source: "clipboard", modalities: ["text"] }] };
+  let canUpdate = false;
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action, value) => {
+    if (action !== "workflow_generate") return;
+    if (value.request.launch_condition === "open_form") return { draft: form };
+    if (canUpdate) return { draft: matching };
+    return { message: "Which source should I use?" };
+  });
+  const choose = byId("workflow-launch-condition");
+  const select = (value) => { choose.value = value; choose.dispatchEvent(new Event("change")); };
+  const click = async (id) => { byId(id).dispatchEvent(new Event("click")); await settle(); };
+  const latest = (action) => requests.filter((request) => request.action === "workflow_" + action).at(-1)?.value;
+
+  assert.equal(choose.value, "match_input");
+  await click("workflow-back");
+  await click("workflow-new");
+  assert.equal(choose.value, "");
+  select("open_form");
+  byId("workflow-request").value = "Format my notes.";
+  await click("workflow-generate");
+  assert.equal(latest("generate").request.launch_condition, "open_form");
+  assert.equal(byId("workflow-freeze").disabled, false);
+  await click("workflow-freeze");
+  assert.equal(latest("freeze").launch_condition, "open_form");
+  assert.equal(latest("freeze").workflow.nodes[0].mode, "interactive");
+
+  select("match_input");
+  assert.equal(byId("workflow-generate").textContent, "Update launch condition");
+  assert.equal(byId("workflow-freeze").disabled, true);
+  await click("workflow-generate");
+  assert.equal(latest("generate").request.launch_condition, "match_input");
+  assert.equal(byId("workflow-freeze").disabled, true);
+  canUpdate = true;
+  byId("workflow-request").value = "Read from the clipboard.";
+  await click("workflow-generate");
+  assert.equal(byId("workflow-freeze").disabled, false);
+  await click("workflow-freeze");
+  assert.equal(latest("freeze").launch_condition, "match_input");
+  assert.equal(latest("freeze").workflow.nodes[0].source, "clipboard");
+  await click("workflow-back");
+  byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(choose.value, "match_input");
 });
 
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {

@@ -94,7 +94,14 @@
       if (session && id === workflowId) open.setAttribute("aria-current", "true");
       else open.removeAttribute("aria-current");
     }
-    ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
+    const launchChange = Boolean(draft && pendingLaunchCondition());
+    const hasRequest = Boolean(ui("request").value.trim());
+    const sendLabel = launchChange && !hasRequest ? "workflowLaunchUpdate" : "workflowAgentSend";
+    ui("generate").dataset.i18n = sendLabel;
+    ui("generate").textContent = say(sendLabel);
+    ui("generate").disabled = busy || invalidParameters || !(hasRequest || launchChange);
+    ui("launch-suggest").hidden = ui("launch-suggest").disabled = Boolean(draft);
+    ui("launch-pending").hidden = !launchChange;
     ui("attach-input-file").disabled = busy;
     ui("remove-input-file").disabled = busy;
     ui("remove-input-file").hidden = !attachedInputFile;
@@ -102,15 +109,15 @@
     ui("attached-input-file").textContent = attachedInputFile?.split(/[\\/]/).at(-1) ?? "";
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
-    for (const name of ["request", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
+    for (const name of ["request", "launch-condition", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
       "test-mode", "test-text", "test-add-rule", "test-remove-audio", "test-remove-vision",
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
     ui("test-save").disabled = busy || !caseDirty;
-    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady;
+    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || launchChange;
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || launchChange || !(hasTestInput() || checked("input").join() === "text" ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -175,6 +182,14 @@
   function interactiveInput() {
     return draft?.nodes.find((node) => node.type === "input" && node.mode === "interactive");
   }
+  function draftLaunchCondition() {
+    if (!draft) return "";
+    return interactiveInput() ? "open_form" : "match_input";
+  }
+  function pendingLaunchCondition() {
+    const selected = ui("launch-condition").value;
+    return selected && selected !== draftLaunchCondition() ? selected : null;
+  }
   function managedInput() {
     return scriptedInput() || interactiveInput();
   }
@@ -201,6 +216,9 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
+    ui("launch-condition").value = draftLaunchCondition();
+    parameterInputs = [];
+    bindingControls = [];
     attachedInputFile = null;
     bindings = new Map(Object.entries(saved?.input_bindings ?? {}).map(([alias, entry]) => [alias, entry.id]));
     savedRevision = saved?.revision ?? null;
@@ -555,7 +573,6 @@
     graph.hidden = !visibleWorkflow();
     ui("report-view").hidden = !reportView;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
-    ui("generate").textContent = say("workflowAgentSend");
     drawParameters();
     drawInputBindings();
     drawDependencies();
@@ -1030,6 +1047,7 @@
     ui(name).addEventListener("input", update);
     ui(name).addEventListener("change", update);
   }
+  ui("launch-condition").addEventListener("change", update);
   for (const name of ["sample", "sample-audio", "sample-vision", "test-text", "test-remove-audio", "test-remove-vision"]) {
     ui(name).addEventListener("input", dirtyCase);
     ui(name).addEventListener("change", dirtyCase);
@@ -1161,7 +1179,11 @@
       void call("agent_cancel", { session, request_id: activeAgent.id }).catch(() => {});
     }
   });
-  ui("generate").addEventListener("click", () => void perform(() => submitAgent(ui("request").value.trim())));
+  ui("generate").addEventListener("click", () => void perform(() => {
+    const launchCondition = pendingLaunchCondition();
+    const request = ui("request").value.trim();
+    if (request || (draft && launchCondition)) return submitAgent(request, launchCondition);
+  }));
   ui("attach-input-file").addEventListener("click", () => void perform(async () => {
     const currentSession = session;
     const path = await call("input_entry_choose_file");
@@ -1171,14 +1193,15 @@
     attachedInputFile = null;
     update();
   });
-  async function submitAgent(request) {
-    if (!request) return;
+  async function submitAgent(request, launchCondition = null) {
+    const instruction = request || say("workflowLaunchChangeRequest").replace("{condition}",
+      say(launchCondition === "open_form" ? "workflowLaunchOpenForm" : "workflowLaunchMatchInput"));
     leaveReport();
     const currentSession = session;
     const recent = turns.slice(-4);
-    const turn = { id: turns.length + 1, user: request, assistant: null };
+    const turn = { id: turns.length + 1, user: instruction, assistant: null };
     turns.push(turn);
-    message("user", request);
+    message("user", instruction);
     const operation = { id: crypto.randomUUID(), progress: message("agent", say("workflowGenerating")),
       cancelled: false, started: false };
     activeAgent = operation;
@@ -1189,10 +1212,12 @@
       await saveTestCase();
       if (session !== currentSession || operation.cancelled) throw "workflowAgentCancelled";
       operation.started = true;
+      const useLegacyInput = launchCondition !== "open_form" && !managedInput();
       const result = await call("generate", {
-        request: { instruction: request, turn: turn.id, recent, draft,
-          input_modalities: draft && !managedInput() ? checked("input") : [],
-          input_source: manualSource && !managedInput() ? ui("source-type").value : null },
+        request: { instruction, turn: turn.id, recent, draft,
+          input_modalities: draft && useLegacyInput ? checked("input") : [],
+          input_source: manualSource && useLegacyInput ? ui("source-type").value : null,
+          launch_condition: launchCondition },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
@@ -1217,6 +1242,7 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
+        ui("launch-condition").value = launchCondition || draftLaunchCondition();
         if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;
@@ -1263,6 +1289,7 @@
     status(dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared", !dependenciesReady);
   }));
   ui("debug").addEventListener("click", () => void perform(async () => {
+    if (pendingLaunchCondition()) return;
     await saveTestCase();
     const source = !hasTestInput() && !managedInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
     if (!hasTestInput() && !source) {
@@ -1280,9 +1307,11 @@
     showTrial(record);
   }));
   ui("freeze").addEventListener("click", () => void perform(async () => {
+    if (!draft || pendingLaunchCondition()) return;
     await saveTestCase();
     const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
       profile: ui("profile").value || null, source: managedInput() ? null : ui("source").value.trim() || null,
+      launch_condition: ui("launch-condition").value,
       ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}) });
     id = saved.id;
     builtin = saved.builtin;

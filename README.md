@@ -60,7 +60,7 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 Press **Ctrl+Alt+R** on Windows or **⌘⌥⇧Space** on macOS to open the workflow list. Choose a workflow with matching input to run it, or select a greyed-out item to see what input is missing. Change the list shortcut in **Dashboard → General**.
 
-Workflows in **Open input form** collect text, pictures, or media after you select them. Ask the workflow Agent for a form when you want to supply data at run time, then submit it with **Run**.
+In the workflow editor, choose a **Launch condition**. **Run when input matches** starts the workflow from data Synumi can read when you open the list. **Always open, then enter input** opens a form even when no data is available. Fill in the form and select **Run**. To switch the condition on an existing draft, select **Update launch condition** or send a request with your new selection, then choose **Freeze workflow**.
 
 Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Workflows launch from the list by default. To add or remove a direct shortcut, open the workflow in the Dashboard, edit **Direct shortcut (optional)**, and select **Freeze workflow**. The built-in **Polish text** workflow also offers writing style and translation settings. With language conversion off, Synumi refines English and leaves other languages as written.
 
