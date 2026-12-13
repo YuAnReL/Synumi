@@ -1,4 +1,3 @@
-#launcher { border-radius: 0; }
 .launcher-header { display: flex; align-items: center; justify-content: space-between; padding: 11px 15px; border-bottom: 1px solid var(--separator); }
 .launcher-header h1 { margin: 0; font-size: 19px; font-weight: 650; }
 #launcher-close { color: var(--muted-text); background: transparent; padding: 2px 9px; font-size: 20px; }

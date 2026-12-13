@@ -314,6 +314,8 @@ async fn show(app: &AppHandle, id: u64, origin: isize, epoch: u64) -> Result<(),
         .resizable(false)
         .maximizable(false)
         .decorations(false)
+        .transparent(true)
+        .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .on_navigation(|url| app_page(url) && url.path() == "/launcher.html")
