@@ -4,7 +4,7 @@ use crate::{
     settings,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorRequest, Input, LaunchCondition, Output, Report, Run, Sample, Workflow,
+    self, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -31,6 +31,14 @@ const MAX_WORKFLOWS: usize = 32;
 const HISTORY_LIMIT: usize = 10;
 const DEFAULT_WORKFLOW_ID: &str = "78469c4e-9346-4b89-a614-76c1f5a421b7";
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LaunchCondition {
+    #[default]
+    MatchInput,
+    OpenForm,
+}
+
 #[derive(Clone)]
 pub(crate) struct SavedWorkflow {
     pub id: String,
@@ -40,6 +48,7 @@ pub(crate) struct SavedWorkflow {
     pub workflow: Workflow,
     pub shortcut: String,
     pub input_bindings: acquisition::Bindings,
+    launch_condition: LaunchCondition,
     registered: Option<Shortcut>,
 }
 
@@ -48,18 +57,23 @@ impl SavedWorkflow {
         self.id == DEFAULT_WORKFLOW_ID
     }
 
+    pub(crate) fn opens_form(&self) -> bool {
+        self.launch_condition == LaunchCondition::OpenForm
+    }
+
     fn value(&self) -> Value {
         let builtin = self.is_builtin();
         let draft = if builtin { workflow::upgrade_polish_draft(&self.workflow) } else { None };
         let draft = draft.as_ref().unwrap_or(&self.workflow);
         let scripted = if builtin { workflow::upgrade_polish_input(draft) } else { None };
         json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":scripted.as_ref().unwrap_or(draft),
-            "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,
+            "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,"launch_condition":self.launch_condition,
             "registered":self.registered.is_some(),"builtin":builtin,"input_migration":scripted.is_some()})
     }
 
     fn stored(&self) -> Value {
-        let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile});
+        let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile,
+            "launch_condition":self.launch_condition});
         if self.is_builtin() && !self.shortcut.is_empty() {
             value["shortcut_user_set"] = json!(true);
         }
@@ -87,6 +101,8 @@ struct Stored {
     profile: Option<String>,
     source: Option<String>,
     workflow: Option<Workflow>,
+    #[serde(default)]
+    launch_condition: LaunchCondition,
     #[serde(default)]
     input_bindings: acquisition::Bindings,
 }
@@ -196,7 +212,8 @@ impl Workflows {
                 _ => return Err("workflowReadFailed"),
             };
             workflow.validate()?;
-            if !acquisition::bindings_valid(&workflow, &record.input_bindings) {
+            let launch_condition = record.launch_condition;
+            if !acquisition::bindings_valid(&workflow, &record.input_bindings, false) {
                 return Err("workflowInputBindings");
             }
             saved.push(SavedWorkflow {
@@ -207,6 +224,7 @@ impl Workflows {
                 profile: record.profile,
                 source: record.source,
                 input_bindings: record.input_bindings,
+                launch_condition,
                 registered: None,
             });
         }
@@ -315,8 +333,8 @@ impl Workflows {
         self.saved.lock().unwrap().clone()
     }
 
-    pub fn current_revision(&self, item: &SavedWorkflow) -> bool {
-        self.saved(&item.id).is_ok_and(|current| current.revision == item.revision)
+    pub fn is_current(&self, item: &SavedWorkflow) -> bool {
+        self.saved(&item.id).is_ok_and(|current| std::ptr::eq(current.as_ref(), item))
     }
 
     fn saved(&self, id: &str) -> Result<Arc<SavedWorkflow>, &'static str> {
@@ -492,7 +510,7 @@ impl Workflows {
                 }
             }
             Ok(data) if run.replay_of.is_none() && run.workflow.interactive_input().is_some() => {
-                let result = workflow::submit_interactive_input(&run.workflow, &workspace, data).await;
+                let result = workflow::submit_form_input(&run.workflow, &workspace, data).await;
                 sample_diagnostic = Some(result.diagnostic());
                 match result {
                     workflow::InputOutcome::Ready { data, .. } => Ok(data),
@@ -652,41 +670,14 @@ impl Workflows {
         freeze: Freeze,
     ) -> Result<Value, &'static str> {
         freeze.workflow.validate()?;
-        if let Some(condition) = freeze.launch_condition {
-            condition.validate(&freeze.workflow)?;
-        }
+        let launch_condition = freeze.launch_condition.unwrap_or_default();
+        let needs_sources = launch_condition == LaunchCondition::MatchInput;
         let input_bindings = if freeze.workflow.scripted_input().is_some() {
-            self.entries.as_ref().map_err(|error| *error)?.resolve(&freeze.workflow, &freeze.entry_bindings)?
+            self.entries.as_ref().map_err(|error| *error)?.resolve(&freeze.workflow, &freeze.entry_bindings, false)?
         } else {
             acquisition::Bindings::new()
         };
-        if !host.dependencies_ready(&freeze.workflow) {
-            return Err("workflowDependenciesNotPrepared");
-        }
         let source = freeze.source.filter(|path| !path.trim().is_empty() && freeze.workflow.input().is_some());
-        if freeze
-            .workflow
-            .input()
-            .is_some_and(|(source, _)| source == Input::File)
-            && !source
-                .as_deref()
-                .is_some_and(|path| Path::new(path).is_absolute() && Path::new(path).is_file())
-        {
-            return Err("workflowFileSourceRequired");
-        }
-        if freeze.profile.is_some()
-            || freeze
-                .workflow
-                .nodes
-                .iter()
-                .any(|node| node.kind.model_modalities().is_some())
-        {
-            let capabilities = host.workflow_capabilities(freeze.profile.as_deref())?;
-            if freeze.workflow.nodes.iter().filter_map(|node| node.kind.model_modalities())
-                .flatten().any(|kind| !capabilities.contains(kind)) {
-                return Err("workflowModelModality");
-            }
-        }
         let (binding, shortcut) = if freeze.shortcut.trim().is_empty() {
             (None, String::new())
         } else {
@@ -720,14 +711,42 @@ impl Workflows {
             return Err("workflowShortcutUnavailable");
         }
         let old = next.get(index).and_then(|item| item.registered);
+        let previous = next.get(index).filter(|item| {
+            item.launch_condition != launch_condition && item.shortcut == shortcut
+                && item.source == source && item.profile == freeze.profile && item.input_bindings == input_bindings
+                && json!(item.workflow) == json!(freeze.workflow)
+        });
+        let write_definition = previous.is_none();
+        if write_definition {
+            if !host.dependencies_ready(&freeze.workflow) {
+                return Err("workflowDependenciesNotPrepared");
+            }
+            if needs_sources && !acquisition::bindings_valid(&freeze.workflow, &input_bindings, true) {
+                return Err("workflowInputBindings");
+            }
+            if needs_sources && freeze.workflow.input().is_some_and(|(kind, _)| kind == Input::File)
+                && !source.as_deref().is_some_and(|path| Path::new(path).is_absolute() && Path::new(path).is_file())
+            {
+                return Err("workflowFileSourceRequired");
+            }
+            let modalities = freeze.workflow.nodes.iter().filter_map(|node| node.kind.model_modalities());
+            if freeze.profile.is_some() || modalities.clone().next().is_some() {
+                let capabilities = host.workflow_capabilities(freeze.profile.as_deref())?;
+                if modalities.flatten().any(|kind| !capabilities.contains(kind)) {
+                    return Err("workflowModelModality");
+                }
+            }
+        }
+        let revision = previous.map_or_else(|| Uuid::new_v4().to_string(), |item| item.revision.clone());
         let item = Arc::new(SavedWorkflow {
             id: freeze.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-            revision: Uuid::new_v4().to_string(),
+            revision,
             shortcut,
             workflow: freeze.workflow,
             input_bindings,
             source,
             profile: freeze.profile,
+            launch_condition,
             registered: binding,
         });
         if index == next.len() {
@@ -740,18 +759,20 @@ impl Workflows {
         if bytes.len() > MAX_FILE_BYTES {
             return Err("workflowLimit");
         }
-        let directory = definition_path(&self.root, &item.id, &item.revision);
-        fs::create_dir_all(directory.parent().ok_or("workflowSaveFailed")?)
-            .map_err(|_| "workflowSaveFailed")?;
-        if workflow::bundle::write_directory(&item.workflow, &directory).is_err() {
-            let _ = fs::remove_dir_all(&directory);
-            return Err("workflowSaveFailed");
+        let directory = write_definition.then(|| definition_path(&self.root, &item.id, &item.revision));
+        if let Some(directory) = &directory {
+            fs::create_dir_all(directory.parent().ok_or("workflowSaveFailed")?)
+                .map_err(|_| "workflowSaveFailed")?;
+            if workflow::bundle::write_directory(&item.workflow, directory).is_err() {
+                let _ = fs::remove_dir_all(directory);
+                return Err("workflowSaveFailed");
+            }
         }
         let changed = old != binding;
         let new_registration = binding.filter(|_| changed);
         if let Some(binding) = new_registration {
             if app.global_shortcut().register(binding).is_err() {
-                let _ = fs::remove_dir_all(&directory);
+                if let Some(directory) = &directory { let _ = fs::remove_dir_all(directory); }
                 return Err("workflowShortcutUnavailable");
             }
         }
@@ -766,7 +787,7 @@ impl Workflows {
             if staged_case.is_some() {
                 let _ = fs::remove_file(case_path);
             }
-            let _ = fs::remove_dir_all(&directory);
+            if let Some(directory) = &directory { let _ = fs::remove_dir_all(directory); }
             return Err(error);
         }
         *self.saved.lock().unwrap() = next;
@@ -817,6 +838,7 @@ fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &
         shortcut,
         source: None,
         profile: None,
+        launch_condition: LaunchCondition::MatchInput,
         registered: None,
     })
 }

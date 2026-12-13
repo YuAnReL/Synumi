@@ -8,6 +8,7 @@
   const requirements = byId("form-requirements");
   const controls = [];
   const attachments = new Set();
+  const mediaSelections = new Map();
   let inputFields = [];
   let busy = false, typed = null, pasteImage = null;
   const action = (kind, fields = {}) => core.invoke("input_form_action", { action: { kind, ...fields } });
@@ -118,23 +119,26 @@
         }).catch(() => {});
       }
     }
+    function attach(reply) {
+      if (!reply) return;
+      mediaSelections.get(reply.replaced)?.();
+      selected(reply.name, reply.preview);
+    }
+    mediaSelections.set(modality, selected);
     if (methods.includes("file")) {
       actions.append(button("workflowInputChooseFile", () => void perform(async () => {
-        const reply = await action("file", { modality });
-        if (reply) selected(reply.name);
+        attach(await action("file", { modality }));
       })));
     }
     if (modality === "image" && methods.includes("paste")) {
       pasteImage = () => void perform(async () => {
-        const reply = await action("paste_image");
-        selected(reply.name);
+        attach(await action("paste_image"));
       });
       actions.append(button("workflowFormPasteImage", pasteImage));
     }
     if (modality === "image" && methods.includes("screenshot")) {
       actions.append(button("workflowScreenshotTake", () => void perform(async () => {
-        const result = await action("screenshot");
-        if (result) selected(result.name, result.preview);
+        attach(await action("screenshot"));
       })));
     }
     actions.append(remove);

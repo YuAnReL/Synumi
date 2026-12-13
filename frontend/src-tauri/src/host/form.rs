@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use synumi_refinement::modules::workflow::{
-    self, Data, FormMethod, InputOutcome, InputRead, Modality, MAX_SAMPLE_MEDIA,
+    self, Data, FormField, FormMethod, InputOutcome, InputRead, Modality, MAX_SAMPLE_MEDIA,
 };
 use tauri::{
     webview::NewWindowResponse, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
@@ -34,6 +34,7 @@ struct Session {
     id: u64,
     origin: isize,
     item: Arc<SavedWorkflow>,
+    fields: Vec<FormField>,
     attachments: HashMap<Modality, Arc<Attachment>>,
     busy: bool,
     _cancel_on_close: watch::Sender<()>,
@@ -118,7 +119,7 @@ fn current(host: &Host, session: &Session) -> bool {
         && host
             .workflows
             .as_ref()
-            .is_ok_and(|store| store.current_revision(&session.item))
+            .is_ok_and(|store| store.is_current(&session.item))
 }
 
 fn check<'a>(
@@ -162,12 +163,13 @@ pub(super) async fn open(
     let session = Session {
         id,
         origin,
+        fields: item.workflow.form_fields(),
         item,
         attachments: HashMap::new(),
         busy: false,
         _cancel_on_close: release,
     };
-    if !current(&host, &session) || host.review.lock().unwrap().gate.job().is_some() {
+    if session.fields.is_empty() || !current(&host, &session) || host.review.lock().unwrap().gate.job().is_some() {
         return Err(STALE);
     }
     {
@@ -274,11 +276,10 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
     let host = window.state::<Host>();
     let mut active = host.form.0.lock().unwrap();
     let session = check(&host, &mut active, id)?;
-    let (form, _) = session.item.workflow.interactive_input().ok_or(STALE)?;
     Ok(json!({
         "name": session.item.workflow.name,
         "language": window.state::<Settings>().ui_language(),
-        "fields": form.fields,
+        "fields": session.fields,
         "attachments": session.attachments.iter().map(|(modality, attachment)| (*modality, attachment.name.as_str()))
             .collect::<HashMap<_, _>>(),
     }))
@@ -363,10 +364,7 @@ fn authorize_method(
     let host = activity.app.state::<Host>();
     let mut active = host.form.0.lock().unwrap();
     let session = check(&host, &mut active, activity.id)?;
-    let (form, _) = session.item.workflow.interactive_input().ok_or(STALE)?;
-    if !form
-        .field(modality)
-        .is_some_and(|field| field.methods.contains(&method))
+    if !session.fields.iter().any(|field| field.modality == modality && field.methods.contains(&method))
     {
         return Err("workflowInputFormInvalid");
     }
@@ -397,17 +395,12 @@ async fn attach(
         }
         _ => return Err("workflowInvalidMedia"),
     };
-    let value = json!({"modality": modality, "name": name});
-    check(&host, &mut host.form.0.lock().unwrap(), activity.id)?
-        .attachments
-        .insert(
-            modality,
-            Arc::new(Attachment {
-                name,
-                data,
-                workspace,
-            }),
-        );
+    let mut active = host.form.0.lock().unwrap();
+    let attachments = &mut check(&host, &mut active, activity.id)?.attachments;
+    let replaced = attachments.keys().copied().find(|other| *other != modality && other.field() == modality.field());
+    let value = json!({"modality": modality, "name": name, "replaced": replaced});
+    attachments.retain(|other, _| other.field() != modality.field());
+    attachments.insert(modality, Arc::new(Attachment { name, data, workspace }));
     Ok(value)
 }
 
@@ -418,20 +411,20 @@ async fn submit(
 ) -> Result<Value, &'static str> {
     let app = &activity.app;
     let host = app.state::<Host>();
-    let (item, origin, attachments) = {
+    let (item, origin, attachments, allows_text) = {
         let mut active = host.form.0.lock().unwrap();
         let session = check(&host, &mut active, activity.id)?;
         (
             session.item.clone(),
             session.origin,
             session.attachments.clone(),
+            session.fields.iter().any(|field| field.modality == Modality::Text),
         )
     };
-    let (form, _) = item.workflow.interactive_input().ok_or(STALE)?;
     if text
         .as_ref()
         .is_some_and(|text| text.len() > workflow::MAX_TEXT || text.contains('\0'))
-        || (text.is_some() && form.field(Modality::Text).is_none())
+        || (text.is_some() && !allows_text)
     {
         return Err("workflowInputFormInvalid");
     }
@@ -460,7 +453,7 @@ async fn submit(
     .await
     .map_err(|_| "workflowInvalidMedia")?
     .map_err(|_| "workflowInvalidMedia")?;
-    let outcome = workflow::submit_interactive_input(&item.workflow, workspace.path(), data).await;
+    let outcome = workflow::submit_form_input(&item.workflow, workspace.path(), data).await;
     let InputOutcome::Ready { data, .. } = outcome else {
         return Ok(json!({"diagnostic": outcome.diagnostic()}));
     };

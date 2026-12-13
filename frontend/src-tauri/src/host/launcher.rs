@@ -206,15 +206,12 @@ async fn populate(
     clipboard: super::ReadSource,
     mut items: Vec<Arc<SavedWorkflow>>,
 ) -> bool {
-    items.retain(|item| item.workflow.interactive_input().is_none());
+    items.retain(|item| !item.opens_form());
     let needs_focus = items
         .iter()
         .any(|item| match item.workflow.scripted_input() {
             Some((input, _)) => input.sources.values().any(|kind| kind.is_focused()),
-            None => item
-                .workflow
-                .input()
-                .is_some_and(|(kind, _)| kind.is_focused()),
+            None => item.workflow.input().is_some_and(|(kind, _)| kind.is_focused()),
         });
     let focus = if needs_focus {
         capture_focus(app, origin, epoch).await
@@ -283,7 +280,7 @@ async fn populate(
     let mut active = host.launcher.0.lock().unwrap();
     if let Some(session) = active.as_mut().filter(|session| session.id == id) {
         for row in session.rows.iter_mut().filter(|row| {
-            row.diagnostic.is_none() && row.item.workflow.interactive_input().is_none()
+            row.diagnostic.is_none() && !row.item.opens_form()
         }) {
             row.diagnostic = Some(InputDiagnostic::Error {
                 code: InputFault::ReadFailed,
@@ -439,7 +436,7 @@ pub(super) fn launcher_state(window: WebviewWindow) -> Result<Value, &'static st
             "diagnostic": row.diagnostic,
             "copyTextToRetry": row.copy_text_to_retry(),
             "matched": row.matched.is_some(),
-            "interactive": row.item.workflow.interactive_input().is_some(),
+            "interactive": row.item.opens_form(),
         })).collect::<Vec<_>>(),
     }))
 }
@@ -503,9 +500,9 @@ fn claim(
         .rows
         .iter_mut()
         .find(|row| row.item.id == workflow_id)
-        .filter(|row| store.current_revision(&row.item))
+        .filter(|row| store.is_current(&row.item))
         .ok_or("workflowLauncherStale")?;
-    let choice = if row.item.workflow.interactive_input().is_some() {
+    let choice = if row.item.opens_form() {
         Selection::Form
     } else {
         Selection::Run(row.matched.take().ok_or("workflowInputNoMatch")?)
@@ -544,7 +541,7 @@ async fn run_selected(
     })
     .await;
     let current =
-        || origin_is_current(&app, attempt, origin, epoch) && store.current_revision(&item);
+        || origin_is_current(&app, attempt, origin, epoch) && store.is_current(&item);
     if restored != Ok(true) || !current() {
         return;
     }
@@ -610,7 +607,7 @@ pub(super) async fn run_prepared(
         return;
     };
     let current =
-        || origin_is_current(&app, attempt, origin, epoch) && store.current_revision(&item);
+        || origin_is_current(&app, attempt, origin, epoch) && store.is_current(&item);
     if !current() {
         return;
     }

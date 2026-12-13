@@ -549,6 +549,39 @@ impl Workflow {
         }
     }
 
+    pub fn required_input_modalities(&self) -> Vec<Modality> {
+        match self.input_spec() {
+            Some((InputSource::Scripted(input), _)) => input.requires.clone(),
+            Some((InputSource::Interactive(input), _)) => input.required_modalities().collect(),
+            Some((InputSource::Fixed(_), modes @ [_])) => modes.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn form_fields(&self) -> Vec<FormField> {
+        if let Some((form, _)) = self.interactive_input() {
+            return form.fields.clone();
+        }
+        let Some((_, modalities)) = self.input_spec() else { return Vec::new() };
+        let required = self.required_input_modalities();
+        modalities.iter().map(|&modality| {
+            use FormMethod::{File, Paste, Screenshot, Typing};
+            let (en, cn, tw, methods) = match modality {
+                Modality::Text => ("Text", "文本", "文字", vec![Typing, Paste]),
+                Modality::Image => ("Image", "图片", "圖片", vec![File, Paste, Screenshot]),
+                Modality::Audio => ("Audio", "音频", "音訊", vec![File]),
+                Modality::Video => ("Video", "视频", "影片", vec![File]),
+            };
+            FormField {
+                modality,
+                label: Label::Localized([("en".into(), en.into()), ("zh-CN".into(), cn.into()), ("zh-TW".into(), tw.into())].into()),
+                hint: None,
+                required: required.contains(&modality),
+                methods,
+            }
+        }).collect()
+    }
+
     pub fn input_spec(&self) -> Option<(&InputSource, &[Modality])> {
         self.nodes.iter().find_map(|node| match &node.kind {
             NodeKind::Input { source, modalities } => Some((source, modalities.as_slice())),

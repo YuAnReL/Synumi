@@ -1,6 +1,6 @@
 # Interactive Input
 
-Use graph version 6 when selecting the workflow should open a form. Each field lists its modality, label, whether it is required, and how the user can supply it. An optional hint is displayed near the field. Labels and hints can be strings or localized maps with an English fallback.
+Graph version 6 preserves workflow definitions with custom form fields. Each field lists its modality, label, whether it is required, and how the user can supply it. An optional hint is displayed near the field. Labels and hints can be strings or localized maps with an English fallback.
 
 | Modality | Methods |
 | --- | --- |
@@ -8,7 +8,7 @@ Use graph version 6 when selecting the workflow should open a form. Each field l
 | `image` | `paste`, `file`, `screenshot` |
 | `audio` or `video` | `file` |
 
-Use a unique field for each declared modality. A form can use one of image or video, which share the `vision` field. The shortcut list offers form workflows without checking the current selection or clipboard. The app validates the data when the user presses Run. Use Show, Copy, or Review for output from a form.
+Use a unique field for each declared modality. A form can use one of image or video, which share the `vision` field. Select **Always open, then enter input** in the editor to use a version 6 form. The form checks that required fields are present before enabling Run, and the host validates submitted data. Use Show, Copy, or Review for version 6 output.
 
 ```json
 {

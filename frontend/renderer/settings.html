@@ -234,13 +234,11 @@
                 </div>
                 <div class="settings-group workflow-group workflow-composer">
                   <label class="workflow-field"><span data-i18n="workflowLaunchCondition">Launch condition</span>
-                    <select id="workflow-launch-condition" aria-describedby="workflow-launch-pending">
-                      <option id="workflow-launch-suggest" value="" data-i18n="workflowLaunchSuggest">Let the Agent suggest</option>
+                    <select id="workflow-launch-condition">
                       <option value="match_input" data-i18n="workflowLaunchMatchInput">Run when input matches</option>
                       <option value="open_form" data-i18n="workflowLaunchOpenForm">Always open, then enter input</option>
                     </select>
                   </label>
-                  <p id="workflow-launch-pending" class="muted" role="status" data-i18n="workflowLaunchPending" hidden>Update the draft before freezing the new launch condition.</p>
                   <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
                   <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
                   <p id="workflow-attached-input-file" class="muted" role="status" hidden></p>

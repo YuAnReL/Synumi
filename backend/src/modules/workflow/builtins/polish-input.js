@@ -1,4 +1,6 @@
 async function run(input) {
+    const form = await input.read("$form", "text");
+    if (form.status === "ok") return { status: "ready", data: form.data };
     const failedChecks = [];
     let focused;
     try {

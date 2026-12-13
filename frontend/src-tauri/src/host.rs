@@ -835,7 +835,7 @@ async fn run_workflow_input(
         record.delivered(match result { Ok(true) => "executed", Ok(false) => "cancelled", Err(_) => "failed" });
         return result.map(|_| ());
     }
-    if action == Some(WorkflowOutput::WriteBack) && item.workflow.scripted_input().is_none()
+    if action == Some(WorkflowOutput::WriteBack) && !item.opens_form() && item.workflow.scripted_input().is_none()
         && draft.input().is_none_or(|snapshot| snapshot.copy_only)
     {
         return Err(Failure::Verify);
@@ -958,7 +958,7 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
     }
     form::close_active(app);
     let attempt = state.input_attempt.fetch_add(1, Ordering::AcqRel) + 1;
-    if workflow.workflow.interactive_input().is_some() {
+    if workflow.opens_form() {
         if state.review.lock().unwrap().gate.job().is_none() {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -968,11 +968,11 @@ fn shortcut(app: &AppHandle, workflow: Arc<SavedWorkflow>) {
         return;
     }
     let clipboard_source = ReadSource::at_shortcut();
-    if workflow.workflow.scripted_input().is_some() {
+    if workflow.workflow.scripted_input().is_some() || workflow.workflow.interactive_input().is_some() {
         if state.review.lock().unwrap().gate.job().is_none() {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                scripted_shortcut(&app, &workflow, attempt, epoch, original, clipboard_source).await;
+                matched_shortcut(&app, &workflow, attempt, epoch, original, clipboard_source).await;
             });
         }
         return;
@@ -1008,7 +1008,7 @@ fn start_review(app: &AppHandle, workflow: &SavedWorkflow, epoch: u64) -> Option
     Some(id)
 }
 
-async fn scripted_shortcut(
+async fn matched_shortcut(
     app: &AppHandle,
     item: &SavedWorkflow,
     attempt: u64,
@@ -1019,7 +1019,7 @@ async fn scripted_shortcut(
     let host = app.state::<Host>();
     let Ok(store) = &host.workflows else { return };
     let current = || host.input_attempt.load(Ordering::Acquire) == attempt
-        && desktop::focus_epoch() == epoch && desktop::foreground() == original;
+        && desktop::focus_epoch() == epoch && desktop::foreground() == original && store.is_current(item);
     if !current() {
         return;
     }
@@ -1029,7 +1029,8 @@ async fn scripted_shortcut(
         return;
     };
     let (outcome, draft) = {
-        let collect = acquisition::collect(app, original, clipboard, &item.workflow, item.input_bindings.clone(), workspace.clone());
+        let reader = acquisition::Reader::new(app, original, clipboard, workspace.clone(), None);
+        let collect = reader.candidate(item);
         tokio::pin!(collect);
         loop {
             tokio::select! {

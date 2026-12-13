@@ -30,7 +30,7 @@ pub(super) fn entry_capabilities() -> Value {
     json!(ENTRY_KINDS.map(|kind| json!({"kind": kind, "modalities": kind.modalities()})))
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
     id: String,
@@ -99,15 +99,13 @@ pub(crate) fn default_bindings(workflow: &Workflow) -> Bindings {
         .collect()
 }
 
-pub(super) fn bindings_valid(workflow: &Workflow, bindings: &Bindings) -> bool {
+pub(super) fn bindings_valid(workflow: &Workflow, bindings: &Bindings, require_all: bool) -> bool {
     workflow.scripted_input().map_or_else(
         || bindings.is_empty(),
         |(input, _)| {
-            input.sources.len() == bindings.len()
-                && input.sources.iter().all(|(alias, kind)| {
-                    bindings
-                        .get(alias)
-                        .is_some_and(|entry| entry.kind == *kind && entry.valid())
+            (!require_all || input.sources.len() == bindings.len())
+                && bindings.iter().all(|(alias, entry)| {
+                    input.sources.get(alias) == Some(&entry.kind) && entry.valid()
                 })
         },
     )
@@ -223,6 +221,7 @@ impl InputEntries {
         &self,
         workflow: &Workflow,
         ids: &BindingIds,
+        require_all: bool,
     ) -> Result<Bindings, &'static str> {
         let mut bindings = default_bindings(workflow);
         if let Some((input, _)) = workflow.scripted_input() {
@@ -236,7 +235,7 @@ impl InputEntries {
                 bindings.insert(alias.clone(), entry.clone());
             }
         }
-        if !bindings_valid(workflow, &bindings) {
+        if !bindings_valid(workflow, &bindings, require_all) {
             return Err("workflowInputBindings");
         }
         Ok(bindings)
@@ -394,6 +393,9 @@ impl Reader {
         if item.workflow.scripted_input().is_some() {
             return self.scripted(&item.workflow, item.input_bindings.clone()).await;
         }
+        if item.workflow.input().is_none() {
+            return (workflow::submit_form_input(&item.workflow, self.workspace.path(), Data::default()).await, None);
+        }
         match self.legacy(item).await {
             Ok((_, InputRead::Found(data), snapshot)) => {
                 let draft = self.draft(&data, snapshot);
@@ -414,6 +416,7 @@ impl Reader {
             Err(error) => (InputOutcome::Error(error), None),
         }
     }
+
 
     async fn legacy(&self, item: &SavedWorkflow) -> Result<(Input, InputRead, Option<Snapshot>), InputFault> {
         let (kind, modalities) = item.workflow.input().ok_or(InputFault::InvalidRead)?;
@@ -614,7 +617,7 @@ impl InputEntries {
     ) -> Result<Value, &'static str> {
         probe.workflow.validate()?;
         let revision = super::authoring::draft_revision(Some(&probe.workflow), None);
-        let bindings = match self.resolve(&probe.workflow, &probe.entry_bindings) {
+        let bindings = match self.resolve(&probe.workflow, &probe.entry_bindings, true) {
             Ok(bindings) => bindings,
             Err(_) => {
                 let result = InputDiagnostic::Error { code: InputFault::BindingMissing };
@@ -815,16 +818,17 @@ mod tests {
         workflow["nodes"][0]["sources"] = json!({"file":"file"});
         let workflow: Workflow = serde_json::from_value(workflow).unwrap();
         let ids = BindingIds::from([("file".into(), old.id.clone())]);
-        let frozen = entries.resolve(&workflow, &ids).unwrap();
+        let frozen = entries.resolve(&workflow, &ids, true).unwrap();
         let file = entries.save(make_edit(Some(old.id), &second)).unwrap();
         let current = InputEntries::load(&home)
             .unwrap()
-            .resolve(&workflow, &ids)
+            .resolve(&workflow, &ids, true)
             .unwrap();
         assert_eq!(frozen["file"].path.as_deref(), first.to_str());
         assert_eq!(current["file"].path, file.path);
         assert_ne!(frozen["file"].revision, current["file"].revision);
-        assert!(entries.resolve(&workflow, &BindingIds::new()).is_err());
+        assert!(entries.resolve(&workflow, &BindingIds::new(), true).is_err());
+        assert!(entries.resolve(&workflow, &BindingIds::new(), false).unwrap().is_empty());
         fs::remove_dir_all(home).unwrap();
     }
 }

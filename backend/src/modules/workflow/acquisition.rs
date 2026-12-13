@@ -15,6 +15,7 @@ use std::{
 use tokio::sync::Mutex;
 
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+const FORM_ALIAS: &str = "$form";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,7 +105,7 @@ impl InputMismatch {
                 check
                     .source
                     .as_ref()
-                    .is_none_or(|alias| input.sources.contains_key(alias))
+                    .is_none_or(|alias| alias == FORM_ALIAS || input.sources.contains_key(alias))
                     && check.modality.is_none_or(|kind| allowed.contains(&kind))
                     && valid_text(&check.condition, 240)
                     && valid_text(&check.reason, 512)
@@ -153,16 +154,23 @@ pub fn validate_acquired_input(
     workspace: &Path,
     data: &Data,
 ) -> Result<Option<InputMismatch>, InputFault> {
+    if workflow.scripted_input().is_none() && workflow.interactive_input().is_none() {
+        return data.validate().then_some(None).ok_or(InputFault::InvalidResult);
+    }
+    validate_selected_input(workflow, workspace, data)
+}
+
+fn validate_selected_input(
+    workflow: &Workflow,
+    workspace: &Path,
+    data: &Data,
+) -> Result<Option<InputMismatch>, InputFault> {
     if !data.validate() {
         return Err(InputFault::InvalidResult);
     }
-    let (required, allowed) = match workflow.input_spec() {
-        Some((InputSource::Scripted(input), allowed)) => (input.requires.clone(), allowed),
-        Some((InputSource::Interactive(input), allowed)) => (input.required_modalities().collect(), allowed),
-        _ => return Ok(None),
-    };
+    let (_, allowed) = workflow.input_spec().ok_or(InputFault::InvalidResult)?;
     let present = input_data_modalities(workspace, data)?;
-    let missing_modalities: Vec<_> = required.into_iter()
+    let missing_modalities: Vec<_> = workflow.required_input_modalities().into_iter()
         .filter(|kind| !present.contains(kind))
         .collect();
     if !missing_modalities.is_empty() || present.is_empty() {
@@ -220,10 +228,31 @@ pub fn input_data_modalities(workspace: &Path, data: &Data) -> Result<Vec<Modali
 
 type Reads = HashMap<(String, Modality), Result<InputRead, InputFault>>;
 
+struct InputContext {
+    last_copy_age_ms: Option<u64>,
+    form: Option<Arc<FormInput>>,
+}
+
+struct FormInput {
+    data: Data,
+    present: Vec<Modality>,
+}
+
+impl FormInput {
+    fn read(&self, modality: Modality) -> InputRead {
+        if !self.present.contains(&modality) {
+            return InputRead::Unavailable(InputMiss::Empty);
+        }
+        let mut data = Data::default();
+        data.assign(modality.field(), &self.data);
+        InputRead::Found(data)
+    }
+}
+
 // Keep source identity and native error identity private to this invocation.
 // The script receives the objects but cannot assign provenance to a new one.
 const BIND_INPUT: &str = r#"
-    (nativeRead, lastCopyAgeMs) => {
+    (nativeRead, lastCopyAgeMs, hasFormInput) => {
         const origins = new WeakMap();
         const errors = new WeakMap();
         const setOrigin = origins.set.bind(origins);
@@ -231,10 +260,11 @@ const BIND_INPUT: &str = r#"
         const ErrorType = Error;
         const api = Object.freeze({
             lastCopyAgeMs,
+            hasFormInput,
             async read(...arguments_) {
                 const result = await nativeRead(...arguments_);
                 if (result.status === "ok") {
-                    setOrigin(result.data, arguments_[0]);
+                    setOrigin(result.data, result.source);
                 } else if (result.status === "error") {
                     const error = new ErrorType(result.reason);
                     error.code = result.code;
@@ -261,49 +291,41 @@ where
     let Some((input, allowed)) = workflow.scripted_input() else {
         return InputOutcome::Error(InputFault::InvalidResult);
     };
-    evaluate(workflow, workspace, input, allowed, last_copy_age_ms, read).await
+    evaluate(workflow, workspace, input, allowed, InputContext { last_copy_age_ms, form: None }, read).await
 }
 
-pub async fn submit_interactive_input(workflow: &Workflow, workspace: &Path, data: Data) -> InputOutcome {
-    let Some((form, allowed)) = workflow.interactive_input() else {
-        return InputOutcome::Error(InputFault::InvalidResult);
-    };
-    match validate_acquired_input(workflow, workspace, &data) {
+pub async fn submit_form_input(workflow: &Workflow, workspace: &Path, data: Data) -> InputOutcome {
+    match validate_selected_input(workflow, workspace, &data) {
         Ok(Some(details)) => return InputOutcome::NoMatch(details),
         Err(fault) => return InputOutcome::Error(fault),
         Ok(None) => {}
     }
-    let Some(script) = form.script.clone() else {
-        return InputOutcome::Ready { data, original_source: None };
+    let legacy;
+    let (input, allowed) = match workflow.input_spec() {
+        Some((InputSource::Scripted(input), allowed)) => (input, allowed),
+        Some((InputSource::Interactive(form @ super::InteractiveInput { script: Some(script), .. }), allowed)) => {
+            legacy = ScriptedInput {
+                script: script.clone(),
+                sources: [("provided".into(), Input::File)].into(),
+                requires: form.required_modalities().collect(),
+            };
+            (&legacy, allowed)
+        }
+        _ => return InputOutcome::Ready { data, original_source: None },
     };
     let present = match input_data_modalities(workspace, &data) {
-        Ok(present) => Arc::new(present),
+        Ok(present) => present,
         Err(fault) => return InputOutcome::Error(fault),
     };
-    let submitted = ScriptedInput {
-        script,
-        sources: [("provided".into(), Input::File)].into(),
-        requires: form.required_modalities().collect(),
-    };
-    let data = Arc::new(data);
-    evaluate(workflow, workspace, &submitted, allowed, None, move |_, _, modality| {
-        let data = data.clone();
-        let present = present.contains(&modality);
-        async move {
-            Ok(if present {
-                let mut field = Data::default();
-                field.assign(modality.field(), &data);
-                InputRead::Found(field)
-            } else {
-                InputRead::Unavailable(InputMiss::Empty)
-            })
-        }
+    let context = InputContext { last_copy_age_ms: None, form: Some(Arc::new(FormInput { data, present })) };
+    evaluate(workflow, workspace, input, allowed, context, |_, _, _| async {
+        Err(InputFault::InvalidRead)
     }).await
 }
 
 async fn evaluate<F, ReadFuture>(
     workflow: &Workflow, workspace: &Path, input: &ScriptedInput, allowed: &[Modality],
-    last_copy_age_ms: Option<u64>, read: F,
+    context: InputContext, read: F,
 ) -> InputOutcome
 where
     F: Fn(String, Input, Modality) -> ReadFuture + Clone + Send + Sync + 'static,
@@ -313,12 +335,13 @@ where
         return InputOutcome::Error(InputFault::InvalidResult);
     };
     let cache = Arc::new(Mutex::new(Reads::new()));
+    let has_form_input = context.form.is_some();
     let reply = run(
         script,
         input.clone(),
         allowed.to_vec(),
         json!(workflow.parameter_values()),
-        last_copy_age_ms,
+        context,
         cache.clone(),
         read,
     )
@@ -330,8 +353,9 @@ where
     match result {
         ScriptResult::Ready { data } => match validate_acquired_input(workflow, workspace, &data) {
             Ok(None) => {
-                let original_source = if let Some(alias) =
-                    origin.filter(|alias| input.sources.get(alias).is_some_and(|kind| kind.is_focused()))
+                let original_source = if let Some(alias) = origin.filter(|alias| {
+                    !has_form_input && input.sources.get(alias).is_some_and(|kind| kind.is_focused())
+                })
                 {
                     matches!(cache.lock().await.get(&(alias.clone(), Modality::Text)), Some(Ok(InputRead::Found(original))) if original == &data)
                         .then_some(alias)
@@ -358,7 +382,7 @@ async fn run<F, ReadFuture>(
     input: ScriptedInput,
     allowed: Vec<Modality>,
     parameters: Value,
-    last_copy_age_ms: Option<u64>,
+    sources: InputContext,
     cache: Arc<Mutex<Reads>>,
     read: F,
 ) -> Result<(ScriptResult, Option<String>), InputFault>
@@ -380,13 +404,14 @@ where
         let script_error = |_| InputFault::ScriptFailed;
         let result_error = |_| InputFault::InvalidResult;
         let bind: Function = ctx.eval(BIND_INPUT).map_err(script_error)?;
-        let bridge = bind_reader(&ctx, input, allowed, cache, read).map_err(script_error)?;
-        let copy_age = last_copy_age_ms.map_or_else(
+        let has_form_input = sources.form.is_some();
+        let bridge = bind_reader(&ctx, input, allowed, sources.form, cache, read).map_err(script_error)?;
+        let copy_age = sources.last_copy_age_ms.map_or_else(
             || rquickjs::Value::new_null(ctx.clone()),
             |age| rquickjs::Value::new_float(ctx.clone(), age as f64),
         );
         let bindings: rquickjs::Object = bind
-            .call((bridge, copy_age))
+            .call((bridge, copy_age, has_form_input))
             .map_err(script_error)?;
         let api: rquickjs::Object = bindings.get("api").map_err(script_error)?;
         let source_of: Function = bindings.get("sourceOf").map_err(script_error)?;
@@ -436,6 +461,7 @@ fn bind_reader<'js, F, ReadFuture>(
     ctx: &Ctx<'js>,
     input: ScriptedInput,
     allowed: Vec<Modality>,
+    form: Option<Arc<FormInput>>,
     cache: Arc<Mutex<Reads>>,
     read: F,
 ) -> rquickjs::Result<Function<'js>>
@@ -452,27 +478,36 @@ where
             let allowed = allowed.clone();
             let read = read.clone();
             let cache = cache.clone();
+            let form = form.clone();
             let js = ctx.clone();
             Promise::wrap_future(&ctx, async move {
+                let kind = if alias == FORM_ALIAS { Some(Input::File) } else { sources.get(&alias).copied() };
+                let source = if form.is_some() { FORM_ALIAS.into() } else { alias.clone() };
                 let result = if let Some((kind, modality)) =
-                    sources.get(&alias).copied().and_then(|kind| {
+                    kind.and_then(|kind| {
                         read_modality(kind, &allowed, modality.as_deref())
                             .map(|modality| (kind, modality))
                     }) {
-                    let mut cache = cache.lock().await;
-                    let key = (alias.clone(), modality);
-                    if let Some(result) = cache.get(&key) {
-                        result.clone()
+                    if let Some(form) = form {
+                        Ok(form.read(modality))
+                    } else if alias == FORM_ALIAS {
+                        Ok(InputRead::Unavailable(InputMiss::Empty))
                     } else {
-                        let result = read(alias, kind, modality).await;
-                        cache.insert(key, result.clone());
-                        result
+                        let mut cache = cache.lock().await;
+                        let key = (alias.clone(), modality);
+                        if let Some(result) = cache.get(&key) {
+                            result.clone()
+                        } else {
+                            let result = read(alias, kind, modality).await;
+                            cache.insert(key, result.clone());
+                            result
+                        }
                     }
                 } else {
                     Err(InputFault::InvalidRead)
                 };
                 let value = match result {
-                    Ok(InputRead::Found(data)) => json!({"status":"ok","data":data}),
+                    Ok(InputRead::Found(data)) => json!({"status":"ok","data":data,"source":source}),
                     Ok(InputRead::Unavailable(code)) => {
                         json!({"status":"unavailable","code":code,"reason":code.reason()})
                     }

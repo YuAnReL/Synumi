@@ -114,7 +114,7 @@ fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
 async fn interactive_submission_checks_required_fields_and_only_reads_submitted_data() {
     let mut workflow: Workflow = serde_json::from_value(interactive_workflow()).unwrap();
     let workspace = Workspace::new();
-    let submit = |data| submit_interactive_input(&workflow, &workspace.0, data);
+    let submit = |data| submit_form_input(&workflow, &workspace.0, data);
     assert!(matches!(submit(Data::default()).await,
         InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Text]));
     assert!(matches!(submit(Data::text("unmatched".into())).await,
@@ -126,7 +126,69 @@ async fn interactive_submission_checks_required_fields_and_only_reads_submitted_
         InputOutcome::Ready { data, original_source: None } if data == input));
 
     workflow.scripts.insert("scripts/check.js".into(), "async function run(input) { await input.read('clipboard', 'text'); }".into());
-    assert!(matches!(submit_interactive_input(&workflow, &workspace.0, input).await, InputOutcome::Error(InputFault::InvalidRead)));
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, input).await, InputOutcome::Error(InputFault::InvalidRead)));
+}
+
+#[tokio::test]
+async fn form_supplies_all_required_modalities_to_the_existing_input_script() {
+    let mut definition = scripted_workflow();
+    definition["nodes"][0]["modalities"] = json!(["text", "image", "audio"]);
+    definition["nodes"][0]["requires"] = json!(["text", "audio", "image"]);
+    definition["nodes"][0]["sources"] = json!({"selection":"selected_text","photo":"clipboard","recording":"file"});
+    definition["scripts"]["scripts/input.js"] = json!(r#"
+        async function run(input) {
+            if (input.hasFormInput && (input.lastCopyAgeMs !== null || (await input.read("selection")).source !== "$form"))
+                throw Error("A form run must use its own source");
+            const note = await input.read(input.hasFormInput ? "$form" : "selection", "text");
+            const image = await input.read(input.hasFormInput ? "$form" : "photo", "image");
+            const audio = await input.read(input.hasFormInput ? "$form" : "recording", "audio");
+            if (!note.data.text.startsWith("task")) return { status: "no_match", missingModalities: [],
+                failedChecks: [{ modality: "text", condition: "Starts with task", reason: "Prefix missing" }] };
+            return { status: "ready", data: { ...note.data, ...image.data, ...audio.data } };
+        }
+    "#);
+    let workflow: Workflow = serde_json::from_value(definition).unwrap();
+    workflow.validate().unwrap();
+    let fields = workflow.form_fields();
+    assert_eq!(fields.iter().map(|field| field.modality).collect::<Vec<_>>(),
+        [Modality::Text, Modality::Image, Modality::Audio]);
+    assert!(fields.iter().all(|field| field.required));
+
+    let workspace = Workspace::new();
+    let InputRead::Found(mut input) = acquire_bytes(&workspace.0, b"\x89PNG\r\n\x1a\n".to_vec(), Modality::Image).unwrap()
+        else { panic!("expected image") };
+    input.text = Some("task: review".into());
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, input.clone()).await,
+        InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Audio]));
+    let InputRead::Found(audio) = acquire_bytes(&workspace.0, b"RIFF\x00\x00\x00\x00WAVE".to_vec(), Modality::Audio).unwrap()
+        else { panic!("expected audio") };
+    input.audio = audio.audio;
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, input.clone()).await,
+        InputOutcome::Ready { data, original_source: None } if data == input));
+
+    input.text = Some("an invalid note".into());
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, input.clone()).await,
+        InputOutcome::NoMatch(ref miss) if miss.failed_checks[0].condition == "Starts with task"));
+    let acquisition = acquire_input(&workflow, &workspace.0, Some(1), move |_, _, modality| {
+        let mut data = Data::default();
+        data.assign(modality.field(), &input);
+        async move { Ok(InputRead::Found(data)) }
+    });
+    assert!(matches!(acquisition.await,
+        InputOutcome::NoMatch(ref miss) if miss.failed_checks[0].condition == "Starts with task"));
+}
+
+#[tokio::test]
+async fn the_builtin_form_source_provides_data_without_focused_provenance() {
+    let workflow = default_polish(&json!({}));
+    let workspace = Workspace::new();
+    let input = Data::text("Synthetic note".into());
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, input.clone()).await,
+        InputOutcome::Ready { data, original_source: None } if data == input));
+    assert!(matches!(acquire_input(&workflow, &workspace.0, None, move |_, _, _| {
+        let data = input.clone();
+        async move { Ok(InputRead::Found(data)) }
+    }).await, InputOutcome::Ready { original_source: Some(alias), .. } if alias == "focused"));
 }
 
 #[test]

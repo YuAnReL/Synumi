@@ -1453,17 +1453,11 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
 });
 
-test("the editor applies the selected launch condition before freezing and restores it on reopen", async () => {
-  const formInput = { id: "input", type: "input", mode: "interactive", modalities: ["text"],
-    fields: [{ label: "Notes", modality: "text", required: true, methods: ["typing"] }] };
-  const form = { version: 6, name: "Notes", nodes: [formInput], routes: [], wires: [] };
-  const matching = { ...form, version: 3, nodes: [{ id: "input", type: "input", source: "clipboard", modalities: ["text"] }] };
-  let canUpdate = false;
-  const { byId, requests, settle } = await openBuiltInPolish(null, (action, value) => {
-    if (action !== "workflow_generate") return;
-    if (value.request.launch_condition === "open_form") return { draft: form };
-    if (canUpdate) return { draft: matching };
-    return { message: "Which source should I use?" };
+test("the editor freezes a launch setting independently of the generated graph", async () => {
+  const graph = { version: 5, name: "Notes", nodes: [{ id: "input", type: "input", modalities: ["text"],
+    script: "scripts/read.js", sources: { fixed: "file" }, requires: ["text"] }], routes: [], wires: [] };
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_generate") return { draft: graph };
   });
   const choose = byId("workflow-launch-condition");
   const select = (value) => { choose.value = value; choose.dispatchEvent(new Event("change")); };
@@ -1473,29 +1467,23 @@ test("the editor applies the selected launch condition before freezing and resto
   assert.equal(choose.value, "match_input");
   await click("workflow-back");
   await click("workflow-new");
-  assert.equal(choose.value, "");
+  assert.equal(choose.value, "match_input");
   select("open_form");
   byId("workflow-request").value = "Format my notes.";
   await click("workflow-generate");
-  assert.equal(latest("generate").request.launch_condition, "open_form");
+  assert.ok(!Object.hasOwn(latest("generate").request, "launch_condition"));
   assert.equal(byId("workflow-freeze").disabled, false);
   await click("workflow-freeze");
   assert.equal(latest("freeze").launch_condition, "open_form");
-  assert.equal(latest("freeze").workflow.nodes[0].mode, "interactive");
+  assert.deepEqual(latest("freeze").workflow, graph);
 
   select("match_input");
-  assert.equal(byId("workflow-generate").textContent, "Update launch condition");
-  assert.equal(byId("workflow-freeze").disabled, true);
-  await click("workflow-generate");
-  assert.equal(latest("generate").request.launch_condition, "match_input");
-  assert.equal(byId("workflow-freeze").disabled, true);
-  canUpdate = true;
-  byId("workflow-request").value = "Read from the clipboard.";
-  await click("workflow-generate");
+  assert.equal(byId("workflow-generate").disabled, true);
   assert.equal(byId("workflow-freeze").disabled, false);
   await click("workflow-freeze");
   assert.equal(latest("freeze").launch_condition, "match_input");
-  assert.equal(latest("freeze").workflow.nodes[0].source, "clipboard");
+  assert.deepEqual(latest("freeze").workflow, graph);
+  assert.equal(requests.filter(({ action }) => action === "workflow_generate").length, 1);
   await click("workflow-back");
   byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
   await settle();

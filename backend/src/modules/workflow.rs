@@ -15,7 +15,7 @@ mod tests;
 mod workspace;
 
 pub use acquisition::{
-    acquire_input, input_data_modalities, submit_interactive_input, validate_acquired_input, FailedCheck, InputDiagnostic, InputFault, InputMismatch,
+    acquire_input, input_data_modalities, submit_form_input, validate_acquired_input, FailedCheck, InputDiagnostic, InputFault, InputMismatch,
     InputMiss, InputOutcome, InputRead,
 };
 pub use definition::*;

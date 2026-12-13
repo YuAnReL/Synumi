@@ -836,7 +836,6 @@ mod tests {
         let request = AuthorRequest {
             instruction: "Debug".into(), turn: 4, draft: None, input_modalities: vec![], input_source: None,
             recent: vec![AuthorTurn { id: 3, user: "Use the sample".into(), assistant: None }],
-            launch_condition: None,
         };
         let reply = author(&Client::new().unwrap(), &settings, Some("loopback-test"), &request, &[],
             &Requirements::new(), &json!({"state":{"revision":1},"last_result":{"id":"existing-report"}}))

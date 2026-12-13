@@ -27,7 +27,7 @@
   let dependenciesReady = true, dependencyError = "", dependencyReport = null;
   let entries = [], bindings = new Map(), bindingControls = [];
   let entryCategory = "text", entryMethods = [];
-  let entryPath = null, savedRevision = null, latestInput = null;
+  let entryPath = null, savedRevision = null, savedLaunchCondition = null, latestInput = null;
   const graph = ui("graph");
 
   function elem(tag, title) {
@@ -94,14 +94,7 @@
       if (session && id === workflowId) open.setAttribute("aria-current", "true");
       else open.removeAttribute("aria-current");
     }
-    const launchChange = Boolean(draft && pendingLaunchCondition());
-    const hasRequest = Boolean(ui("request").value.trim());
-    const sendLabel = launchChange && !hasRequest ? "workflowLaunchUpdate" : "workflowAgentSend";
-    ui("generate").dataset.i18n = sendLabel;
-    ui("generate").textContent = say(sendLabel);
-    ui("generate").disabled = busy || invalidParameters || !(hasRequest || launchChange);
-    ui("launch-suggest").hidden = ui("launch-suggest").disabled = Boolean(draft);
-    ui("launch-pending").hidden = !launchChange;
+    ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
     ui("attach-input-file").disabled = busy;
     ui("remove-input-file").disabled = busy;
     ui("remove-input-file").hidden = !attachedInputFile;
@@ -114,10 +107,13 @@
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
     ui("test-save").disabled = busy || !caseDirty;
-    ui("freeze").disabled = busy || invalidParameters || unbound || !draft || !dependenciesReady || launchChange;
+    const needsSources = ui("launch-condition").value === "match_input";
+    const changedLaunchCondition = id && ui("launch-condition").value !== savedLaunchCondition;
+    ui("freeze").disabled = busy || invalidParameters || !draft ||
+      (!changedLaunchCondition && (!dependenciesReady || (needsSources && unbound)));
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || launchChange || !(hasTestInput() || checked("input").join() === "text" ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -182,14 +178,6 @@
   function interactiveInput() {
     return draft?.nodes.find((node) => node.type === "input" && node.mode === "interactive");
   }
-  function draftLaunchCondition() {
-    if (!draft) return "";
-    return interactiveInput() ? "open_form" : "match_input";
-  }
-  function pendingLaunchCondition() {
-    const selected = ui("launch-condition").value;
-    return selected && selected !== draftLaunchCondition() ? selected : null;
-  }
   function managedInput() {
     return scriptedInput() || interactiveInput();
   }
@@ -216,7 +204,8 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     draft = saved?.workflow ?? imported;
-    ui("launch-condition").value = draftLaunchCondition();
+    ui("launch-condition").value = saved?.launch_condition ?? "match_input";
+    savedLaunchCondition = saved ? ui("launch-condition").value : null;
     parameterInputs = [];
     bindingControls = [];
     attachedInputFile = null;
@@ -1179,11 +1168,7 @@
       void call("agent_cancel", { session, request_id: activeAgent.id }).catch(() => {});
     }
   });
-  ui("generate").addEventListener("click", () => void perform(() => {
-    const launchCondition = pendingLaunchCondition();
-    const request = ui("request").value.trim();
-    if (request || (draft && launchCondition)) return submitAgent(request, launchCondition);
-  }));
+  ui("generate").addEventListener("click", () => void perform(() => submitAgent(ui("request").value.trim())));
   ui("attach-input-file").addEventListener("click", () => void perform(async () => {
     const currentSession = session;
     const path = await call("input_entry_choose_file");
@@ -1193,15 +1178,14 @@
     attachedInputFile = null;
     update();
   });
-  async function submitAgent(request, launchCondition = null) {
-    const instruction = request || say("workflowLaunchChangeRequest").replace("{condition}",
-      say(launchCondition === "open_form" ? "workflowLaunchOpenForm" : "workflowLaunchMatchInput"));
+  async function submitAgent(request) {
+    if (!request) return;
     leaveReport();
     const currentSession = session;
     const recent = turns.slice(-4);
-    const turn = { id: turns.length + 1, user: instruction, assistant: null };
+    const turn = { id: turns.length + 1, user: request, assistant: null };
     turns.push(turn);
-    message("user", instruction);
+    message("user", request);
     const operation = { id: crypto.randomUUID(), progress: message("agent", say("workflowGenerating")),
       cancelled: false, started: false };
     activeAgent = operation;
@@ -1212,12 +1196,10 @@
       await saveTestCase();
       if (session !== currentSession || operation.cancelled) throw "workflowAgentCancelled";
       operation.started = true;
-      const useLegacyInput = launchCondition !== "open_form" && !managedInput();
       const result = await call("generate", {
-        request: { instruction, turn: turn.id, recent, draft,
-          input_modalities: draft && useLegacyInput ? checked("input") : [],
-          input_source: manualSource && useLegacyInput ? ui("source-type").value : null,
-          launch_condition: launchCondition },
+        request: { instruction: request, turn: turn.id, recent, draft,
+          input_modalities: draft && !managedInput() ? checked("input") : [],
+          input_source: manualSource && !managedInput() ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
@@ -1242,7 +1224,6 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
-        ui("launch-condition").value = launchCondition || draftLaunchCondition();
         if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;
@@ -1289,7 +1270,6 @@
     status(dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared", !dependenciesReady);
   }));
   ui("debug").addEventListener("click", () => void perform(async () => {
-    if (pendingLaunchCondition()) return;
     await saveTestCase();
     const source = !hasTestInput() && !managedInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
     if (!hasTestInput() && !source) {
@@ -1307,7 +1287,7 @@
     showTrial(record);
   }));
   ui("freeze").addEventListener("click", () => void perform(async () => {
-    if (!draft || pendingLaunchCondition()) return;
+    if (!draft) return;
     await saveTestCase();
     const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
       profile: ui("profile").value || null, source: managedInput() ? null : ui("source").value.trim() || null,
@@ -1316,6 +1296,7 @@
     id = saved.id;
     builtin = saved.builtin;
     savedRevision = saved.revision ?? null;
+    savedLaunchCondition = saved.launch_condition;
     ui("shortcut").value = saved.shortcut;
     draw();
     await loadHistory(); await loadList();

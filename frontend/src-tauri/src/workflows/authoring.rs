@@ -190,7 +190,6 @@ impl Workflows {
             instruction: "Review this completed first test. Propose the intended expected result with set_expectation if the workflow requirements establish one. Treat the observed result as evidence, including missing items or errors.".into(),
             turn: 1, recent: Vec::new(), draft: Some(draft), input_modalities: Vec::new(),
             input_source: None,
-            launch_condition: None,
         };
         let mut test_case = case.snapshot();
         test_case["text"] = json!(case.sample.text.as_deref().map(|text| clipped(text, 4096)));
