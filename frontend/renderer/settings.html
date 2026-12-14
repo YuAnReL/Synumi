@@ -233,12 +233,6 @@
                   </div>
                 </div>
                 <div class="settings-group workflow-group workflow-composer">
-                  <label class="workflow-field"><span data-i18n="workflowLaunchCondition">Launch condition</span>
-                    <select id="workflow-launch-condition">
-                      <option value="match_input" data-i18n="workflowLaunchMatchInput">Run when input matches</option>
-                      <option value="open_form" data-i18n="workflowLaunchOpenForm">Always open, then enter input</option>
-                    </select>
-                  </label>
                   <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
                   <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
                   <p id="workflow-attached-input-file" class="muted" role="status" hidden></p>
@@ -251,6 +245,14 @@
                 </div>
               </div>
               <aside id="workflow-tools" aria-label="Configuration and tests" data-i18n-aria-label="workflowDashboardTools">
+                <div class="settings-group workflow-group">
+                  <label class="workflow-field"><span data-i18n="workflowLaunchCondition">Launch condition</span>
+                    <select id="workflow-launch-condition">
+                      <option value="match_input" data-i18n="workflowLaunchMatchInput">Run when input matches</option>
+                      <option value="open_form" data-i18n="workflowLaunchOpenForm">Always open, then enter input</option>
+                    </select>
+                  </label>
+                </div>
                 <section id="workflow-parameters" class="settings-group workflow-group" hidden>
                   <h3 data-i18n="workflowParameters">Workflow parameters</h3>
                   <p id="workflow-parameters-empty" class="muted" data-i18n="workflowParametersEmpty">Ask the Agent to add settings you can adjust here.</p>

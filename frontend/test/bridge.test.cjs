@@ -1454,6 +1454,10 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
 });
 
 test("the editor freezes a launch setting independently of the generated graph", async () => {
+  const html = rendererSource("settings.html");
+  const tools = html.match(/<aside id="workflow-tools"[^>]*>([\s\S]*?)<\/aside>/)?.[1];
+  assert.match(tools, /id="workflow-launch-condition"[\s\S]*id="workflow-parameters"/);
+  assert.equal([...html.matchAll(/id="workflow-launch-condition"/g)].length, 1);
   const graph = { version: 5, name: "Notes", nodes: [{ id: "input", type: "input", modalities: ["text"],
     script: "scripts/read.js", sources: { fixed: "file" }, requires: ["text"] }], routes: [], wires: [] };
   const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
