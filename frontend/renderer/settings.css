@@ -198,6 +198,7 @@ input::placeholder { color: var(--muted-text); }
   scrollbar-width: thin;
 }
 .workflow-stage:has(.workflow-dialogue:empty) { grid-template-rows: minmax(272px, 1fr) auto; }
+.workflow-stage:has(.workflow-composer[hidden]) { grid-template-rows: minmax(272px, 1fr); }
 .workflow-stage > .workflow-group { margin: 0; }
 .workflow-dialogue { overflow: auto; padding: 0 4px; list-style: none; scrollbar-width: thin; }
 .workflow-dialogue:empty { display: none; }

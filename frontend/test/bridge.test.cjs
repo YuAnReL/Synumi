@@ -1070,11 +1070,14 @@ function pressShortcut(button, key, options = {}) {
   return event.defaultPrevented;
 }
 
+function polishFixture() {
+  return JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../backend/src/modules/workflow/builtins/polish.json"), "utf8"));
+}
+
 async function openBuiltInPolish(custom, workflowAction, shortcut = "") {
   const fixture = settingsFixture({ workflowAction, workflow: {
-    id: "78469c4e-9346-4b89-a614-76c1f5a421b7", builtin: !custom, registered: Boolean(shortcut), shortcut,
-    workflow: custom ?? JSON.parse(fs.readFileSync(path.resolve(__dirname,
-      "../../backend/src/modules/workflow/builtins/polish.json"), "utf8")),
+    id: custom ? "ebaddf7b-30e2-40f3-9354-0621c694cdec" : "78469c4e-9346-4b89-a614-76c1f5a421b7",
+    builtin: !custom, registered: Boolean(shortcut), shortcut, workflow: custom ?? polishFixture(),
   } });
   const { byId, workflowsTab, settle } = fixture;
   await settle();
@@ -1120,6 +1123,13 @@ test("the built-in workflow saves its values through the generic parameters pane
   assert.equal(byId("workflow-shortcut").value, "");
   assert.doesNotMatch(byId("workflow-status").textContent, /unavailable/);
   assert.equal(byId("workflow-parameters").hidden, false);
+  assert.equal(byId("workflow-composer").hidden, true);
+  assert.equal(byId("workflow-request").disabled, true);
+  assert.equal(byId("workflow-launch-condition").disabled, false);
+  byId("workflow-request").value = "Change the built-in graph";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  assert.ok(requests.every(({ action }) => action !== "workflow_generate"));
   const controls = byId("workflow-parameter-fields").children.map((row) => row.children[1]);
   const param = (name) => controls.find((control) => control.id === "workflow-param-" + name);
   const style = param("style");
@@ -1155,6 +1165,8 @@ test("custom polish style requires a description and keeps it when switching to 
   const [caption, input, error] = row.children;
   const freeze = byId("workflow-freeze");
   const debug = byId("workflow-debug");
+  byId("workflow-sample").value = "Synthetic draft";
+  byId("workflow-sample").dispatchEvent(new Event("input"));
   assert.match(caption.textContent, /Style description/);
   assert.equal(input.tagName, "TEXTAREA");
   assert.equal(row.hidden, true);
@@ -1424,11 +1436,10 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   const file = { id: "reference-file", revision: "saved", name: "reference.png", kind: "file" };
   const focused = { id: "focused_text", revision: "builtin", name: "Focused text", kind: "focused_text" };
   const referencePath = "C:\\Pictures\\reference.png";
-  const draft = JSON.parse(fs.readFileSync(path.resolve(__dirname,
-    "../../backend/src/modules/workflow/builtins/polish.json"), "utf8"));
+  const draft = polishFixture();
   draft.nodes[0].sources = { focused: "focused_text", reference: "file" };
   let bound = false;
-  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+  const { byId, requests, settle } = await openBuiltInPolish(polishFixture(), (action) => {
     if (action === "workflow_input_entry_choose_file") return referencePath;
     if (action === "workflow_input_entries" && bound) return [focused, file];
     if (action === "workflow_generate") {
@@ -1472,6 +1483,7 @@ test("the editor freezes a launch setting independently of the generated graph",
   await click("workflow-back");
   await click("workflow-new");
   assert.equal(choose.value, "match_input");
+  assert.equal(byId("workflow-composer").hidden, false);
   select("open_form");
   byId("workflow-request").value = "Format my notes.";
   await click("workflow-generate");
@@ -1548,7 +1560,7 @@ test("the workflow recorder accepts registered shortcuts and can replace or clea
 });
 
 test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {
-  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+  const { byId, requests, settle } = await openBuiltInPolish(polishFixture(), (action) => {
     if (action === "workflow_generate") return { message: "Ready", verification: "workflowAgentPreviewPassed" };
   });
   const input = byId("workflow-request");
@@ -1569,7 +1581,7 @@ test("the workflow conversation keeps all turns in the editor and sends only rec
 test("workflow progress follows the active request and a stopped request cannot replace the draft", async () => {
   let release;
   const pending = new Promise((resolve) => { release = resolve; });
-  const { byId, requests, emit, settle } = await openBuiltInPolish(null, (action) =>
+  const { byId, requests, emit, settle } = await openBuiltInPolish(polishFixture(), (action) =>
     action === "workflow_generate" ? pending : null);
   byId("workflow-request").value = "Repair and verify";
   byId("workflow-generate").dispatchEvent(new Event("click"));

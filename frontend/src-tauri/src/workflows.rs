@@ -7,6 +7,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
@@ -61,14 +62,36 @@ impl SavedWorkflow {
         self.launch_condition == LaunchCondition::OpenForm
     }
 
+    fn editor_workflow(&self) -> (Cow<'_, Workflow>, bool) {
+        if !self.is_builtin() {
+            return (Cow::Borrowed(&self.workflow), false);
+        }
+        let draft = workflow::upgrade_polish_draft(&self.workflow)
+            .map_or(Cow::Borrowed(&self.workflow), Cow::Owned);
+        match workflow::upgrade_polish_input(&draft) {
+            Some(upgraded) => (Cow::Owned(upgraded), true),
+            None => (draft, false),
+        }
+    }
+
+    fn check_builtin_definition(&self, proposed: &Workflow) -> Result<(), &'static str> {
+        let mut expected = self.editor_workflow().0.into_owned();
+        for (key, parameter) in &mut expected.parameters {
+            if let Some(update) = proposed.parameters.get(key) {
+                parameter.value.clone_from(&update.value);
+            }
+        }
+        if json!(expected) != json!(proposed) {
+            return Err("workflowBuiltinReadOnly");
+        }
+        Ok(())
+    }
+
     fn value(&self) -> Value {
-        let builtin = self.is_builtin();
-        let draft = if builtin { workflow::upgrade_polish_draft(&self.workflow) } else { None };
-        let draft = draft.as_ref().unwrap_or(&self.workflow);
-        let scripted = if builtin { workflow::upgrade_polish_input(draft) } else { None };
-        json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":scripted.as_ref().unwrap_or(draft),
+        let (draft, input_migration) = self.editor_workflow();
+        json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":draft,
             "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,"launch_condition":self.launch_condition,
-            "registered":self.registered.is_some(),"builtin":builtin,"input_migration":scripted.is_some()})
+            "registered":self.registered.is_some(),"builtin":self.is_builtin(),"input_migration":input_migration})
     }
 
     fn stored(&self) -> Value {
@@ -347,6 +370,13 @@ impl Workflows {
             .ok_or("workflowMissing")
     }
 
+    fn check_builtin_draft(&self, id: Option<&str>, workflow: &Workflow) -> Result<(), &'static str> {
+        if let Some(id) = id.filter(|id| *id == DEFAULT_WORKFLOW_ID) {
+            self.saved(id)?.check_builtin_definition(workflow)?;
+        }
+        Ok(())
+    }
+
     pub fn for_shortcut(&self, id: u32) -> Option<Arc<SavedWorkflow>> {
         self.saved
             .lock()
@@ -425,7 +455,10 @@ impl Workflows {
                 Ok(module_host?.prepare_dependencies(dependencies).await)
             }
             "workflow_generate" => {
-                let request = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+                let request: Generate = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+                if request.id.as_deref() == Some(DEFAULT_WORKFLOW_ID) {
+                    return Err("workflowBuiltinReadOnly");
+                }
                 self.generate(app, module_host?, request).await
             }
             "workflow_debug" => {
@@ -474,6 +507,7 @@ impl Workflows {
         host: &ModuleHost,
         mut run: DebugRun,
     ) -> Result<Value, &'static str> {
+        self.check_builtin_draft(run.workflow_id.as_deref(), &run.workflow)?;
         run.workflow.validate()?;
         if run.test_case.is_none() && run.sample.is_empty() && run.source.is_none() {
             let address = test_cases::CaseAddress { session: run.session.clone(), workflow: run.workflow_id.clone() };
@@ -669,6 +703,8 @@ impl Workflows {
         host: &ModuleHost,
         freeze: Freeze,
     ) -> Result<Value, &'static str> {
+        let _guard = self.freeze.lock().await;
+        self.check_builtin_draft(freeze.id.as_deref(), &freeze.workflow)?;
         freeze.workflow.validate()?;
         let launch_condition = freeze.launch_condition.unwrap_or_default();
         let needs_sources = launch_condition == LaunchCondition::MatchInput;
@@ -684,7 +720,6 @@ impl Workflows {
             let (binding, label) = settings::shortcut(&freeze.shortcut).ok_or("workflowInvalidShortcut")?;
             (Some(binding), label)
         };
-        let _guard = self.freeze.lock().await;
         let _test_guard = self.test_cases.lock().unwrap();
         let staged_case = if freeze.id.is_none() {
             freeze.session.as_ref().map(|session| self.load_test_case(&test_cases::CaseAddress {
@@ -989,6 +1024,24 @@ mod shortcut_tests {
                 assert!(candidates[0].shortcut.is_empty());
             }
             fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn builtin_definition_accepts_values_and_rejects_rewrites() {
+        let builtin = default_workflow(String::new(), Value::Null).unwrap();
+        let mut settings = builtin.workflow.clone();
+        settings.parameters.get_mut("translate").unwrap().value = Some(json!(true));
+        assert_eq!(builtin.check_builtin_definition(&settings), Ok(()));
+        assert_eq!(settings.validate(), Ok(()));
+
+        let mut graph = settings.clone();
+        graph.name = "Replacement".into();
+        let mut script = settings.clone();
+        script.scripts.get_mut("scripts/polish_input.js").unwrap().push_str("\n// An edit");
+        settings.parameters.get_mut("translate").unwrap().default = json!(true);
+        for rewrite in [graph, script, settings] {
+            assert_eq!(builtin.check_builtin_definition(&rewrite), Err("workflowBuiltinReadOnly"));
         }
     }
 

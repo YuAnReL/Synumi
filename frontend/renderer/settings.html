@@ -232,7 +232,7 @@
                     <button id="workflow-report-back" type="button" class="secondary" data-i18n="workflowBackToDraft">Back to draft</button>
                   </div>
                 </div>
-                <div class="settings-group workflow-group workflow-composer">
+                <div id="workflow-composer" class="settings-group workflow-group workflow-composer">
                   <label for="workflow-request" data-i18n="workflowRequest">Describe your workflow or ask for a change</label>
                   <textarea id="workflow-request" rows="2" maxlength="8192" data-i18n-placeholder="workflowExample" placeholder="Translate the selection, then extract its action items."></textarea>
                   <p id="workflow-attached-input-file" class="muted" role="status" hidden></p>
@@ -345,7 +345,7 @@
                   <summary data-i18n="workflowHistory">Recent runs</summary>
                   <select id="workflow-history" aria-label="Recent runs"></select>
                   <button id="workflow-history-refresh" type="button" class="secondary" data-i18n="workflowRefresh">Refresh</button>
-                  <label class="workflow-field"><span><input id="workflow-include-history" type="checkbox"> <span data-i18n="workflowAttachHistory">Use this run in next message</span></span></label>
+                  <label id="workflow-include-history-row" class="workflow-field"><span><input id="workflow-include-history" type="checkbox"> <span data-i18n="workflowAttachHistory">Use this run in next message</span></span></label>
                   <div id="workflow-history-detail"></div>
                 </details>
                 <div id="workflow-publish" class="workflow-actions workflow-publish" hidden>

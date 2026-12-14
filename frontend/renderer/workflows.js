@@ -94,15 +94,16 @@
       if (session && id === workflowId) open.setAttribute("aria-current", "true");
       else open.removeAttribute("aria-current");
     }
-    ui("generate").disabled = busy || invalidParameters || !ui("request").value.trim();
-    ui("attach-input-file").disabled = busy;
+    ui("generate").disabled = busy || builtin || invalidParameters || !ui("request").value.trim();
+    ui("attach-input-file").disabled = busy || builtin;
     ui("remove-input-file").disabled = busy;
     ui("remove-input-file").hidden = !attachedInputFile;
     ui("attached-input-file").hidden = !attachedInputFile;
     ui("attached-input-file").textContent = attachedInputFile?.split(/[\\/]/).at(-1) ?? "";
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
-    for (const name of ["request", "launch-condition", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
+    ui("request").disabled = busy || builtin;
+    for (const name of ["launch-condition", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
       "test-mode", "test-text", "test-add-rule", "test-remove-audio", "test-remove-vision",
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
@@ -113,7 +114,7 @@
       (!changedLaunchCondition && (!dependenciesReady || (needsSources && unbound)));
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
-    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || checked("input").join() === "text" ||
+    ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || (!builtin && checked("input").join() === "text") ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -194,7 +195,7 @@
   }
   function applyInput() {
     const input = draft?.nodes.find((node) => node.type === "input");
-    if (!input || managedInput()) return;
+    if (builtin || !input || managedInput()) return;
     input.modalities = checked("input");
     if (manualSource) input.source = ui("source-type").value;
   }
@@ -203,6 +204,7 @@
     session = crypto.randomUUID();
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
+    for (const name of ["composer", "attach-trial", "include-history-row"]) ui(name).hidden = builtin;
     draft = saved?.workflow ?? imported;
     ui("launch-condition").value = saved?.launch_condition ?? "match_input";
     savedLaunchCondition = saved ? ui("launch-condition").value : null;
@@ -242,7 +244,7 @@
     const shortcutUnavailable = Boolean(saved?.shortcut && !saved.registered);
     status(shortcutUnavailable ? "workflowShortcutUnavailable"
       : saved?.input_migration ? "workflowInputMigration" : "", shortcutUnavailable);
-    ui("request").focus({ preventScroll: true });
+    ui(builtin ? "tools-toggle" : "request").focus({ preventScroll: true });
   }
 
   function nodeSignatures(flow) {
@@ -406,7 +408,7 @@
   function drawInputBindings() {
     const node = scriptedInput();
     const form = interactiveInput();
-    ui("input-options").hidden = !draft || Boolean(node || form);
+    ui("input-options").hidden = builtin || !draft || Boolean(node || form);
     ui("scripted-input").hidden = !node;
     ui("interactive-input").hidden = !form;
     if (form) ui("interactive-fields").replaceChildren(...form.fields.map((field) => elem("li",
@@ -1170,6 +1172,7 @@
   });
   ui("generate").addEventListener("click", () => void perform(() => submitAgent(ui("request").value.trim())));
   ui("attach-input-file").addEventListener("click", () => void perform(async () => {
+    if (builtin) return;
     const currentSession = session;
     const path = await call("input_entry_choose_file");
     if (path && session === currentSession) attachedInputFile = path;
@@ -1179,7 +1182,7 @@
     update();
   });
   async function submitAgent(request) {
-    if (!request) return;
+    if (builtin || !request) return;
     leaveReport();
     const currentSession = session;
     const recent = turns.slice(-4);

@@ -64,9 +64,9 @@ In the workflow editor, set **Launch condition** above **Workflow parameters** i
 
 Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Workflows launch from the list by default. To add or remove a direct shortcut, open the workflow in the Dashboard, edit **Direct shortcut (optional)**, and select **Freeze workflow**. The built-in **Polish text** workflow also offers writing style and translation settings. With language conversion off, Synumi refines English and leaves other languages as written.
 
-Open any saved workflow to see the settings it exposes under **Workflow parameters**. Ask the Agent to expose frequently changed settings, such as a summary length or output format. Test with your selected values, then choose **Freeze workflow** to use them in future runs.
+Open a saved workflow to see its adjustable **Workflow parameters**. Built-in workflows stay in the library and their definitions are read-only. For your own workflows, you can ask the Agent to expose settings such as summary length or output format. Choose **Freeze workflow** to use your selected values in future runs.
 
-In the workflow editor, use the same message box to describe a new workflow, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** to make the new draft available in the workflow list.
+When creating or editing your own workflow, use the same message box to describe it, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** to make the new draft available in the workflow list.
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
