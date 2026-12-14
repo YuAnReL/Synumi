@@ -25,6 +25,13 @@ test("a narrow canvas places the inspector below or above the selected node", ()
   assert.equal(positionInspector({ left: 380, right: 560, top: 20, bottom: 80 }, canvas, 110), null);
 });
 
+test("the inspector fits within a compact canvas when there is no room beside the node", () => {
+  const canvas = { width: 350, height: 128 };
+  const inspector = positionInspector({ left: 100, right: 250, top: 34, bottom: 94 }, canvas, 300);
+  assert.equal(inspector.side, "overlay");
+  assert.ok(inspector.top + inspector.maxHeight <= canvas.height);
+});
+
 test("the report highlights only control pairs actually visited until the failure", () => {
   const steps = [
     { id: "input", status: "ok" }, { id: "branch", status: "ok" },
@@ -47,9 +54,29 @@ test("the workflow graph draws one connection for all data going to the same tar
     edges.filter(({ source }) => source === "branch").map(({ target, label }) => ({ target, label })),
     [{ target: "summary", label: "has_actions" }, { target: "notes", label: "no_actions" }],
   );
-  assert.equal(positions.get("summary").position.y, positions.get("notes").position.y);
-  assert.notEqual(positions.get("summary").position.x, positions.get("notes").position.x);
-  assert.ok(positions.get("join").position.y > positions.get("notes").position.y);
+});
+
+test("execution runs left to right with parallel branches stacked without overlap", () => {
+  const { positions } = buildGraph(fixture.workflowGraphFixture("initial"));
+  const input = positions.get("input");
+  const prepare = positions.get("prepare");
+  const branch = positions.get("branch");
+  const summary = positions.get("summary");
+  const notes = positions.get("notes");
+  const join = positions.get("join");
+  const output = positions.get("output");
+  const centerY = ({ position, initialHeight }) => position.y + initialHeight / 2;
+
+  const path = [input, prepare, branch, summary, join, output];
+  for (const [index, node] of path.slice(1).entries()) {
+    assert.ok(node.position.x > path[index].position.x + path[index].initialWidth);
+  }
+  assert.equal(centerY(input), centerY(prepare));
+  assert.equal(centerY(prepare), centerY(branch));
+  assert.equal(centerY(branch), centerY(join));
+  assert.equal(summary.position.x, notes.position.x);
+  assert.ok(summary.position.y + summary.initialHeight < notes.position.y);
+  assert.equal((summary.position.y + notes.position.y + notes.initialHeight) / 2, centerY(join));
 });
 
 test("execution-only steps and data that skips a step stay distinct", () => {

@@ -10,7 +10,9 @@ import "@xyflow/react/dist/style.css";
 import "./style.css";
 
 const colors = { execution: "#748397", text: "#816cc8", audio: "#df803b", vision: "#447db7" };
-const fitOptions = { padding: 0.16, maxZoom: 1 };
+const canvasPadding = 16;
+const minCanvasHeight = 128;
+const maxCanvasHeight = 224;
 const minZoom = 0.02;
 const zoomKeys = ["Control", "Meta"];
 
@@ -23,15 +25,10 @@ function Ports({ ports, side }) {
     const segments = types.map((type, i) => `${colors[type]} ${i * 100 / types.length}% ${(i + 1) * 100 / types.length}%`);
     const background = combined ? `linear-gradient(90deg, ${segments.join(", ")})` : colors[port];
     return (
-      <div key={port} className={`workflow-port workflow-port-${side}`} style={{
-        left: `${100 * (index + 1) / (ports.length + 1)}%`,
-        maxWidth: `${100 / (ports.length + 1)}%`,
-        color: combined ? "var(--text)" : colors[port],
-      }}>
-        <Handle id={port} type={input ? "target" : "source"} position={input ? Position.Top : Position.Bottom}
-          isConnectable={false} style={{ background }} />
-        {port !== "execution" && <span title={label}>{label}</span>}
-      </div>
+      <Handle key={port} id={port} type={input ? "target" : "source"}
+        position={input ? Position.Left : Position.Right} isConnectable={false}
+        title={port === "execution" ? undefined : label}
+        style={{ top: `${100 * (index + 1) / (ports.length + 1)}%`, background }} />
     );
   });
 }
@@ -87,22 +84,22 @@ export function mountWorkflowGraph(container, { onPick, onDismiss, showLineKeys 
   let edges;
   let visibleRun;
   let autoFit = true;
-  let lastSize;
+  let bounds;
+  let lastFit;
   let renderedNodes = new Map();
   let orderedNodes = [];
-  const fitCanvas = () => {
-    const { clientWidth, clientHeight } = container;
-    if (!instance || !orderedNodes.length || !clientWidth || !clientHeight) return;
-    const bounds = getNodesBounds(orderedNodes);
-    return instance.setViewport(getViewportForBounds(bounds, clientWidth, clientHeight,
-      minZoom, fitOptions.maxZoom, fitOptions.padding));
-  };
+  const viewportFor = (width, height) => getViewportForBounds(bounds, width, height,
+    minZoom, 1, `${canvasPadding}px`);
   const refit = () => {
-    if (!autoFit || !instance) return;
-    const { clientWidth: width, clientHeight: height } = container;
-    if (!width || !height || (lastSize?.width === width && lastSize.height === height)) return;
-    lastSize = { width, height };
-    void fitCanvas();
+    const width = container.clientWidth;
+    if (!width || !bounds?.width) return;
+    const { zoom } = viewportFor(width, maxCanvasHeight);
+    const contentHeight = Math.ceil(bounds.height * zoom) + 2 * canvasPadding;
+    container.style.height = `${Math.max(minCanvasHeight, Math.min(maxCanvasHeight, contentHeight))}px`;
+    const height = container.clientHeight;
+    if (!autoFit || !instance || (lastFit?.bounds === bounds && lastFit.width === width && lastFit.height === height)) return;
+    lastFit = { bounds, width, height };
+    return instance.setViewport(viewportFor(width, height));
   };
   const setInstance = (value) => { instance = value; refit(); };
   const resizeObserver = new ResizeObserver(refit);
@@ -172,6 +169,10 @@ export function mountWorkflowGraph(container, { onPick, onDismiss, showLineKeys 
           nodes.every((node, index) => node === orderedNodes[index])) return;
       orderedNodes = nodes;
       renderedNodes = new Map(nodes.map((node) => [node.id, node]));
+      if (newTopology) {
+        bounds = getNodesBounds(nodes);
+        void refit();
+      }
       root.render(
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setInstance} onNodeClick={pickNode}
           onPaneClick={onDismiss} onKeyDown={handleInspectorKey} onMoveStart={(event) => { if (event) autoFit = false; }}
@@ -185,9 +186,9 @@ export function mountWorkflowGraph(container, { onPick, onDismiss, showLineKeys 
         </ReactFlow>,
       );
     },
-    fit: () => { autoFit = true; return fitCanvas(); },
+    fit: () => { autoFit = true; lastFit = undefined; return refit(); },
     zoomIn: () => { autoFit = false; return instance?.zoomIn(); },
     zoomOut: () => { autoFit = false; return instance?.zoomOut(); },
-    destroy: () => { resizeObserver.disconnect(); root.unmount(); },
+    destroy: () => { resizeObserver.disconnect(); root.unmount(); container.style.removeProperty("height"); },
   };
 }

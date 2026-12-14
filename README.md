@@ -70,6 +70,8 @@ Open a saved workflow to see its adjustable **Workflow parameters**. Built-in wo
 
 When creating or editing your own workflow, use the same message box to describe it, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Publish to list** for the first draft or **Publish update** to replace the version used for normal runs. If you leave with unsaved edits, you can keep editing, save, or discard them.
 
+The diagram above the conversation runs from left to right. Branches at the same stage stack vertically, and the canvas adjusts its height to leave more room for conversation history. Select a node to inspect it, or use **Fit** to see the whole workflow.
+
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.

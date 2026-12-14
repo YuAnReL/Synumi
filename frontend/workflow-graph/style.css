@@ -53,21 +53,21 @@
   text-align: start;
   cursor: pointer;
 }
-.workflow-card-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
-.workflow-card-title span { font-size: 11px; color: var(--muted-text); }
-.workflow-port {
-  position: absolute;
-  transform: translateX(-50%);
-  font-size: 10px;
-  text-align: center;
+.workflow-card-title strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.2;
 }
-.workflow-port-input { top: 0; padding-top: 3px; }
-.workflow-port-output { bottom: 0; padding-bottom: 3px; }
-.workflow-port span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.workflow-graph .workflow-port .react-flow__handle {
+.workflow-card-title span { font-size: 11px; color: var(--muted-text); }
+.workflow-graph .workflow-card .react-flow__handle {
   width: 8px;
   height: 8px;
   border: 1px solid var(--group-surface);
+  pointer-events: auto;
 }
 
 .workflow-inspector {

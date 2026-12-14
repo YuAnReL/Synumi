@@ -1,8 +1,8 @@
-const cardWidth = 208;
-const cardHeight = 76;
-const portWidth = 52;
-const columnGap = 36;
-const rowGap = 46;
+const cardWidth = 152;
+const cardHeight = 60;
+const portSpacing = 16;
+const columnGap = 72;
+const rowGap = 24;
 const fields = ["text", "audio", "vision"];
 const executionPort = "execution";
 
@@ -94,9 +94,9 @@ export function buildGraph({ nodes, routes, wires }) {
   }
 
   const queue = [...cards.values()].filter(({ incoming }) => incoming === 0);
-  const rows = [];
+  const columns = [];
   for (const card of queue) {
-    (rows[card.depth] ??= []).push(card);
+    (columns[card.depth] ??= []).push(card);
     for (const next of card.next) {
       next.depth = Math.max(next.depth, card.depth + 1);
       if (--next.incoming === 0) queue.push(next);
@@ -105,21 +105,23 @@ export function buildGraph({ nodes, routes, wires }) {
 
   const sortedPorts = (values) => [...values].sort();
   const positions = new Map();
-  for (const [depth, row] of rows.entries()) {
-    const sizes = row.map((card) => Math.max(cardWidth, Math.max(card.inputs.size, card.outputs.size) * portWidth));
-    const width = sizes.reduce((total, size) => total + size, columnGap * (sizes.length - 1));
-    let x = -width / 2;
-    for (const [index, card] of row.entries()) {
-      const inputs = sortedPorts(card.inputs);
-      const outputs = sortedPorts(card.outputs);
+  for (const [depth, column] of columns.entries()) {
+    const heights = column.map((card) => Math.max(cardHeight,
+      (Math.max(card.inputs.size, card.outputs.size) + 1) * portSpacing));
+    const columnHeight = heights.reduce((total, height) => total + height, rowGap * (heights.length - 1));
+    const x = depth * (cardWidth + columnGap);
+    let y = -columnHeight / 2;
+    for (const [index, card] of column.entries()) {
+      const height = heights[index];
       positions.set(card.id, {
-        position: { x, y: depth * (cardHeight + rowGap) },
-        initialWidth: sizes[index],
-        initialHeight: cardHeight,
-        style: { width: sizes[index], height: cardHeight },
-        inputs, outputs,
+        position: { x, y },
+        initialWidth: cardWidth,
+        initialHeight: height,
+        style: { width: cardWidth, height },
+        inputs: sortedPorts(card.inputs),
+        outputs: sortedPorts(card.outputs),
       });
-      x += sizes[index] + columnGap;
+      y += height + rowGap;
     }
   }
   return { positions, edges };
