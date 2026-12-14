@@ -1,5 +1,6 @@
 use crate::{
-    account::Account, desktop, failure::Failure, input::TextInput, model_settings::ModelSettings,
+    account::{Account, CHATGPT_LOGIN_EXPIRED},
+    desktop, failure::Failure, input::TextInput, model_settings::ModelSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -136,28 +137,24 @@ impl ModuleHost {
         desktop::startup(&executable, enabled)
     }
 
-    async fn provider(&self) -> Result<(ProviderSettings, Option<String>), Failure> {
-        let _guard = self.settings_lock.try_lock().map_err(|_| Failure::Setup)?;
+    async fn provider(&self) -> Result<(ProviderSettings, Option<String>), &'static str> {
+        let setup = Failure::Setup.message_key();
+        let _guard = self.settings_lock.try_lock().map_err(|_| setup)?;
         let settings = self
             .model_settings
             .configured()
-            .map_err(|_| Failure::Setup)?;
-        let secret = self.secret(&settings).await?;
+            .map_err(|_| setup)?;
+        let secret = self.secret(&settings).await.map_err(|error| {
+            if error == CHATGPT_LOGIN_EXPIRED { error } else { setup }
+        })?;
         Ok((settings, secret))
     }
 
-    async fn secret(&self, settings: &ProviderSettings) -> Result<Option<String>, Failure> {
+    async fn secret(&self, settings: &ProviderSettings) -> Result<Option<String>, &'static str> {
         if settings.provider == "openai_chatgpt" {
-            Ok(Some(
-                self.account
-                    .authorization(&settings.model)
-                    .await
-                    .map_err(|_| Failure::Setup)?,
-            ))
+            self.account.authorization(&settings.model).await.map(Some)
         } else {
-            self.model_settings
-                .authorization(settings)
-                .map_err(|_| Failure::Setup)
+            self.model_settings.authorization(settings)
         }
     }
 
@@ -168,7 +165,7 @@ impl ModuleHost {
         notes: &Requirements,
         context: &Value,
     ) -> Result<AuthorReply, &'static str> {
-        let (settings, secret) = self.provider().await.map_err(Failure::message_key)?;
+        let (settings, secret) = self.provider().await?;
         let capabilities = self.workflow_capabilities(profile).unwrap_or_default();
         workflow::author(
             &self.client,

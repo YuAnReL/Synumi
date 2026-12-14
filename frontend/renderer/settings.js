@@ -45,6 +45,7 @@ const providerErrorKeys = new Set([
   "baseUrlRequired", "baseUrlInvalid", "baseUrlHttpsRequired", "baseUrlExtraParts",
   "baseUrlEndpointPath", "baseUrlFixedProvider", "providerFieldsInvalid", "providerKeyInvalid",
   "providerFileReadFailed", "providerFileWriteFailed", "providerFileChanged",
+  "chatgptLoginExpired",
 ]);
 function setError(id, error) {
   const message = String(error);
@@ -118,7 +119,7 @@ const startupApprove = byId("startup-approve");
 const accessibilityButton = byId("accessibility-permission");
 const accessibilityRecheck = byId("accessibility-recheck");
 let tab, model, general, account, startupState, accountBusy = true, saving = false;
-let accountModels, accountModel = "";
+let accountModels, accountModel = "", accountLoginExpired = false;
 let accessibilityFeedback, accessibilityRequest = 0;
 let startupRequest = 0, changingStartup = false;
 
@@ -270,8 +271,8 @@ function renderAccount() {
   picker.replaceChildren(add, ...((account?.profiles || []).map((profile) =>
     new Option(profile.label, profile.id))));
   picker.value = account?.active || "";
-  setMessage("account-status", account?.sharing ? "accountSharing" : account?.connected
-    ? "accountNeedsSharing" : "accountDisconnected");
+  setMessage("account-status", accountLoginExpired ? "chatgptLoginExpiredStatus" :
+    account?.sharing ? "accountSharing" : account?.connected ? "accountNeedsSharing" : "accountDisconnected");
   picker.disabled = accountBusy;
   byId("account-signin").disabled = accountBusy;
   byId("account-signout").disabled = accountBusy || !account?.connected;
@@ -286,7 +287,7 @@ function resetAccountModel() {
 
 function renderAccountModels() {
   const models = accountModels ?? [];
-  const fallback = account?.sharing && accountModels == null ? model?.default_chatgpt_model || "" : "";
+  const fallback = account?.sharing && !accountLoginExpired && accountModels == null ? model?.default_chatgpt_model || "" : "";
   const placeholder = new Option(text("chooseModel"), "");
   placeholder.dataset.i18n = "chooseModel";
   const options = fallback ? [fallback] : models;
@@ -296,6 +297,7 @@ function renderAccountModels() {
   byId("account-model-refresh").disabled = accountBusy || !account?.sharing;
   const message = !account?.sharing ? "accountModelsNeedConnection" :
     accountModels === undefined ? "accountModelsLoading" :
+    accountLoginExpired ? "chatgptLoginExpired" :
     accountModels === null ? (fallback ? "accountModelsFailedWithDefault" : "accountModelsFailed") :
     models.length === 0 ? "accountModelsEmpty" :
     accountModel && !accountModelPicker.value ? "accountModelUnavailable" : "";
@@ -311,8 +313,10 @@ async function loadAccountModels() {
   showTab(tab);
   try {
     accountModels = await invoke("account_models");
-  } catch {
+    accountLoginExpired = false;
+  } catch (error) {
     accountModels = null;
+    accountLoginExpired = String(error) === "chatgptLoginExpired";
   } finally {
     accountBusy = false;
     renderAccount();
@@ -332,6 +336,7 @@ async function accountAction(action, value) {
     if (action !== "usage") {
       account = result;
       accountModels = undefined;
+      accountLoginExpired = false;
       resetAccountModel();
     }
     if (action === "signin") setMessage("account-message", result.connected ? "connected" : "");

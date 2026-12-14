@@ -868,6 +868,31 @@ test("the ChatGPT model picker follows the active connection and saves its selec
   assert.equal(save.disabled, true);
 });
 
+test("Model provider shows an expired ChatGPT login and clears the notice after reconnecting", async () => {
+  let expired = true;
+  const { byId, providerTab, settle } = settingsFixture({ accountAction(action) {
+    if (action === "account_signin") expired = false;
+    if (action === "account_models") {
+      if (expired) throw "chatgptLoginExpired";
+      return ["example-model"];
+    }
+    return { active: "first", connected: true, sharing: true };
+  } });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("account-status").dataset.i18n, "chatgptLoginExpiredStatus");
+  assert.equal(byId("account-model-status").dataset.i18n, "chatgptLoginExpired");
+  assert.equal(byId("save-settings").disabled, true);
+  assert.equal(byId("account-signin").disabled, false);
+
+  byId("account-signin").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("account-status").dataset.i18n, "accountSharing");
+  assert.equal(byId("account-model-status").hidden, true);
+  assert.equal(byId("save-settings").disabled, false);
+});
+
 test("ChatGPT settings can save the built-in default during a catalog outage", async () => {
   let resolveModels;
   let rejectModels;
@@ -1611,6 +1636,21 @@ test("the workflow recorder accepts registered shortcuts and can replace or clea
   await settle();
   assert.equal(requests.filter(({ action }) => action === "workflow_freeze").at(-1).value.shortcut, "");
   assert.equal(byId("workflow-list").children[0].children.length, 1);
+});
+
+test("the workflow conversation explains expired login and restores the unsent request", async () => {
+  const { byId, settle } = await openBuiltInPolish(polishFixture(), (action) => {
+    if (action === "workflow_generate") throw "chatgptLoginExpired";
+  });
+  const request = byId("workflow-request");
+  request.value = "Format my draft";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(request.value, "Format my draft");
+  const warning = byId("workflow-status").textContent;
+  assert.match(warning, /ChatGPT sign-in expired/);
+  assert.match(warning, /Continue with ChatGPT/);
+  assert.equal(byId("workflow-dialogue").children.at(-1).textContent, warning);
 });
 
 test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {

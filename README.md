@@ -50,6 +50,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 - **ChatGPT account.** Connect your account and allow plan usage. Choose a model from the account's list and select **Save provider**. If the list fails to load, save the default model or select **Refresh models** to try again.
 - **API provider.** Enter the model ID and API key, then choose **Save and test connection**.
 
+If Synumi reports that your ChatGPT sign-in expired, choose **Continue with ChatGPT** under **Dashboard → Model provider** and authorize the selected account again.
+
 ## Work with drafts
 
 - **Choose what to refine.** Polish text uses selected text first. In fields that expose the caret, it uses the current paragraph on first use and can continue from the last verified Apply position. Fields that expose only their full value use the whole draft.

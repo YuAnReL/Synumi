@@ -34,6 +34,7 @@ const MAX_PROFILES: usize = 50;
 const MAX_CALLBACK: usize = 16384;
 const CALLBACK_PATH: &str = "/auth/callback";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const CHATGPT_LOGIN_EXPIRED: &str = "chatgptLoginExpired";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -98,6 +99,26 @@ impl Profile {
         }
         self.expires_at = Some(now_millis() + duration * 1000.0);
         Ok(())
+    }
+
+    async fn refresh(&mut self, io: &impl AccountIo) -> Result<()> {
+        let refresh = self.refresh_token.as_deref().ok_or(AUTH_ERROR)?;
+        let tokens = exchange(
+            io,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", &self.client_id),
+                ("refresh_token", refresh),
+            ],
+        )
+        .await?;
+        if !tokens["id_token"].is_null() {
+            let identity = identify(io, token(&tokens, "id_token")?, &self.client_id, None).await?;
+            if !identity.matches(self) {
+                return Err(AUTH_ERROR);
+            }
+        }
+        self.set_credentials(&tokens)
     }
 
     fn clear_credentials(&mut self) {
@@ -359,28 +380,15 @@ impl Account {
         if !profile.sharing() {
             return Err("Allow ChatGPT plan usage in the Dashboard to refine drafts.");
         }
-        if profile
-            .expires_at
-            .is_none_or(|expiry| expiry <= now_millis() + 60000.0)
-        {
-            let refresh = profile.refresh_token.as_deref().ok_or(AUTH_ERROR)?;
-            let tokens = exchange(
-                io,
-                &[
-                    ("grant_type", "refresh_token"),
-                    ("client_id", &profile.client_id),
-                    ("refresh_token", refresh),
-                ],
-            )
-            .await?;
-            if !tokens["id_token"].is_null() {
-                let identity =
-                    identify(io, token(&tokens, "id_token")?, &profile.client_id, None).await?;
-                if !identity.matches(profile) {
-                    return Err(AUTH_ERROR);
+        let expires_at = profile.expires_at;
+        if expires_at.is_none_or(|expiry| expiry <= now_millis() + 60000.0) {
+            profile.refresh(io).await.map_err(|error| {
+                if expires_at.is_some_and(|expiry| expiry <= now_millis()) {
+                    CHATGPT_LOGIN_EXPIRED
+                } else {
+                    error
                 }
-            }
-            profile.set_credentials(&tokens)?;
+            })?;
             vault.save()?;
         }
         let profile = &vault.data.profiles[index];
@@ -706,6 +714,7 @@ mod tests {
         jwks: Mutex<Value>,
         omit_sharing: bool,
         catalog_unavailable: bool,
+        refresh_unavailable: bool,
     }
 
     impl AccountIo for FakeAccount {
@@ -744,6 +753,9 @@ mod tests {
                     assert_eq!(params["resource"], RESOURCE);
                     if params["grant_type"] == "refresh_token" {
                         assert_eq!(params["refresh_token"], "synthetic-refresh");
+                        if self.refresh_unavailable {
+                            return Err("Synthetic refresh failure");
+                        }
                         return Ok(
                             json!({"access_token":"rotated-access","refresh_token":"rotated-refresh","token_type":"Bearer","expires_in":3600}),
                         );
@@ -869,6 +881,44 @@ mod tests {
         #[cfg(windows)]
         fs::remove_file(directory.join("chatgpt-accounts.bin")).unwrap();
         fs::remove_file(directory.join("chatgpt-host.json")).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_refresh_reports_expiry_only_after_the_chatgpt_login_expires() {
+        let directory = std::env::temp_dir().join(format!("wr-account-expiry-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let account = Account::new(directory.clone(), directory.clone());
+        let mut vault = account.vault().unwrap();
+        vault.data.active = Some("example".into());
+        vault.data.profiles.push(Profile {
+            id: "example".into(),
+            client_id: "example-client".into(),
+            access_token: Some("synthetic-access".into()),
+            refresh_token: Some("synthetic-refresh".into()),
+            expires_at: Some(now_millis() + 40000.0),
+            scopes: vec![SHARING.into()],
+            ..Profile::default()
+        });
+        vault.save().unwrap();
+        let offline = FakeAccount { refresh_unavailable: true, ..Default::default() };
+        assert_eq!(
+            account.authorize(DEFAULT_CHATGPT_MODEL, &offline).await,
+            Err("Synthetic refresh failure")
+        );
+
+        vault.data.profiles[0].expires_at = Some(now_millis() - 60000.0);
+        vault.save().unwrap();
+        assert_eq!(
+            account.authorize(DEFAULT_CHATGPT_MODEL, &offline).await,
+            Err(CHATGPT_LOGIN_EXPIRED)
+        );
+        assert_eq!(account.model_catalog(&offline).await, Err(CHATGPT_LOGIN_EXPIRED));
+
+        let online = FakeAccount::default();
+        assert_eq!(account.authorize(DEFAULT_CHATGPT_MODEL, &online).await.unwrap(), "rotated-access");
+        #[cfg(windows)]
+        fs::remove_file(directory.join("chatgpt-accounts.bin")).unwrap();
         fs::remove_dir(directory).unwrap();
     }
 
