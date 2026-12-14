@@ -34,7 +34,7 @@
           <button id="model-tab" type="button" role="tab" aria-selected="false" aria-controls="model-panel" tabindex="-1" data-i18n="modelProvider">Model provider</button>
         </div>
         <section id="workflow-library" aria-labelledby="workflow-list-title">
-          <h2 id="workflow-list-title" data-i18n="workflowSavedList">Saved workflows</h2>
+          <h2 id="workflow-list-title" data-i18n="workflowSavedList">Workflow library</h2>
           <ul id="workflow-list" class="workflow-list" aria-labelledby="workflow-list-title"></ul>
           <p id="workflow-empty" class="muted" data-i18n="workflowEmpty" hidden>No saved workflows.</p>
           <div class="workflow-actions workflow-library-actions">
@@ -205,7 +205,10 @@
           </section>
           <div id="workflow-editor" hidden>
             <header class="workflow-editor-header">
-              <h2 id="workflow-name"></h2>
+              <div class="workflow-heading">
+                <h2 id="workflow-name"></h2>
+                <span id="workflow-read-only" class="workflow-read-only" data-i18n="workflowBuiltinDefinition" hidden>Built-in · Read-only</span>
+              </div>
               <button id="workflow-tools-toggle" type="button" class="secondary" aria-expanded="true" aria-controls="workflow-tools" data-i18n="workflowDashboardTools">Configuration and tests</button>
               <button id="workflow-back" type="button" class="quiet" aria-label="Close workflow editor" data-i18n-aria-label="workflowDashboardClose" data-i18n-title="workflowDashboardClose" title="Close workflow editor">×</button>
             </header>
@@ -245,19 +248,30 @@
                 </div>
               </div>
               <aside id="workflow-tools" aria-label="Configuration and tests" data-i18n-aria-label="workflowDashboardTools">
-                <div class="settings-group workflow-group">
+                <div id="workflow-tools-body" class="workflow-tools-body">
+                <section id="workflow-launch" class="settings-group workflow-group" aria-labelledby="workflow-launch-title">
+                  <h3 id="workflow-launch-title" data-i18n="workflowLaunch">Launch</h3>
                   <label class="workflow-field"><span data-i18n="workflowLaunchCondition">Launch condition</span>
-                    <select id="workflow-launch-condition">
+                    <select id="workflow-launch-condition" aria-describedby="workflow-launch-hint">
                       <option value="match_input" data-i18n="workflowLaunchMatchInput">Run when input matches</option>
                       <option value="open_form" data-i18n="workflowLaunchOpenForm">Always open, then enter input</option>
                     </select>
                   </label>
-                </div>
+                  <p id="workflow-launch-hint" class="muted"></p>
+                  <ul id="workflow-launch-inputs" class="workflow-launch-inputs" aria-label="Required and optional inputs" data-i18n-aria-label="workflowLaunchInputs"></ul>
+                  <div id="workflow-direct-shortcut" hidden>
+                    <label class="workflow-field"><span data-i18n="workflowShortcut">Direct shortcut (optional)</span>
+                      <input id="workflow-shortcut" dir="ltr" maxlength="100" spellcheck="false" autocomplete="off" aria-describedby="workflow-optional-shortcut">
+                    </label>
+                    <button id="workflow-record-shortcut" type="button" class="secondary" data-i18n="workflowRecordShortcut">Record shortcut</button>
+                    <p id="workflow-optional-shortcut" class="muted" data-i18n="workflowLauncherOptional">Leave blank to launch this workflow from the list.</p>
+                    <p id="workflow-shortcut-help" class="muted" role="status" hidden></p>
+                  </div>
+                </section>
                 <section id="workflow-parameters" class="settings-group workflow-group" hidden>
                   <h3 data-i18n="workflowParameters">Workflow parameters</h3>
                   <p id="workflow-parameters-empty" class="muted" data-i18n="workflowParametersEmpty">Ask the Agent to add settings you can adjust here.</p>
                   <div id="workflow-parameter-fields"></div>
-                  <p id="workflow-parameters-hint" class="muted" data-i18n="workflowParametersHint">Freeze the workflow to use these settings in future runs.</p>
                 </section>
                 <details id="workflow-dependencies" hidden open>
                   <summary data-i18n="workflowDependencies">npm dependencies</summary>
@@ -348,15 +362,13 @@
                   <label id="workflow-include-history-row" class="workflow-field"><span><input id="workflow-include-history" type="checkbox"> <span data-i18n="workflowAttachHistory">Use this run in next message</span></span></label>
                   <div id="workflow-history-detail"></div>
                 </details>
-                <div id="workflow-publish" class="workflow-actions workflow-publish" hidden>
-                  <label class="workflow-field"><span data-i18n="workflowShortcut">Direct shortcut (optional)</span>
-                    <input id="workflow-shortcut" dir="ltr" maxlength="100" spellcheck="false" autocomplete="off" aria-describedby="workflow-optional-shortcut">
-                  </label>
-                  <p id="workflow-optional-shortcut" class="muted" data-i18n="workflowLauncherOptional">Leave blank to launch this workflow from the list.</p>
-                  <button id="workflow-record-shortcut" type="button" class="secondary" data-i18n="workflowRecordShortcut">Record shortcut</button>
-                  <button id="workflow-freeze" type="button" class="primary" data-i18n="workflowFreeze">Freeze workflow</button>
-                  <button id="workflow-export" type="button" class="secondary" data-i18n="workflowExport" hidden>Export</button>
-                  <p id="workflow-shortcut-help" class="muted" role="status" hidden></p>
+                </div>
+                <div id="workflow-publish" class="workflow-publish" hidden>
+                  <p id="workflow-save-state" class="muted" role="status"></p>
+                  <div class="workflow-actions">
+                    <button id="workflow-export" type="button" class="secondary" data-i18n="workflowExport" hidden>Export</button>
+                    <button id="workflow-freeze" type="button" class="primary" data-i18n="workflowSaveSettings">Save settings</button>
+                  </div>
                 </div>
               </aside>
             </div>
@@ -370,6 +382,15 @@
         <button id="save-settings" type="submit" class="primary" hidden disabled data-i18n="saveProvider">Save provider</button>
       </div>
     </form>
+    <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-title" aria-describedby="workflow-leave-description">
+      <h2 id="workflow-leave-title" data-i18n="workflowUnsaved">Unsaved changes</h2>
+      <p id="workflow-leave-description" class="muted" data-i18n="workflowLeaveDescription">Save your changes before leaving?</p>
+      <div class="workflow-actions">
+        <button id="workflow-leave-continue" type="button" class="secondary" data-i18n="workflowContinueEditing" autofocus>Keep editing</button>
+        <button id="workflow-leave-discard" type="button" class="quiet" data-i18n="workflowDiscardChanges">Discard</button>
+        <button id="workflow-leave-save" type="button" class="primary" data-i18n="workflowSaveSettings">Save settings</button>
+      </div>
+    </dialog>
   </main>
   <script src="messages.js"></script>
   <script src="i18n.js"></script>

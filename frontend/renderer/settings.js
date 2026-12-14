@@ -143,8 +143,17 @@ function syncWindowState() {
   });
 }
 
+function requestDashboardClose() {
+  const close = () => windowAction("close").catch(() => {});
+  const request = new CustomEvent("synumi-dashboard-close", { cancelable: true, detail: close });
+  if (window.dispatchEvent(request)) void close();
+}
 for (const button of windowControls.querySelectorAll("button")) {
-  button.addEventListener("click", () => void windowAction(button.dataset.windowAction).catch(() => {}));
+  button.addEventListener("click", () => {
+    const action = button.dataset.windowAction;
+    if (action === "close") requestDashboardClose();
+    else void windowAction(action).catch(() => {});
+  });
 }
 byId("settings-drag").addEventListener("mousedown", (event) => {
   if (event.button !== 0 || ![1, 2].includes(event.detail)) return;

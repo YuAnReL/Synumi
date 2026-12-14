@@ -20,7 +20,7 @@ The suggestion improves the wording while keeping `loadConfig()` and `.env` inta
 
 ### Translate a message
 
-In **Dashboard → Workflows → Polish text → Workflow parameters**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Freeze workflow**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
+In **Dashboard → Workflows → Polish text → Workflow parameters**, turn on **Convert to a target language**, choose **Simplified Chinese** as the target, and select **Save settings**. The demo copies an English chat message and uses the shortcut to translate it. Choose **Copy suggestion** to use the translation.
 
 ![On macOS, a copied English chat message is translated into Simplified Chinese and is ready to copy.](design/demos/translate-message.gif)
 
@@ -60,13 +60,13 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 Press **Ctrl+Alt+R** on Windows or **⌘⌥⇧Space** on macOS to open the workflow list. Choose a workflow with matching input to run it, or select a greyed-out item to see what input is missing. Change the list shortcut in **Dashboard → General**.
 
-In the workflow editor, set **Launch condition** above **Workflow parameters** in the **Configuration and tests** sidebar, then select **Freeze workflow**. **Run when input matches** checks available sources when you open the list. **Always open, then enter input** opens the built-in form even when no data is available. The form enables **Run** after you complete the required fields. Synumi checks the submitted data with the same workflow rules it uses for other sources. Changing only the launch condition saves the preference without asking the Agent to edit the graph.
+The **Launch** section of the workflow sidebar shows the launch condition, required and optional inputs, and the direct shortcut. **Run when input matches** checks available sources when you open the list. **Always open, then enter input** opens the built-in form even when no data is available. The form enables **Run** after you complete the required fields. Synumi checks the submitted data with the same workflow rules it uses for other sources. Choose **Save settings** to change the launch condition of a published workflow.
 
-Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Workflows launch from the list by default. To add or remove a direct shortcut, open the workflow in the Dashboard, edit **Direct shortcut (optional)**, and select **Freeze workflow**. The built-in **Polish text** workflow also offers writing style and translation settings. With language conversion off, Synumi refines English and leaves other languages as written.
+Under **Dashboard → General**, change the interface language and theme or enable launch at sign-in. Workflows launch from the list by default. To add or remove a direct shortcut, open the workflow in the Dashboard, edit **Direct shortcut (optional)**, and select **Save settings**. The built-in **Polish text** workflow also offers writing style and translation settings. With language conversion off, Synumi refines English and leaves other languages as written.
 
-Open a saved workflow to see its adjustable **Workflow parameters**. Built-in workflows stay in the library and their definitions are read-only. For your own workflows, you can ask the Agent to expose settings such as summary length or output format. Choose **Freeze workflow** to use your selected values in future runs.
+Open a saved workflow to see its adjustable **Workflow parameters**. Built-in workflows stay in the library and their definitions are read-only. For your own workflows, you can ask the Agent to expose settings such as summary length or output format. Choose **Save settings** to use your selected values in future runs.
 
-When creating or editing your own workflow, use the same message box to describe it, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Freeze workflow** to make the new draft available in the workflow list.
+When creating or editing your own workflow, use the same message box to describe it, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Publish to list** for the first draft or **Publish update** to replace the version used for normal runs. If you leave with unsaved edits, you can keep editing, save, or discard them.
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
@@ -78,9 +78,9 @@ Ask the Agent to use selected text for a selection-only workflow. For a fixed fi
 
 For workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)
 
-Choose **Workplace friendly** under **Refinement style** and select **Freeze workflow** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
+Choose **Workplace friendly** under **Refinement style** and select **Save settings** to soften frustration and blame and express feedback in positive, action-oriented language. The style keeps concerns, requests, and deadlines clear.
 
-Choose **Custom style** to describe your preferred wording and tone in up to 1,000 characters, then select **Freeze workflow**. Switching to a preset keeps your description available for next time.
+Choose **Custom style** to describe your preferred wording and tone in up to 1,000 characters, then select **Save settings**. Switching to a preset keeps your description available for next time.
 
 Synumi sends the text it is refining to your configured model provider. Edits you make in the suggestion popup stay on your computer.
 

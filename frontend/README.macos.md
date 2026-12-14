@@ -18,7 +18,7 @@ The suggestion streams into the popup while the source app keeps focus. The comp
 
 Direct Apply uses the system's selected-text interface for verified native text fields. Web content with readable text uses **Copy suggestion**. Coverage depends on what the focused control exposes to macOS. Password fields are skipped. Synumi leaves sending to the original application.
 
-When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and open the list with **⌘⌥⇧Space** within 15 seconds. Choose **Polish text**. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Dashboard → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Freeze workflow** before running it.
+When Synumi cannot read the focused input, copy the text with **⌘C** after launching Synumi and open the list with **⌘⌥⇧Space** within 15 seconds. Choose **Polish text**. macOS may ask whether to allow clipboard access. A readable empty field takes precedence over the clipboard. To translate copied text, turn on **Convert to a target language** under **Dashboard → Workflows → Polish text → Workflow parameters**, choose the target language, and select **Save settings** before running it.
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio, then select an acquisition method. Use **Test acquisition** and switch to the source application within three seconds when testing focused or selected text. In a workflow conversation, attach a fixed local file so the Agent can bind it. When scripted Input cannot acquire a required modality, the shortcut ends quietly and **Acquisition diagnostics** shows the failed conditions. On macOS 15.4 or later, the diagnostics identify a clipboard read blocked by the system's explicit deny setting.
 
@@ -30,9 +30,9 @@ Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a m
 
 Select an item under **Open input form** to supply its fields and start it with **Run**. Interactive workflows with a direct shortcut open the same form.
 
-Change the interface language and appearance in **General**. To add or remove a direct shortcut, open the workflow, edit **Direct shortcut (optional)**, and select **Freeze workflow**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
+Change the interface language and appearance in **General**. To add or remove a direct shortcut, open the workflow, edit **Direct shortcut (optional)**, and select **Save settings**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
-To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Freeze workflow**. The description can contain line breaks and up to 1,000 characters.
+To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Save settings**. The description can contain line breaks and up to 1,000 characters.
 
 The Accessibility row in **Dashboard → General** has separate **Open System Settings** and **Check again** actions. Add the current Synumi from **Applications** if it is missing from the system list. If the system switch is on and Synumi still needs permission after an ad hoc update, remove the old entry and add the current app.
 

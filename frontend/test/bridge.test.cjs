@@ -536,6 +536,8 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       else this.attributes.delete(name);
     }
     focus() { focused = this; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
     querySelectorAll() { return []; }
     replaceChildren(...children) { this.children = children; }
   }
@@ -544,6 +546,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     return nodes.get(id);
   };
   const html = rendererSource("settings.html");
+  const declaredIds = new Set(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => id));
   const { build } = JSON.parse(fs.readFileSync(path.join(__dirname, "../src-tauri/tauri.conf.json"), "utf8"));
   for (const [, script] of html.matchAll(/<script src="([^"]+)"/g)) {
     assert.ok(build.frontendDist.includes(`../renderer/${script}`), `Missing embedded Settings script: ${script}`);
@@ -576,7 +579,8 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     requests.push({ action, value });
     if (action === "workflow_freeze") {
       if (value.shortcut === "Ctrl+Alt+F9") throw "This shortcut is unavailable. Choose another combination.";
-      workflow = { ...workflow, ...structuredClone(value), id: value.id ?? "new-workflow", registered: Boolean(value.shortcut) };
+      workflow = { ...workflow, ...structuredClone(value), id: value.id ?? "new-workflow",
+        builtin: Boolean(value.id && workflow?.builtin), registered: Boolean(value.shortcut) };
       return workflow;
     }
     if (workflow && action.startsWith("workflow_")) {
@@ -618,7 +622,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       startup_get: { available: true }, account_status: {} }[action];
   } }, event: { async listen(name, callback) { tauriEvents.set(name, callback); } } };
   const document = new class extends EventTarget {
-    getElementById = byId;
+    getElementById = (id) => declaredIds.has(id) ? byId(id) : null;
     createElement = (tag) => Object.assign(new Element(), { tagName: tag.toUpperCase() });
     querySelector = () => controls;
     documentElement = { lang: "en", dataset: {} };
@@ -1154,7 +1158,7 @@ test("the built-in workflow saves its values through the generic parameters pane
     translate: true, target_language: "ja", style: "workplace_friendly",
   });
   assert.equal(value.shortcut, "");
-  assert.match(byId("workflow-status").textContent, /Open the workflow list to run it/);
+  assert.equal(byId("workflow-status").textContent, "Settings saved");
 });
 
 test("custom polish style requires a description and keeps it when switching to a preset", async () => {
@@ -1471,8 +1475,9 @@ test("the editor freezes a launch setting independently of the generated graph",
   assert.equal([...html.matchAll(/id="workflow-launch-condition"/g)].length, 1);
   const graph = { version: 5, name: "Notes", nodes: [{ id: "input", type: "input", modalities: ["text"],
     script: "scripts/read.js", sources: { fixed: "file" }, requires: ["text"] }], routes: [], wires: [] };
+  let generated = graph;
   const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
-    if (action === "workflow_generate") return { draft: graph };
+    if (action === "workflow_generate") return { draft: generated };
   });
   const choose = byId("workflow-launch-condition");
   const select = (value) => { choose.value = value; choose.dispatchEvent(new Event("change")); };
@@ -1489,6 +1494,8 @@ test("the editor freezes a launch setting independently of the generated graph",
   await click("workflow-generate");
   assert.ok(!Object.hasOwn(latest("generate").request, "launch_condition"));
   assert.equal(byId("workflow-freeze").disabled, false);
+  assert.equal(byId("workflow-freeze").textContent, "Publish to list");
+  assert.deepEqual(byId("workflow-launch-inputs").children.map(({ textContent }) => textContent), ["Text · Required"]);
   await click("workflow-freeze");
   assert.equal(latest("freeze").launch_condition, "open_form");
   assert.deepEqual(latest("freeze").workflow, graph);
@@ -1496,6 +1503,7 @@ test("the editor freezes a launch setting independently of the generated graph",
   select("match_input");
   assert.equal(byId("workflow-generate").disabled, true);
   assert.equal(byId("workflow-freeze").disabled, false);
+  assert.equal(byId("workflow-freeze").textContent, "Save settings");
   await click("workflow-freeze");
   assert.equal(latest("freeze").launch_condition, "match_input");
   assert.deepEqual(latest("freeze").workflow, graph);
@@ -1504,6 +1512,52 @@ test("the editor freezes a launch setting independently of the generated graph",
   byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
   await settle();
   assert.equal(choose.value, "match_input");
+  generated = { ...graph, name: "Revised notes" };
+  select("open_form");
+  byId("workflow-request").value = "Improve the formatting.";
+  await click("workflow-generate");
+  assert.equal(byId("workflow-freeze").textContent, "Publish update");
+  assert.match(byId("workflow-save-state").textContent, /list still uses the published version/);
+  assert.deepEqual(latest("freeze").workflow, graph);
+  await click("workflow-freeze");
+  assert.deepEqual(latest("freeze").workflow, generated);
+});
+
+test("leaving a changed workflow can keep editing, discard or save the launch setting", async () => {
+  const { byId, requests, settle } = await openBuiltInPolish();
+  const editor = byId("workflow-editor");
+  const dialog = byId("workflow-leave-dialog");
+  const choose = byId("workflow-launch-condition");
+  const click = async (id) => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  const edit = () => {
+    choose.value = "open_form";
+    choose.dispatchEvent(new Event("change"));
+  };
+  const reopen = async () => {
+    byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
+    await settle();
+  };
+  assert.equal(byId("workflow-freeze").disabled, true);
+  edit();
+  assert.equal(byId("workflow-save-state").textContent, "Unsaved changes");
+  await click("back");
+  assert.equal(dialog.open, true);
+  await click("leave-continue");
+  assert.equal(editor.hidden, false);
+  assert.equal(choose.value, "open_form");
+  await click("back");
+  await click("leave-discard");
+  assert.equal(editor.hidden, true);
+  assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+  await reopen();
+  assert.equal(choose.value, "match_input");
+  edit();
+  await click("back");
+  await click("leave-save");
+  assert.equal(editor.hidden, true);
+  await reopen();
+  assert.equal(choose.value, "open_form");
+  assert.equal(byId("workflow-save-state").textContent, "Settings saved");
 });
 
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {

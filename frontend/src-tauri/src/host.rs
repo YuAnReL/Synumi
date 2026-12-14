@@ -483,6 +483,13 @@ async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
+fn end_dashboard_session(app: &AppHandle) {
+    app.state::<Settings>().cancel_login();
+    if let Ok(workflows) = &app.state::<Host>().workflows {
+        workflows.close_trials();
+    }
+}
+
 #[tauri::command]
 async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
     if window.label() != settings::WINDOW {
@@ -495,7 +502,10 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
         "minimize" => window.minimize(),
         "maximize" if window.is_maximized().map_err(failed)? => window.unmaximize(),
         "maximize" => window.maximize(),
-        "close" => window.close(),
+        "close" => {
+            end_dashboard_session(window.app_handle());
+            window.destroy()
+        }
         _ => return Err("Invalid window action."),
     }
     .map_err(failed)?;
@@ -1425,10 +1435,13 @@ pub fn run() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == settings::WINDOW {
-                    window.state::<Settings>().cancel_login();
-                    if let Ok(workflows) = &window.state::<Host>().workflows {
-                        workflows.close_trials();
+                    if let Some(webview) = window.get_webview_window(settings::WINDOW) {
+                        if webview.eval("if (typeof requestDashboardClose === 'function') requestDashboardClose(); else window.__TAURI__.core.invoke('settings_window', { action: 'close' });").is_ok() {
+                            api.prevent_close();
+                            return;
+                        }
                     }
+                    end_dashboard_session(window.app_handle());
                 }
                 if window.label() != REVIEW_WINDOW {
                     return;

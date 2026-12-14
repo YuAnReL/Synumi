@@ -28,6 +28,7 @@
   let entries = [], bindings = new Map(), bindingControls = [];
   let entryCategory = "text", entryMethods = [];
   let entryPath = null, savedRevision = null, savedLaunchCondition = null, latestInput = null;
+  let savedSnapshot = null, hasUnsavedChanges = false, pendingNavigation = null;
   const graph = ui("graph");
 
   function elem(tag, title) {
@@ -60,6 +61,47 @@
   }
   function multilineValid(value, multiline) {
     return !value.includes("\0") && Array.from(value).length <= multiline.max_chars;
+  }
+  function setCopy(name, key) {
+    const target = ui(name);
+    if (target.dataset.i18n === key) return;
+    target.dataset.i18n = key;
+    target.textContent = say(key);
+  }
+  function localSettings() {
+    return {
+      shortcut: ui("shortcut").value.trim(), profile: ui("profile").value || null,
+      source: managedInput() ? null : ui("source").value.trim() || null,
+      launch_condition: ui("launch-condition").value,
+      ...(scriptedInput() ? { entry_bindings: Object.fromEntries([...bindings].sort()) } : {}),
+    };
+  }
+  function snapshot() {
+    const { parameters = {}, ...definition } = draft ?? {};
+    const schemas = {}, values = {};
+    for (const [key, { value, ...schema }] of Object.entries(parameters)) {
+      schemas[key] = schema;
+      values[key] = value;
+    }
+    return {
+      definition: JSON.stringify({ ...definition, parameters: schemas }),
+      settings: JSON.stringify({ ...localSettings(), values }),
+    };
+  }
+  function updateSaveState(invalidParameters, unavailable) {
+    const current = snapshot();
+    const newDefinition = !id || current.definition !== savedSnapshot?.definition;
+    const settingsChanged = current.settings !== savedSnapshot?.settings;
+    hasUnsavedChanges = Boolean(draft && (newDefinition || settingsChanged || invalidParameters || caseDirty));
+    const action = !id ? "workflowPublishFirst" : !builtin && newDefinition
+      ? "workflowPublishUpdate" : "workflowSaveSettings";
+    setCopy("freeze", action);
+    setCopy("leave-save", action);
+    setCopy("save-state", !id ? "workflowDraftUnpublished" : !builtin && newDefinition
+      ? "workflowDraftUnpublishedUpdate" : hasUnsavedChanges ? "workflowUnsaved"
+        : builtin ? "workflowSettingsSaved" : "workflowPublished");
+    ui("save-state").toggleAttribute("data-unsaved", hasUnsavedChanges);
+    ui("leave-save").disabled = ui("freeze").disabled = !hasUnsavedChanges || unavailable;
   }
   function update() {
     let invalidParameters = false;
@@ -110,8 +152,9 @@
     ui("test-save").disabled = busy || !caseDirty;
     const needsSources = ui("launch-condition").value === "match_input";
     const changedLaunchCondition = id && ui("launch-condition").value !== savedLaunchCondition;
-    ui("freeze").disabled = busy || invalidParameters || !draft ||
-      (!changedLaunchCondition && (!dependenciesReady || (needsSources && unbound)));
+    setCopy("launch-hint", needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
+    updateSaveState(invalidParameters, busy || invalidParameters || !draft ||
+      (!changedLaunchCondition && (!dependenciesReady || (needsSources && unbound))));
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || (!builtin && checked("input").join() === "text") ||
@@ -127,8 +170,20 @@
     if (busy) return;
     busy = true;
     update();
-    try { await task(); } catch (error) { status(String(error), true); }
+    try { return await task(); } catch (error) { status(String(error), true); }
     finally { busy = false; update(); }
+  }
+  function beforeLeave(navigate) {
+    if (busy || pendingNavigation) return;
+    if (!session || !hasUnsavedChanges) { void navigate(); return; }
+    pendingNavigation = navigate;
+    ui("leave-dialog").showModal();
+  }
+  function leaveEditor() {
+    const navigate = pendingNavigation;
+    pendingNavigation = null;
+    ui("leave-dialog").close();
+    return navigate;
   }
   function closeSession() {
     stopShortcutRecording();
@@ -151,9 +206,10 @@
     ui("list").replaceChildren(...items.map((item) => {
       const row = elem("li");
       const open = button(displayName(item.name, item.builtin), () => {
-        ui("entries-panel").hidden = true;
-        if (session && id === item.id) ui("editor").hidden = false;
-        if (!session || id !== item.id) void perform(async () => openDraft(await call("read", item.id)));
+        if (session && id === item.id) {
+          ui("entries-panel").hidden = true;
+          ui("editor").hidden = false;
+        } else beforeLeave(() => perform(async () => openDraft(await call("read", item.id))));
       });
       open.className = "workflow-open";
       libraryButtons.push({ id: item.id, open });
@@ -205,6 +261,7 @@
     id = saved?.id ?? null;
     builtin = Boolean(saved?.builtin);
     for (const name of ["composer", "attach-trial", "include-history-row"]) ui(name).hidden = builtin;
+    ui("read-only").hidden = !builtin;
     draft = saved?.workflow ?? imported;
     ui("launch-condition").value = saved?.launch_condition ?? "match_input";
     savedLaunchCondition = saved ? ui("launch-condition").value : null;
@@ -231,6 +288,7 @@
     ui("welcome").hidden = true;
     ui("editor").hidden = false;
     ui("workspace").scrollTop = 0;
+    ui("tools-body").scrollTop = 0;
     fillInput();
     fillTestCase(id ? await call("test_case_get", caseAddress()) : null);
     await loadProfiles(saved?.profile);
@@ -239,6 +297,7 @@
       await loadInputDiagnostic();
     }
     draw();
+    savedSnapshot = snapshot();
     await refreshDependencies();
     if (id) await loadHistory();
     const shortcutUnavailable = Boolean(saved?.shortcut && !saved.registered);
@@ -344,7 +403,6 @@
     const entries = Object.entries(draft?.parameters ?? {});
     ui("parameters").hidden = !draft;
     ui("parameters-empty").hidden = entries.length > 0;
-    ui("parameters-hint").hidden = entries.length === 0;
     parameterInputs = [];
     const ordered = entries.filter(([, parameter]) => !parameter.multiline?.when)
       .flatMap((entry) => [entry, ...entries.filter(([, parameter]) => parameter.multiline?.when?.parameter === entry[0])]);
@@ -560,12 +618,19 @@
   function draw() {
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
     ui("no-draft").hidden = Boolean(draft);
-    for (const name of ["graph-tools", "publish"]) ui(name).hidden = !draft;
+    for (const name of ["graph-tools", "publish", "direct-shortcut"]) ui(name).hidden = !draft;
     graph.hidden = !visibleWorkflow();
     ui("report-view").hidden = !reportView;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
     drawParameters();
     drawInputBindings();
+    const input = draft?.nodes.find((node) => node.type === "input");
+    const fields = interactiveInput()?.fields ?? (input?.modalities ?? []).map((modality) => ({
+      modality, required: input.requires?.includes(modality) ?? input.modalities.length === 1,
+    }));
+    ui("launch-inputs").replaceChildren(...fields.map((field) => elem("li",
+      say(field.required ? "workflowLaunchInputRequired" : "workflowLaunchInputOptional")
+        .replace("{input}", field.label ? localized(field.label) : modeName(field.modality)))));
     drawDependencies();
     if (visibleWorkflow()) void renderGraph();
   }
@@ -925,7 +990,7 @@
     if (session && payload === id) void loadInputDiagnostic().catch(() => {});
   });
   window.addEventListener("pagehide", closeSession);
-  ui("new").addEventListener("click", () => void perform(() => openDraft()));
+  ui("new").addEventListener("click", () => beforeLeave(() => perform(() => openDraft())));
   ui("entries-open").addEventListener("click", () => void perform(async () => {
     const [, methods] = await Promise.all([loadEntries(), call("input_methods")]);
     entryMethods = methods;
@@ -1013,23 +1078,40 @@
     }
   });
   ui("back").addEventListener("click", () => {
-    if (busy) return;
-    const active = libraryButtons.find((entry) => entry.id === id)?.open;
-    closeSession();
-    ui("editor").hidden = true;
-    ui("input-probe-result").replaceChildren();
-    ui("welcome").hidden = false;
-    status("");
-    update();
-    (active ?? ui("new")).focus();
+    beforeLeave(() => {
+      const active = libraryButtons.find((entry) => entry.id === id)?.open;
+      closeSession();
+      ui("editor").hidden = true;
+      ui("input-probe-result").replaceChildren();
+      ui("welcome").hidden = false;
+      status("");
+      update();
+      (active ?? ui("new")).focus();
+    });
+  });
+  ui("leave-continue").addEventListener("click", leaveEditor);
+  ui("leave-dialog").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    leaveEditor();
+  });
+  ui("leave-discard").addEventListener("click", () => void leaveEditor()?.());
+  ui("leave-save").addEventListener("click", async () => {
+    if (ui("leave-save").disabled) return;
+    const navigate = leaveEditor();
+    if (await perform(saveWorkflow)) void navigate?.();
+  });
+  window.addEventListener("synumi-dashboard-close", (event) => {
+    if (!session || !hasUnsavedChanges) return;
+    event.preventDefault();
+    beforeLeave(event.detail);
   });
   ui("import").addEventListener("click", () => ui("package").click());
-  ui("package").addEventListener("change", () => void perform(async () => {
+  ui("package").addEventListener("change", () => {
     const file = ui("package").files[0];
     if (!file) return;
     ui("package").value = "";
-    await openDraft(null, await call("import", await encode(file, 8 * 1024 * 1024)));
-  }));
+    beforeLeave(() => perform(async () => openDraft(null, await call("import", await encode(file, 8 * 1024 * 1024)))));
+  });
   ui("export").addEventListener("click", () => void perform(async () => {
     const result = await call("export", id);
     download(result.name.replace(/[<>:"/\\|?*]/g, "_") + ".synumi", result.bytes, "application/zip");
@@ -1289,22 +1371,28 @@
     if (record.default_test_case) fillTestCase(record.default_test_case);
     showTrial(record);
   }));
-  ui("freeze").addEventListener("click", () => void perform(async () => {
-    if (!draft) return;
+  async function saveWorkflow() {
+    const current = snapshot();
     await saveTestCase();
-    const saved = await call("freeze", { id, session, workflow: draft, shortcut: ui("shortcut").value,
-      profile: ui("profile").value || null, source: managedInput() ? null : ui("source").value.trim() || null,
-      launch_condition: ui("launch-condition").value,
-      ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}) });
+    if (id && current.definition === savedSnapshot?.definition && current.settings === savedSnapshot?.settings) {
+      return true;
+    }
+    const settingsOnly = ui("freeze").dataset.i18n === "workflowSaveSettings";
+    const saved = await call("freeze", { id, session, workflow: draft, ...localSettings() });
     id = saved.id;
     builtin = saved.builtin;
     savedRevision = saved.revision ?? null;
     savedLaunchCondition = saved.launch_condition;
     ui("shortcut").value = saved.shortcut;
     draw();
+    savedSnapshot = snapshot();
     await loadHistory(); await loadList();
-    status(saved.shortcut ? "workflowFrozen" : "workflowLauncherFrozen");
-  }));
+    status(settingsOnly ? "workflowSettingsSaved" : saved.shortcut ? "workflowFrozen" : "workflowLauncherFrozen");
+    return true;
+  }
+  ui("freeze").addEventListener("click", () => {
+    if (!ui("freeze").disabled) void perform(saveWorkflow);
+  });
 
   ui("zoom-in").addEventListener("click", () => graphView?.zoomIn());
   ui("zoom-out").addEventListener("click", () => graphView?.zoomOut());
