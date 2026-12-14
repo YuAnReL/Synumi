@@ -201,7 +201,8 @@ input::placeholder { color: var(--muted-text); }
   scrollbar-width: thin;
 }
 .workflow-stage > .workflow-group { flex: none; margin: 0; }
-.workflow-stage > .workflow-composer { margin-block-start: auto; }
+.workflow-stage > .workflow-graph-panel { margin-block-start: auto; }
+.workflow-stage > .workflow-graph-panel:has(+ .workflow-composer[hidden]) { margin-block-end: auto; }
 .workflow-dialogue { flex: 1; min-height: 96px; overflow: auto; padding: 0 4px; list-style: none; scrollbar-width: thin; }
 .workflow-dialogue:empty { display: none; }
 .workflow-dialogue li { width: fit-content; max-width: 90%; margin: 7px 0; padding: 8px 11px; border: 1px solid var(--group-border); border-radius: 10px; background: var(--group-surface); }

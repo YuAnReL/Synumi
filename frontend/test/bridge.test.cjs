@@ -1120,6 +1120,11 @@ async function openBuiltInPolish(custom, workflowAction, shortcut = "") {
   return fixture;
 }
 
+test("the workflow diagram sits between the conversation history and the message box in document order", () => {
+  const sections = rendererSource("settings.html").matchAll(/id="(workflow-(?:dialogue|graph|composer))"/g);
+  assert.deepEqual(Array.from(sections, ([, id]) => id), ["workflow-dialogue", "workflow-graph", "workflow-composer"]);
+});
+
 test("the Dashboard keeps the workflow library and toggles the tools independently of the editor", async () => {
   const { byId, generalTab, workflowsTab, requests, settle, focused } = await openBuiltInPolish();
   const active = byId("workflow-list").children[0].children[0];
