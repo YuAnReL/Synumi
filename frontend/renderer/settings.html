@@ -186,6 +186,7 @@
                 <button id="workflow-entry-category-text" type="button" class="secondary" aria-pressed="true" data-i18n="workflowText">Text</button>
                 <button id="workflow-entry-category-image" type="button" class="secondary" aria-pressed="false" data-i18n="workflowImage">Image</button>
                 <button id="workflow-entry-category-audio" type="button" class="secondary" aria-pressed="false" data-i18n="workflowAudio">Audio</button>
+                <button id="workflow-entry-category-file" type="button" class="secondary" aria-pressed="false" data-i18n="workflowFile">File</button>
               </div>
               <label class="workflow-field"><span data-i18n="workflowInputMethod">Acquisition method</span>
                 <select id="workflow-entry-kind"></select>
@@ -285,6 +286,7 @@
                     <label><input id="workflow-input-text" type="checkbox" checked> <span data-i18n="workflowText">Text</span></label>
                     <label><input id="workflow-input-audio" type="checkbox"> <span data-i18n="workflowAudio">Audio</span></label>
                     <label><input id="workflow-input-image" type="checkbox"> <span data-i18n="workflowImage">Image</span></label>
+                    <input id="workflow-input-file" type="checkbox" hidden>
                     <label><input id="workflow-input-video" type="checkbox"> <span data-i18n="workflowVideo">Video</span></label>
                   </div>
                   <label class="workflow-field"><span data-i18n="workflowInputSource">Source</span>
@@ -351,6 +353,8 @@
                   <p id="workflow-test-case-state" class="muted" role="status"></p>
                   <button id="workflow-test-save" type="button" class="secondary" data-i18n="workflowTestSave">Save test case</button>
                   <label class="workflow-field"><span><input id="workflow-real-actions" type="checkbox"> <span data-i18n="workflowRealActions">Run network requests and copy to the clipboard</span></span></label>
+                  <p id="workflow-file-note" class="muted" hidden></p>
+                  <button id="workflow-debug-file" type="button" class="secondary" data-i18n="workflowFileTest" hidden>Choose file and test</button>
                   <button id="workflow-debug" type="button" class="secondary" data-i18n="workflowDebug">Test draft</button>
                   <button id="workflow-attach-trial" type="button" class="secondary" data-i18n="workflowAttachTrial" disabled>Use test in next message</button>
                   <div id="workflow-debug-result" hidden></div>

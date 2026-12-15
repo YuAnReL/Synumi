@@ -829,8 +829,11 @@ async fn run_workflow_input(
         }
     };
     let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
+    let failure = result.report.nodes.iter().filter(|step| step.status == "failed")
+        .filter_map(|step| step.detail.as_deref().or(step.error))
+        .find_map(workflow::file_error_key).map(Failure::File).unwrap_or(Failure::Model);
     record.mark(result.report);
-    let proposal = result.data.and_then(|data| data.text).ok_or(Failure::Model)?;
+    let proposal = result.data.and_then(|data| data.text).ok_or(failure)?;
     if let Some(snapshot) = draft.input() {
         let Some(verified) =
             while_live(app, id, original, text_input.verify(snapshot, companion(app))).await

@@ -20,6 +20,7 @@ const FORM_ALIAS: &str = "$form";
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputFault {
+    FileBudgetExceeded,
     BindingMissing,
     PermissionDenied,
     ReadFailed,
@@ -32,6 +33,7 @@ pub enum InputFault {
 impl InputFault {
     pub fn reason(self) -> &'static str {
         match self {
+            Self::FileBudgetExceeded => "File input budget exceeded. Run this workflow directly.",
             Self::BindingMissing => "An input entry must be bound on this device.",
             Self::PermissionDenied => "The system denied access to the input.",
             Self::ReadFailed => "The input could not be read.",
@@ -49,6 +51,7 @@ pub enum InputMiss {
     Empty,
     Unreadable,
     FormatMissing,
+    FileTooLarge,
     FileMissing,
     SourceChanged,
 }
@@ -59,6 +62,7 @@ impl InputMiss {
             Self::Empty => "The entry contains no usable data.",
             Self::Unreadable => "The focused control could not provide text.",
             Self::FormatMissing => "The requested format was not present.",
+            Self::FileTooLarge => "The file exceeds 16 MiB.",
             Self::FileMissing => "The bound file could not be found.",
             Self::SourceChanged => "The source changed after the shortcut was pressed.",
         }
@@ -155,7 +159,7 @@ pub fn validate_acquired_input(
     data: &Data,
 ) -> Result<Option<InputMismatch>, InputFault> {
     if workflow.scripted_input().is_none() && workflow.interactive_input().is_none() {
-        return data.validate().then_some(None).ok_or(InputFault::InvalidResult);
+        return (data.file.is_none() && data.validate()).then_some(None).ok_or(InputFault::InvalidResult);
     }
     validate_selected_input(workflow, workspace, data)
 }
@@ -205,6 +209,10 @@ fn validate_selected_input(
 
 pub fn input_data_modalities(workspace: &Path, data: &Data) -> Result<Vec<Modality>, InputFault> {
     let mut present = Vec::new();
+    if let Some(file) = &data.file {
+        if !file.valid() { return Err(InputFault::InvalidResult); }
+        present.push(Modality::File);
+    }
     if data
         .text
         .as_ref()
@@ -253,6 +261,10 @@ impl FormInput {
 // The script receives the objects but cannot assign provenance to a new one.
 const BIND_INPUT: &str = r#"
     (nativeRead, lastCopyAgeMs, hasFormInput) => {
+        const files = new WeakMap();
+        const rememberFile = files.set.bind(files);
+        const freeze = Object.freeze;
+        const own = Object.hasOwn;
         const origins = new WeakMap();
         const errors = new WeakMap();
         const setOrigin = origins.set.bind(origins);
@@ -265,6 +277,7 @@ const BIND_INPUT: &str = r#"
                 const result = await nativeRead(...arguments_);
                 if (result.status === "ok") {
                     setOrigin(result.data, result.source);
+                    if (own(result.data, "file")) rememberFile(freeze(result.data.file), result.source);
                 } else if (result.status === "error") {
                     const error = new ErrorType(result.reason);
                     error.code = result.code;
@@ -274,7 +287,7 @@ const BIND_INPUT: &str = r#"
                 return result;
             }
         });
-        return { api, sourceOf: origins.get.bind(origins), errorOf: errors.get.bind(errors) };
+        return { api, fileOf: files.get.bind(files), sourceOf: origins.get.bind(origins), errorOf: errors.get.bind(errors) };
     }
 "#;
 
@@ -405,7 +418,7 @@ where
         let result_error = |_| InputFault::InvalidResult;
         let bind: Function = ctx.eval(BIND_INPUT).map_err(script_error)?;
         let has_form_input = sources.form.is_some();
-        let bridge = bind_reader(&ctx, input, allowed, sources.form, cache, read).map_err(script_error)?;
+        let bridge = bind_reader(&ctx, input, allowed, sources.form.clone(), cache.clone(), read).map_err(script_error)?;
         let copy_age = sources.last_copy_age_ms.map_or_else(
             || rquickjs::Value::new_null(ctx.clone()),
             |age| rquickjs::Value::new_float(ctx.clone(), age as f64),
@@ -415,6 +428,7 @@ where
             .map_err(script_error)?;
         let api: rquickjs::Object = bindings.get("api").map_err(script_error)?;
         let source_of: Function = bindings.get("sourceOf").map_err(script_error)?;
+        let file_of: Function = bindings.get("fileOf").map_err(script_error)?;
         let error_of: Function = bindings.get("errorOf").map_err(script_error)?;
         let parameters = ctx
             .json_parse(parameters.to_string())
@@ -439,6 +453,12 @@ where
             Err(_) => return Err(InputFault::InvalidResult),
         };
         let data: JsValue = result.get("data").map_err(result_error)?;
+        let raw_file = data.as_object().map(|obj| obj.get::<_, JsValue>("file")).transpose().map_err(result_error)?;
+        let file_source = match raw_file.filter(|value| !value.is_undefined()) {
+            Some(file) => Some(file_of.call::<_, Option<String>>((file,)).map_err(result_error)?
+                .ok_or(InputFault::InvalidResult)?),
+            None => None,
+        };
         let origin = source_of
             .call::<_, Option<String>>((data,))
             .map_err(result_error)?;
@@ -448,7 +468,24 @@ where
             .ok_or(InputFault::InvalidResult)?
             .to_string()
             .map_err(result_error)?;
-        let response = serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?;
+        let mut response: ScriptResult = serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?;
+        if let ScriptResult::Ready { data } = &mut response {
+            match (&data.file, file_source) {
+                (Some(descriptor), Some(alias)) => {
+                    let snapshot = if let Some(form) = &sources.form {
+                        form.data.file.clone()
+                    } else {
+                        match cache.lock().await.get(&(alias, Modality::File)) {
+                            Some(Ok(InputRead::Found(original))) => original.file.clone(),
+                            _ => None,
+                        }
+                    };
+                    data.file = Some(snapshot.filter(|f| f.matches(descriptor)).ok_or(InputFault::InvalidResult)?);
+                }
+                (None, None) => {}
+                _ => return Err(InputFault::InvalidResult),
+            }
+        }
         Ok((response, origin))
     });
     match tokio::time::timeout_at(deadline.into(), execution).await {
@@ -507,7 +544,7 @@ where
                     Err(InputFault::InvalidRead)
                 };
                 let value = match result {
-                    Ok(InputRead::Found(data)) => json!({"status":"ok","data":data,"source":source}),
+                    Ok(InputRead::Found(data)) => json!({"status":"ok","data":data.script_value(),"source":source}),
                     Ok(InputRead::Unavailable(code)) => {
                         json!({"status":"unavailable","code":code,"reason":code.reason()})
                     }
@@ -530,5 +567,5 @@ fn read_modality(kind: Input, allowed: &[Modality], requested: Option<&str>) -> 
         return available.find(|kind| *kind == requested);
     }
     let first = available.next()?;
-    available.next().is_none().then_some(first)
+    (first != Modality::File && available.next().is_none()).then_some(first)
 }

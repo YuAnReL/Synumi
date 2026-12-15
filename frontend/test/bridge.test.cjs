@@ -1261,7 +1261,7 @@ test("data entries list the host's methods by modality and use that modality whe
     { kind: "focused_text", modalities: ["text"] },
     { kind: "selected_text", modalities: ["text"] },
     { kind: "clipboard", modalities: ["text", "image"] },
-    { kind: "file", modalities: ["text", "audio", "image", "video"] },
+    { kind: "file", modalities: ["text", "audio", "image", "video", "file"] },
   ];
   const entries = methods.filter(({ kind }) => kind !== "file")
     .map(({ kind }) => ({ id: kind, revision: "builtin", name: kind, kind }));
@@ -1303,11 +1303,16 @@ test("data entries list the host's methods by modality and use that modality whe
   assert.equal(byId("workflow-entry-id").value, "local");
   click("entry-probe");
   await settle();
+  click("entry-category-file");
+  assert.deepEqual(Array.from(offered()), ["file"]);
+  click("entry-probe");
+  await settle();
   const probes = requests.filter(({ action }) => action === "workflow_input_entry_probe").map(({ value }) => ({ ...value }));
   assert.deepEqual(probes, [
     { id: "selected_text", modality: "text" },
     { id: "clipboard", modality: "image" },
     { id: "local", modality: "audio" },
+    { id: "local", modality: "file" },
   ]);
 });
 
@@ -1414,6 +1419,33 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
   return { actions, byId: document.getElementById, settle };
 }
 
+test("whole files are independent of images and cancelling replacement keeps the current file", async () => {
+  const replies = [{ name: "<orders>.xlsx · 30 B" }, null, { name: "new.xlsx · 90 B" }];
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "file", label: "Orders", methods: ["file"], required: true },
+    { modality: "image", label: "Image", methods: ["file"], required: true },
+  ], { image: "sample.png" }, (action) => action.kind === "file" ? replies.shift() : null);
+  const [field, image] = byId("form-fields").children;
+  const [choose, remove] = field.children.find(({ className }) => className === "form-actions").children;
+  const label = (group) => group.children.find(({ className }) => className === "form-attachment").textContent;
+  const click = async (control) => { control.dispatchEvent(new Event("click")); await settle(); };
+  assert.equal(byId("form-submit").disabled, true);
+  await click(choose);
+  assert.deepEqual(actions[0], { kind: "file", modality: "file" });
+  assert.equal(byId("form-submit").disabled, false);
+  assert.equal(choose.textContent, "Replace file");
+  await click(choose);
+  assert.equal(label(field), "<orders>.xlsx · 30 B");
+  await click(choose);
+  assert.equal(label(field), "new.xlsx · 90 B");
+  byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
+  await click(remove);
+  assert.equal(label(image), "sample.png");
+  assert.equal(byId("form-submit").disabled, true);
+});
+
 test("the input form blocks submission until all required text and attachments are present", async () => {
   const { actions, byId, settle } = await inputFormFixture([
     { modality: "text", label: "Notes", required: true, methods: ["paste"] },
@@ -1496,6 +1528,30 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   const frozen = requests.find(({ action }) => action === "workflow_freeze");
   assert.deepEqual({ ...frozen.value.entry_bindings }, { focused: focused.id, reference: file.id });
   assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
+});
+
+test("version 7 previews request a one-off native file without saving a binding", async () => {
+  const draft = { version: 7, name: "Read a file", nodes: [{ id: "input", type: "input", modalities: ["file"],
+    script: "scripts/read.js", sources: { document: "file" }, requires: ["file"] }], routes: [], wires: [] };
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_generate") return { draft };
+    if (action === "workflow_debug") return null;
+  });
+  const click = async (id) => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  await click("back");
+  await click("new");
+  byId("workflow-launch-condition").value = "open_form";
+  byId("workflow-request").value = "Read a document";
+  await click("generate");
+  assert.equal(byId("workflow-debug-file").hidden, false);
+  assert.equal(byId("workflow-debug").hidden, true);
+  assert.equal(byId("workflow-launch-inputs").children[0].textContent, "File · Required");
+  await click("debug-file");
+  const request = requests.find(({ action }) => action === "workflow_debug").value;
+  assert.equal(request.choose_file, true);
+  assert.equal(request.source, null);
+  assert.equal(request.real_actions, false);
+  assert.ok(requests.every(({ action }) => action !== "workflow_test_case_save"));
 });
 
 test("the editor freezes a launch setting independently of the generated graph", async () => {

@@ -56,6 +56,16 @@ test("the workflow graph draws one connection for all data going to the same tar
   );
 });
 
+test("a whole file and a question are separate stripes on one connection", () => {
+  const workflow = fixture.workflowGraphFixture("initial");
+  workflow.wires = [
+    { from: "input", to: "prepare", field: "file" },
+    { from: "input", to: "prepare", field: "text" },
+  ];
+  const edge = buildGraph(workflow).edges.find(({ source }) => source === "input");
+  assert.deepEqual(edge.modalities, ["text", "file"]);
+});
+
 test("execution runs left to right with parallel branches stacked without overlap", () => {
   const { positions } = buildGraph(fixture.workflowGraphFixture("initial"));
   const input = positions.get("input");

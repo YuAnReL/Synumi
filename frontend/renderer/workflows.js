@@ -6,8 +6,8 @@
     window.__TAURI__.core.invoke("settings_action", { action: "workflow_" + action, value });
   const { text } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
-  const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video" };
-  const entryCategories = ["text", "image", "audio"];
+  const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video", file: "File" };
+  const entryCategories = ["text", "image", "audio", "file"];
   const entryLabels = { focused_text: "workflowInputFocusedEntry", selected_text: "workflowInputSelectedEntry",
     clipboard: "workflowInputClipboardEntry", file: "workflowInputLocalFile" };
   const modeName = (kind) => say("workflow" + modes[kind], kind);
@@ -154,15 +154,24 @@
     const changedLaunchCondition = id && ui("launch-condition").value !== savedLaunchCondition;
     setCopy("launch-hint", needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
     updateSaveState(invalidParameters, busy || invalidParameters || !draft ||
-      (!changedLaunchCondition && (!dependenciesReady || (needsSources && unbound))));
+      (!changedLaunchCondition && !dependenciesReady) ||
+      (needsSources && unbound && (!changedLaunchCondition || draft.version === 7)));
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || (!builtin && checked("input").join() === "text") ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
+    const files = scriptedInput()?.modalities.includes("file");
+    ui("debug-file").hidden = !files;
+    ui("debug-file").disabled = busy || invalidParameters || !dependenciesReady;
+    ui("debug").hidden = Boolean(files && scriptedInput().requires.includes("file"));
+    ui("file-note").hidden = !files;
+    if (files) ui("file-note").textContent = say("workflowFileNotice") +
+      (draft.nodes.some((node) => node.type === "llm") ? " " + say("workflowFileModel") : "");
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
     ui("source-label").hidden = ui("source-type").value !== "file";
     const input = checked("input");
+    ui("sample").parentElement?.toggleAttribute("hidden", Boolean(files && !input.includes("text")));
     ui("sample-audio-label").hidden = !input.includes("audio");
     ui("sample-vision-label").hidden = !input.some((value) => value === "image" || value === "video");
   }
@@ -531,6 +540,7 @@
       }
     }
     if (preview?.text != null) target.append(elem("pre", preview.text));
+    if (preview?.file) target.append(elem("p", preview.file.name + " · " + preview.file.size + " B"));
     if (preview?.audio) target.append(elem("p", modeName("audio")));
     if (preview?.vision) target.append(elem("p", modality ? modeName(modality) : say("workflowImage") + " / " + say("workflowVideo")));
     if (preview?.image && window.createImageBitmap) {
@@ -939,14 +949,19 @@
       const summary = [step.name, say("workflowState_" + step.status, step.status), step.exit, step.elapsed_ms + " ms"];
       detail.append(elem("summary", summary.filter(Boolean).join(" · ")));
       const values = recordValues(step);
-      if (step.error) detail.append(elem("p", say(step.error) + (step.detail ? " · " + step.detail : "")));
+      if (step.error) detail.append(elem("p", say(step.error) + (step.detail ? " · " + say(step.detail) : "")));
       if (Object.keys(values).length) detail.append(elem("pre", JSON.stringify(values, null, 2)));
       detail.append(button(say("workflowReportInGraph"), () => void perform(() => showReportOnGraph(record, isTrial, step.id))));
       row.append(detail); list.append(row);
     }
     target.append(list);
     target.append(button(say("workflowReportInGraph"), () => void perform(() => showReportOnGraph(record, isTrial))));
-    if (record.trace_available) {
+    if (report.nodes.some((step) => step.output?.file)) {
+      target.append(elem("p", say("workflowFileReselect")));
+      if (scriptedInput()?.modalities.includes("file")) {
+        target.append(button(say("workflowFileTest"), () => void perform(() => testDraft(true))));
+      }
+    } else if (record.trace_available) {
       target.append(button(say("workflowTestReplay"), () => void perform(async () => {
         if (!draft) return;
         const source = reportAddress(record, isTrial);
@@ -1354,10 +1369,12 @@
     await refreshDependencies();
     status(dependenciesReady ? "workflowDependenciesReady" : "workflowDependenciesNotPrepared", !dependenciesReady);
   }));
-  ui("debug").addEventListener("click", () => void perform(async () => {
+  ui("debug").addEventListener("click", () => void perform(() => testDraft(false)));
+  ui("debug-file").addEventListener("click", () => void perform(() => testDraft(true)));
+  async function testDraft(chooseFile) {
     await saveTestCase();
     const source = !hasTestInput() && !managedInput() && ui("source-type").value === "file" ? ui("source").value.trim() || null : null;
-    if (!hasTestInput() && !source) {
+    if (!chooseFile && !hasTestInput() && !source) {
       await submitAgent(say("workflowTestGenerateRequest"));
       return;
     }
@@ -1365,12 +1382,13 @@
     leaveReport();
     const record = await call("debug", {
       session, workflow_id: id, workflow: draft, profile: ui("profile").value || null, sample: {},
-      source, real_actions: ui("real-actions").checked,
+      source, real_actions: ui("real-actions").checked, ...(chooseFile && { choose_file: true }),
     });
+    if (!record) { status(""); return; }
     attachTrial = false;
     if (record.default_test_case) fillTestCase(record.default_test_case);
     showTrial(record);
-  }));
+  }
   async function saveWorkflow() {
     const current = snapshot();
     await saveTestCase();

@@ -3,7 +3,7 @@ const cardHeight = 60;
 const portSpacing = 16;
 const columnGap = 72;
 const rowGap = 24;
-const fields = ["text", "audio", "vision"];
+const fields = ["text", "audio", "vision", "file"];
 const executionPort = "execution";
 
 export function positionInspector(node, canvas, contentHeight) {

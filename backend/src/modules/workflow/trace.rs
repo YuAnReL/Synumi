@@ -47,6 +47,7 @@ impl RunTrace {
     pub(super) fn capture(&self, data: &Data) -> io::Result<Data> {
         Ok(Data {
             text: data.text.clone(),
+            file: data.file.as_ref().map(super::FileSnapshot::summary),
             audio: self.media(data.audio.as_ref())?,
             vision: self.media(data.vision.as_ref())?,
         })
@@ -89,6 +90,9 @@ pub fn trace_node(directory: &Path, node: &str) -> io::Result<NodeTrace> {
 
 pub fn trace_sample(directory: &Path) -> io::Result<Sample> {
     let data: Data = read_json(&directory.join("input.json"), DATA_LIMIT)?;
+    if data.file.is_some() {
+        return Err(io::Error::other("workflowFileReselect"));
+    }
     let encode = |media: Option<Media>| {
         media
             .map(|media| {

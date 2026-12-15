@@ -74,7 +74,11 @@ The diagram sits between the conversation history and the message box. It runs f
 
 To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
 
-Under **Dashboard → Workflows → Data entries**, choose Text, Image, or Audio and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.
+Under **Dashboard → Workflows → Data entries**, choose Text, Image, Audio, or File and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.
+
+For a whole document, use **File**. Choose **Always open, then enter input** to pick one file each time, or bind a fixed local file for matching. Use **Choose file and test** to try a new file without changing the binding. [Example workflow](skills/synumi-workflow/assets/document/workflow.json) · [File scripting guide](skills/synumi-workflow/references/workflow-format.md#whole-files-version-7)
+
+A file can be up to 16 MiB. Scripts can read bytes, decode UTF-8 (up to 1 MiB) or extract PDF text by page, DOCX paragraphs and tables, and XLSX cell ranges locally. The first visible sheet is selected by default. Scanned pages need OCR, which is not included. Incomplete extraction stops by default. Scripts may use the network, and model steps send their inputs to the selected provider. History can contain derived text and generated files. Choose the original again for a new test.
 
 Choose **Data entries → Image → Take screenshot** to capture an area of the display. Crop or annotate the image, then select **Copy image** or **Save PNG**. An interactive form that offers **Take screenshot** also lets you select **Use this image**, review the preview, and select **Run**.
 

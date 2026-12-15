@@ -278,6 +278,7 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
     let session = check(&host, &mut active, id)?;
     Ok(json!({
         "name": session.item.workflow.name,
+        "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
         "language": window.state::<Settings>().ui_language(),
         "fields": session.fields,
         "attachments": session.attachments.iter().map(|(modality, attachment)| (*modality, attachment.name.as_str()))
@@ -389,7 +390,7 @@ async fn attach(
         .map_err(|_| "workflowInvalidMedia")?;
     let data = match reply {
         Ok(InputRead::Found(data)) => data,
-        #[cfg(target_os = "macos")]
+        Ok(InputRead::Unavailable(miss)) if modality == Modality::File => return Err(acquisition::file_error(miss)),
         Err(workflow::InputFault::PermissionDenied) => {
             return Err("workflowInputFault_permission_denied")
         }
@@ -398,6 +399,10 @@ async fn attach(
     let mut active = host.form.0.lock().unwrap();
     let attachments = &mut check(&host, &mut active, activity.id)?.attachments;
     let replaced = attachments.keys().copied().find(|other| *other != modality && other.field() == modality.field());
+    let name = match &data.file {
+        Some(file) => format!("{name} · {} B", file.size()),
+        None => name,
+    };
     let value = json!({"modality": modality, "name": name, "replaced": replaced});
     attachments.retain(|other, _| other.field() != modality.field());
     attachments.insert(modality, Arc::new(Attachment { name, data, workspace }));

@@ -34,6 +34,7 @@ struct AuthorSession {
 }
 
 pub(super) struct TrialMetadata {
+    pub file: Option<workflow::FileSnapshot>,
     pub request: String,
     pub revision: String,
 }
@@ -114,6 +115,7 @@ struct Turn {
     trial: Option<Value>,
     revision: String,
     changed: bool,
+    sample_file: Option<workflow::FileSnapshot>,
     file_alias: Option<String>,
     verification: &'static str,
     verification_error: Option<&'static str>,
@@ -146,7 +148,7 @@ impl Workflows {
         let case = self
             .load_test_case(&address)?
             .filter(|case| !case.sample.is_empty() && case.expectation.is_none());
-        let draft = case.as_ref().map(|_| run.workflow.clone());
+        let draft = case.as_ref().filter(|_| !run.choose_file).map(|_| run.workflow.clone());
         let profile = run.profile.clone();
         let mut record = self.debug(app, host, run).await?;
         if let (Some(case), Some(draft)) = (case, draft) {
@@ -268,6 +270,7 @@ impl Workflows {
                     generate.profile.as_deref(),
                 ),
                 changed: false,
+                sample_file: None,
                 file_alias: None,
                 verification: "workflowAgentStructureChecked",
                 verification_error: None,
@@ -366,7 +369,7 @@ impl Workflows {
                 "profile":generate.profile,
                 "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
                 "trial_runs_remaining":TRIAL_LIMIT - turn.limits.trials,
-                "sample_available":turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
+                "sample_available":turn.sample_file.is_some() || turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
                 "sample_source":turn.sample.as_ref().map(|case| case.input_source),
                 "test_case_revision":turn.sample.as_ref().map(|case| &case.revision),
                 "has_expectation":turn.sample.as_ref().is_some_and(|case| case.expectation.is_some()),
@@ -551,6 +554,25 @@ impl Workflows {
         workflow: &Workflow,
         args: &AuthorArguments,
     ) -> Result<(), &'static str> {
+        if workflow.version != workflow::FILE_INPUT_VERSION {
+            turn.sample_file = None;
+        } else {
+            if let Some(file) = &args.sample_file {
+                let snapshot = workflow::FileSnapshot::synthetic(&file.name, &file.text)
+                    .ok_or("workflowSampleRequired")?;
+                if turn.limits.trials > 0 && turn.sample_file.as_ref() != Some(&snapshot) {
+                    return Err("workflowTestCaseChanged");
+                }
+                turn.sample_file = Some(snapshot);
+                if turn.sample.is_none() {
+                    let sample = Sample { text: args.sample_text.clone(), ..Default::default() };
+                    sample.validate()?;
+                    turn.sample = Some(Arc::new(TestCase::new(sample, CaseSource::Agent)));
+                    turn.uses_default = false;
+                }
+            }
+            return Ok(());
+        }
         if turn.limits.trials != 0
             || !workflow
                 .input_spec()
@@ -627,6 +649,7 @@ impl Workflows {
         };
         turn.sample = Some(Arc::new(self.case_from_record(&address)?));
         turn.uses_default = false;
+        turn.sample_file = None;
         turn.replay_of = Some(id.to_owned());
         Ok(())
     }
@@ -692,7 +715,7 @@ impl Workflows {
             return report_summary(record);
         }
         if let Some(candidate) = generate.request.draft.as_ref().filter(|draft| draft.scripted_input().is_some()) {
-            if turn.sample.as_ref().is_none_or(|case| !supports_sample(candidate, &case.sample)) {
+            if turn.sample.as_ref().is_none_or(|case| !supports_sample(candidate, &case.sample, turn.sample_file.is_some())) {
                 turn.verification_error = Some("workflowSampleRequired");
                 if turn.cancelled() || !turn.limits.take_trial(automatic) {
                     return json!({"error":"workflowAgentActionLimit","revision":turn.revision});
@@ -716,7 +739,7 @@ impl Workflows {
             let sample = turn
                 .sample
                 .as_ref()
-                .filter(|sample| supports_sample(candidate, &sample.sample))
+                .filter(|sample| supports_sample(candidate, &sample.sample, turn.sample_file.is_some()))
                 .ok_or("workflowSampleRequired")?;
             if turn.cancelled() || !turn.limits.take_trial(automatic) {
                 return Err("workflowAgentActionLimit");
@@ -728,6 +751,7 @@ impl Workflows {
             };
             progress(app, generate, key);
             let run = DebugRun {
+                choose_file: false,
                 session: generate.session.clone(),
                 workflow_id: generate.id.clone(),
                 profile: generate.profile.clone(),
@@ -736,6 +760,7 @@ impl Workflows {
                 sample: sample.sample.clone(),
                 real_actions: false,
                 author: Some(TrialMetadata {
+                    file: turn.sample_file.clone(),
                     request: generate.request_id.clone(),
                     revision: turn.revision.clone(),
                 }),
@@ -887,13 +912,14 @@ pub(super) fn draft_revision(workflow: Option<&Workflow>, profile: Option<&str>)
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
-fn supports_sample(workflow: &Workflow, sample: &Sample) -> bool {
+fn supports_sample(workflow: &Workflow, sample: &Sample, file: bool) -> bool {
     workflow.input_spec().is_some_and(|(_, modes)| {
         let accepts_vision = modes.contains(&Modality::Image) || modes.contains(&Modality::Video);
         (sample.text.is_none() || modes.contains(&Modality::Text))
             && (sample.audio.is_none() || modes.contains(&Modality::Audio))
             && (sample.vision.is_none() || accepts_vision)
-            && (sample.text.is_some() || sample.audio.is_some() || sample.vision.is_some())
+            && (!file || modes.contains(&Modality::File))
+            && (file || !sample.is_empty())
     })
 }
 

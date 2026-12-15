@@ -180,7 +180,7 @@ pub fn read_directory(directory: &Path) -> Result<Workflow, &'static str> {
         super::read_workspace_file(directory, name, limit).map_err(|_| "workflowDependenciesInvalid")
     };
     if workflow.version == super::DEPENDENCY_VERSION
-        || (matches!(workflow.version, super::SCRIPTED_INPUT_VERSION | super::INTERACTIVE_INPUT_VERSION)
+        || (matches!(workflow.version, super::SCRIPTED_INPUT_VERSION | super::INTERACTIVE_INPUT_VERSION | super::FILE_INPUT_VERSION)
             && directory.join("dependencies").exists())
     {
         let manifest = read_dependency(MANIFEST_FILE, MANIFEST_LIMIT)?;

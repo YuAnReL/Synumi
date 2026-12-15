@@ -117,7 +117,7 @@ pub fn sample(
             match field {
                 super::Field::Audio => data.audio = Some(media),
                 super::Field::Vision => data.vision = Some(media),
-                super::Field::Text => unreachable!(),
+                super::Field::Text | super::Field::File => unreachable!(),
             }
         }
     }
@@ -160,6 +160,9 @@ pub fn acquire_file(
     path: &Path,
     modality: Modality,
 ) -> Result<super::InputRead, super::InputFault> {
+    if modality == Modality::File {
+        return super::acquire_document(path);
+    }
     let bytes = match read_bounded(path, MAX_MEDIA) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

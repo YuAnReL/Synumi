@@ -206,8 +206,21 @@ pub(super) async fn run_script(
             cancelled,
             deadline: Instant::now() + Duration::from_secs(15),
         };
-        let output = execute(&source, &input, &parameters, host, module);
-        let actions = actions.take();
+        let mut output = execute(&source, &input, &parameters, host, module);
+        let mut actions = actions.take();
+        if input.file.is_some() {
+            // Arbitrary exception strings and action targets can include the original document.
+            if let Err(message) = &mut output {
+                if super::file_error_key(message).is_none() {
+                    *message = "workflowFileProcessingFailed".into();
+                }
+            }
+            for action in &mut actions {
+                if action.operation != "extractDocument" {
+                    action.target.clear();
+                }
+            }
+        }
         (output, actions)
     })
     .await
@@ -234,13 +247,18 @@ fn execute(
         Instant::now() >= deadline || cancelled.load(std::sync::atomic::Ordering::Relaxed)
     })));
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
-    let input = serde_json::to_string(input).map_err(|error| error.to_string())?;
+    let snapshot = input.file.clone();
+    let has_file = snapshot.is_some();
+    let input = input.script_value().to_string();
     let parameters = serde_json::to_string(parameters).map_err(|error| error.to_string())?;
     context.with(|ctx| {
         let invoke = || -> rquickjs::Result<String> {
-            install(&ctx, host)?;
-            ctx.globals()
-                .set("__synumiInput", ctx.json_parse(input.as_bytes())?)?;
+            install(&ctx, host.clone())?;
+            let payload = ctx.json_parse(input.as_bytes())?;
+            if let Some(file) = snapshot {
+                install_file(&ctx, &payload, host, file)?;
+            }
+            ctx.globals().set("__synumiInput", payload)?;
             ctx.globals()
                 .set("__synumiParameters", ctx.json_parse(parameters.as_bytes())?)?;
             if let Some(entry) = &entry {
@@ -280,10 +298,110 @@ fn execute(
         let data: Data = serde_json::from_str(&json).map_err(|_| {
             "run(input) must return a dictionary with text, audio and/or vision".to_owned()
         })?;
-        data.validate()
+        if has_file && data.text.as_ref().is_some_and(|text| text.len() > super::MAX_TEXT) {
+            return Err("file_output_too_large".into());
+        }
+        (data.file.is_none() && data.validate())
             .then_some(data)
             .ok_or_else(|| "Invalid JavaScript output".into())
     })
+}
+
+fn install_file<'js>(
+    ctx: &Ctx<'js>,
+    input: &rquickjs::Value<'js>,
+    host: Host,
+    file: super::FileSnapshot,
+) -> rquickjs::Result<()> {
+    use rquickjs::{Function, TypedArray};
+    let bind: Function = ctx.eval(r#"
+        (api, input, text, bytes, extract) => {
+            const file = Object.freeze(input.file)
+            const stringify = JSON.stringify
+            const integer = Number.isSafeInteger
+            function check(value) {
+                if (value !== file) throw new TypeError("file_reference_invalid")
+            }
+            api.readFileText = value => { check(value); return text() }
+            api.readFileBytes = (value, offset, length) => {
+                check(value)
+                if (!integer(offset) || !integer(length) || offset < 0 || length < 1 ||
+                    length > 262144 || offset + length > file.size) throw new RangeError("file_range_invalid")
+                return bytes(offset, length)
+            }
+            api.extractDocument = (value, options = {}) => {
+                check(value)
+                return extract(stringify(options))
+            }
+        }
+    "#)?;
+    let source = file.clone();
+    let reader = host.clone();
+    let text = Func::from(move |ctx: Ctx<'js>| {
+        reader
+            .remaining()
+            .map_err(|e| Exception::throw_message(&ctx, &e))?;
+        if source.size() > 1024 * 1024 {
+            return Err(Exception::throw_message(&ctx, "file_text_too_large"));
+        }
+        let bytes = source.bytes();
+        std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .map(str::to_owned)
+            .map_err(|_| Exception::throw_message(&ctx, "file_encoding_invalid"))
+    });
+    let source = file.clone();
+    let reader = host.clone();
+    let bytes = Func::from(move |ctx: Ctx<'js>, start: usize, length: usize| {
+        reader
+            .remaining()
+            .map_err(|e| Exception::throw_message(&ctx, &e))?;
+        let slice = source
+            .bytes()
+            .get(start..start.saturating_add(length))
+            .ok_or_else(|| Exception::throw_message(&ctx, "file_range_invalid"))?;
+        TypedArray::<u8>::new_copy(ctx, slice)
+    });
+    let extract = Func::from(move |ctx: Ctx<'js>, options: String| {
+        // Every partial extraction must still have room for a visible warning.
+        if host.actions.borrow().len() >= 64 {
+            return Err(Exception::throw_message(&ctx, "document_limit"));
+        }
+        let active = || host.remaining().is_ok();
+        let result = super::documents::extract_report(
+            file.bytes(),
+            &options,
+            active,
+            |format, warnings, allowed| {
+                let status = if warnings.is_empty() {
+                    "executed"
+                } else if allowed {
+                    "partial"
+                } else {
+                    "incomplete"
+                };
+                let mut summary = format.to_uppercase();
+                for warning in warnings {
+                    summary.push_str(" · ");
+                    summary.push_str(warning["code"].as_str().unwrap_or_default());
+                    for key in ["page", "cell", "range", "index"] {
+                        if let Some(value) = warning.get(key) {
+                            summary.push(' ');
+                            summary.push_str(&value.to_string());
+                        }
+                    }
+                    if summary.len() > 450 {
+                        summary.push_str(" …");
+                        break;
+                    }
+                }
+                host.record("extractDocument", &summary, status);
+            },
+        )
+        .map_err(|e| Exception::throw_message(&ctx, e))?;
+        ctx.json_parse(result.to_string())
+    });
+    let api: Object = ctx.globals().get("synumi")?;
+    bind.call((api, input.clone(), text, bytes, extract))
 }
 
 fn install<'js>(ctx: &Ctx<'js>, host: Host) -> rquickjs::Result<()> {

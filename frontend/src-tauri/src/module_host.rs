@@ -314,6 +314,9 @@ impl ModuleHost {
             .ok_or("workflowInvalidName")?;
         let verified: Vec<Modality> = serde_json::from_value(value["verified"].clone())
             .map_err(|_| "workflowInvalidRequest")?;
+        if verified.contains(&Modality::File) {
+            return Err("workflowInvalidRequest");
+        }
         let settings = self
             .model_settings
             .read()

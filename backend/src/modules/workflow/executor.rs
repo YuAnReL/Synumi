@@ -168,7 +168,7 @@ pub async fn execute_recorded(
             if matches!(node.kind, NodeKind::Input { .. }) {
                 return Ok(input.clone());
             }
-            let incoming = gather(workflow, &node.id, &values)?;
+            let mut incoming = gather(workflow, &node.id, &values)?;
             recorded_input = recorder.and_then(|trace| trace.capture(&incoming).ok());
             step.input = Some(trace(&incoming));
             match &node.kind {
@@ -231,6 +231,14 @@ pub async fn execute_recorded(
                         .is_none_or(|value| !valid_text(value, MAX_TEXT))
                     {
                         return Err("workflowOutputTextRequired");
+                    }
+                    if let Some(text) = &mut incoming.text {
+                        for warning in report.nodes.iter().flat_map(|node| &node.actions)
+                            .filter(|action| action.operation == "extractDocument" && action.status == "partial") {
+                            text.push_str("\n\n⚠ ");
+                            text.push_str(&warning.target);
+                        }
+                        if text.len() > MAX_TEXT { return Err("file_output_too_large"); }
                     }
                     report.action = Some(*action);
                     Ok(incoming)
@@ -318,6 +326,7 @@ fn gather(
 
 fn trace(data: &Data) -> Data {
     let mut data = data.clone();
+    data.file = data.file.as_ref().map(super::FileSnapshot::summary);
     if let Some(text) = data.text.as_mut() {
         if text.len() > 8192 {
             text.truncate(text.floor_char_boundary(8192));

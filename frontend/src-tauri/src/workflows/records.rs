@@ -91,7 +91,7 @@ impl Workflows {
         let directory = self.record_directory(address)?;
         let record = read_report(&directory)?;
         let sample = workflow::trace_sample(&directory.join("trace"))
-            .map_err(|_| "workflowReplayUnavailable")?;
+            .map_err(|e| if e.to_string() == "workflowFileReselect" { "workflowFileReselect" } else { "workflowReplayUnavailable" })?;
         let mut case = TestCase::new(sample, CaseSource::History);
         let expectation = serde_json::from_value::<TestExpectation>(
             record["test_evaluation"]["expectation"].clone(),
@@ -115,6 +115,7 @@ impl Workflows {
         } = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
         let case = self.case_from_record(&record)?;
         let run = DebugRun {
+            choose_file: false,
             session: record.session,
             workflow_id: record.workflow,
             source: None,

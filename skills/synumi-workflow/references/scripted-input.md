@@ -1,6 +1,6 @@
 # Scripted Input
 
-Scripted Input uses graph version 5. Check version support before delivering a package to an older Synumi build.
+Scripted Input uses graph version 5 or version 7 for whole files. Check version support before delivering a package to an older Synumi build.
 
 ## Author the node
 
@@ -8,7 +8,7 @@ Use one Input node with a relative `script` path and a `sources` map from script
 
 Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio and video use `file`.
 
-`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, or `video`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
+`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, `video`, or (v7 only) `file`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
 
 The Input script is standalone JavaScript with `async function run(input, parameters)`. Use the resolved workflow parameters as the second argument. `input.read(alias, modality)` reads a bound entry. Omit the modality when the entry and node share exactly one supported modality. The host reads each resolved entry and modality once per attempt and reuses that snapshot on repeat calls. When matching external input, `input.lastCopyAgeMs` gives the age of the latest observed copy event or `null` when there was no event. Apply the 15-second policy with `<= 15_000`.
 
@@ -21,6 +21,10 @@ A read returns `{ status: "ok", data }` or `{ status: "unavailable", code, reaso
 - The host reports an `error` result for an unhandled read error, invalid script result, or execution timeout. Ordinary mismatches produce input diagnostics and end the attempt before downstream nodes run.
 
 Write reasons in the user's language using actual observations. For a missed time condition, report the observed copy age or absence of a copy event. Report the clipboard's format only after checking it. Use concise reasons without copied text, file contents, or absolute paths.
+
+## File input
+
+Use v7 only for a whole file. Bind a source such as `{"document":"file"}` and read it with `await input.read(input.hasFormInput ? "$form" : "document", "file")`. Return the original file object in ready data. You may combine it with submitted text. Use metadata for matching and a downstream Program for reading or parsing the contents. A file can be 1 byte to 16 MiB. Empty, missing or oversized files cannot satisfy a required field. When the workflow only needs the old text or media conversion, keep its existing modality and version. Do not include an attachment or local path in the package.
 
 ## Example
 

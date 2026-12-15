@@ -152,6 +152,8 @@ struct DebugRun {
     workflow_id: Option<String>,
     profile: Option<String>,
     source: Option<String>,
+    #[serde(default)]
+    choose_file: bool,
     workflow: Workflow,
     sample: Sample,
     #[serde(default)]
@@ -516,6 +518,20 @@ impl Workflows {
                 run.test_case = Some(Arc::new(case));
             }
         }
+        let document = if run.choose_file {
+            if run.workflow.version != workflow::FILE_INPUT_VERSION || run.author.is_some() || run.replay_of.is_some() {
+                return Err("workflowInvalidRequest");
+            }
+            let selected = acquisition::choose_file(app).await?;
+            let Some(path) = selected.as_str().map(PathBuf::from) else { return Ok(Value::Null) };
+            match tauri::async_runtime::spawn_blocking(move || workflow::acquire_document(&path)).await
+                .map_err(|_| "workflowInputFault_read_failed")?.map_err(acquisition::fault_message)? {
+                workflow::InputRead::Found(data) => data.file,
+                workflow::InputRead::Unavailable(miss) => return Err(acquisition::file_error(miss)),
+            }
+        } else {
+            run.author.as_ref().and_then(|author| author.file.clone())
+        };
         let id = Uuid::new_v4().to_string();
         let directory = self.trial_directory(&run.session, &id)?;
         let workspace = directory.join("workspace");
@@ -530,9 +546,14 @@ impl Workflows {
             (Some((Input::File, _)), Some(path)) if Path::new(path).is_absolute() => {
                 workflow::file_input(&workspace, Path::new(path), modalities)
             }
+            _ if document.is_some() && run.sample.is_empty() => Ok(workflow::Data::default()),
             _ => workflow::sample_input(&workspace, run.sample, modalities),
         };
         let mut sample_diagnostic = None;
+        let input = input.map(|mut data| {
+            data.file = document;
+            data
+        });
         let input = match input {
             Ok(data) if simulated_input => {
                 let result = acquisition::simulate(&run.workflow, &workspace, Some(data)).await;
@@ -543,7 +564,7 @@ impl Workflows {
                     workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
                 }
             }
-            Ok(data) if run.replay_of.is_none() && run.workflow.interactive_input().is_some() => {
+            Ok(data) if run.replay_of.is_none() && (run.workflow.interactive_input().is_some() || run.workflow.version == workflow::FILE_INPUT_VERSION) => {
                 let result = workflow::submit_form_input(&run.workflow, &workspace, data).await;
                 sample_diagnostic = Some(result.diagnostic());
                 match result {
@@ -752,12 +773,14 @@ impl Workflows {
                 && json!(item.workflow) == json!(freeze.workflow)
         });
         let write_definition = previous.is_none();
+        if needs_sources && (write_definition || freeze.workflow.version == workflow::FILE_INPUT_VERSION)
+            && !acquisition::bindings_valid(&freeze.workflow, &input_bindings, true)
+        {
+            return Err("workflowInputBindings");
+        }
         if write_definition {
             if !host.dependencies_ready(&freeze.workflow) {
                 return Err("workflowDependenciesNotPrepared");
-            }
-            if needs_sources && !acquisition::bindings_valid(&freeze.workflow, &input_bindings, true) {
-                return Err("workflowInputBindings");
             }
             if needs_sources && freeze.workflow.input().is_some_and(|(kind, _)| kind == Input::File)
                 && !source.as_deref().is_some_and(|path| Path::new(path).is_absolute() && Path::new(path).is_file())

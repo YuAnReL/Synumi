@@ -99,7 +99,9 @@
     preview.className = "form-preview";
     preview.hidden = true;
     let previewRequest = 0;
+    let choose;
     function selected(attachment, encodedImage = "") {
+      if (choose && modality === "file") choose.textContent = text(attachment === undefined ? "workflowInputChooseFile" : "workflowFileReplace");
       if (attachment === undefined) attachments.delete(modality);
       else attachments.add(modality);
       name.textContent = attachment === undefined ? "" : attachment || text("workflowFormPasted");
@@ -126,9 +128,10 @@
     }
     mediaSelections.set(modality, selected);
     if (methods.includes("file")) {
-      actions.append(button("workflowInputChooseFile", () => void perform(async () => {
+      choose = button("workflowInputChooseFile", () => void perform(async () => {
         attach(await action("file", { modality }));
-      })));
+      }));
+      actions.append(choose);
     }
     if (modality === "image" && methods.includes("paste")) {
       pasteImage = () => void perform(async () => {
@@ -157,6 +160,11 @@
         const hint = element("p", local(field.hint));
         hint.className = "form-hint";
         group.append(hint);
+      }
+      if (field.modality === "file") {
+        const notice = element("p", text("workflowFileNotice") + (state.uses_model ? " " + text("workflowFileModel") : ""));
+        notice.className = "form-hint";
+        group.append(notice);
       }
       if (field.modality === "text") addText(field, group);
       else addMedia(field, group, state.attachments[field.modality]);

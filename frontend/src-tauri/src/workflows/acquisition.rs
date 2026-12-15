@@ -278,6 +278,7 @@ pub(crate) struct ShortcutDiagnostic {
 
 pub(super) fn fault_message(code: InputFault) -> &'static str {
     match code {
+        InputFault::FileBudgetExceeded => "workflowInputFault_file_budget_exceeded",
         InputFault::BindingMissing => "workflowInputFault_binding_missing",
         InputFault::PermissionDenied => "workflowInputFault_permission_denied",
         InputFault::ReadFailed => "workflowInputFault_read_failed",
@@ -460,6 +461,17 @@ impl Reader {
         if let Some(result) = cache.get(&key) {
             return result.clone();
         }
+        // The mutex serializes reservations and reads. Leave room for a full
+        // new snapshot even when several aliases share this Reader.
+        if modality == Modality::File {
+            let used: usize = cache.values().filter_map(|capture| match capture {
+                Ok((InputRead::Found(data), _)) => data.file.as_ref().map(|file| file.size()),
+                _ => None,
+            }).sum();
+            if used + workflow::MAX_FILE > 64 * 1024 * 1024 {
+                return Err(InputFault::FileBudgetExceeded);
+            }
+        }
         // Only launcher sessions share the workspace across several workflow definitions.
         // Each non-text read can leave up to MAX_SAMPLE_MEDIA bytes in the workspace.
         if self.focus.is_some() && modality != Modality::Text
@@ -488,6 +500,10 @@ pub(crate) fn copy_collected_data(data: &Data, from: &Path, to: &Path) -> Result
     let mut copied = Data { text: data.text.clone(), ..Data::default() };
     for modality in workflow::input_data_modalities(from, data)? {
         let media = match modality {
+            Modality::File => {
+                copied.file.clone_from(&data.file);
+                continue;
+            }
             Modality::Text => continue,
             Modality::Audio => &data.audio,
             Modality::Image | Modality::Video => &data.vision,
@@ -551,6 +567,7 @@ pub(super) async fn read_entry(
 pub(super) fn preview(data: &Data, workspace: &CaptureWorkspace) -> Value {
     json!({
         "text": data.text.as_deref().map(|text| text.chars().take(1000).collect::<String>()),
+        "file":data.file.as_ref().map(|file| json!({"name":file.name(), "size":file.size()})),
         "audio": data.audio.is_some(),
         "vision": data.vision.is_some(),
         "image": data.vision.as_ref().filter(|media| [".png", ".jpg", ".gif", ".webp"]
@@ -683,6 +700,15 @@ impl InputEntries {
     }
 }
 
+pub(crate) fn file_error(miss: InputMiss) -> &'static str {
+    match miss {
+        InputMiss::Empty => "workflowFileEmpty",
+        InputMiss::FileTooLarge => "workflowFileTooLarge",
+        InputMiss::SourceChanged => "workflowFileChanged",
+        _ => "workflowInputFault_read_failed",
+    }
+}
+
 pub(super) async fn choose_file(app: &AppHandle) -> Result<Value, &'static str> {
     let window = app.get_webview_window(settings::WINDOW).ok_or("workflowInputFilePicker")?;
     Ok(json!(choose_file_for(&window).await?))
@@ -776,6 +802,24 @@ mod tests {
         assert_eq!(fs::read_dir(captured.path()).unwrap().count(), 2);
         drop((captured, ready));
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn file_snapshots_move_between_capture_and_run_without_a_workspace_copy() {
+        let home = std::env::temp_dir().join(format!("synumi-file-{}", Uuid::new_v4()));
+        let captured = CaptureWorkspace::create(&home).unwrap();
+        let ready = CaptureWorkspace::create(&home).unwrap();
+        let source = home.join("source");
+        fs::write(&source, b"old").unwrap();
+        let InputRead::Found(data) = workflow::acquire_document(&source).unwrap() else { panic!() };
+        fs::write(&source, b"updated").unwrap();
+        let input = copy_collected_data(&data, captured.path(), ready.path()).unwrap();
+        assert_eq!(input.file.as_ref().unwrap().size(), 3);
+        assert_eq!(fs::read_dir(ready.path()).unwrap().count(), 0);
+        let InputRead::Found(next) = workflow::acquire_document(&source).unwrap() else { panic!() };
+        assert_eq!(next.file.unwrap().size(), 7);
+        drop((captured, ready));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

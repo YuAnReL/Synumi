@@ -27,7 +27,7 @@ FORM_METHODS = {
 }
 
 
-def input_script(node: dict) -> str:
+def input_script(node: dict, version: int = 5) -> str:
     allowed_fields = {"id", "name", "description", "type", "script", "sources", "modalities", "requires"}
     if node.keys() - allowed_fields:
         raise ValueError("Scripted Input must contain portable node fields and entry types")
@@ -38,8 +38,11 @@ def input_script(node: dict) -> str:
         raise ValueError("Scripted Input must declare its entry aliases and types")
     allowed = node.get("modalities")
     required = node.get("requires")
+    supported = MODALITIES + ("file",) if version == 7 else MODALITIES
+    if version == 7 and ("file" not in sources.values() or not isinstance(allowed, list) or "file" not in allowed):
+        raise ValueError("Version 7 requires a file entry and the file modality")
     for modes in (allowed, required):
-        if not isinstance(modes, list) or any(mode not in MODALITIES for mode in modes) or len(set(modes)) != len(modes):
+        if not isinstance(modes, list) or any(mode not in supported for mode in modes) or len(set(modes)) != len(modes):
             raise ValueError("Scripted Input must declare valid, unique modalities")
     if not allowed or any(mode not in allowed for mode in required) or {"image", "video"}.issubset(required):
         raise ValueError("Required modalities must fit the declared Input")
@@ -108,8 +111,8 @@ def create_package(draft: Path) -> bytes:
     root = draft.resolve(strict=True)
     definition = read_source(root, "workflow.json", MAX_DEFINITION)
     document = json.loads(definition)
-    if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] not in (3, 4, 5, 6):
-        raise ValueError("workflow.json must be a version 3, 4, 5, or 6 workflow")
+    if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] not in (3, 4, 5, 6, 7):
+        raise ValueError("workflow.json must be a version 3, 4, 5, 6, or 7 workflow")
     version = document["version"]
     if "scripts" in document or "dependencies" in document:
         raise ValueError("Put scripts and dependency metadata in their separate files")
@@ -130,24 +133,40 @@ def create_package(draft: Path) -> bytes:
             programs.add(path)
         if node.get("type") == "input":
             inputs.append(node)
+    if any(not isinstance(node.get("id"), str) for node in nodes):
+        raise ValueError("Each node needs an id")
+    kinds = {node["id"]: node.get("type") for node in nodes}
+    for node in nodes:
+        if not isinstance(node.get("modalities", []), list):
+            raise ValueError("Node modalities must be an array")
+        if "file" in node.get("modalities", []) and (version != 7 or node.get("type") != "input"):
+            raise ValueError("Only a version 7 Input can declare file")
+    for wire in document["wires"]:
+        if not isinstance(wire, dict) or not all(isinstance(wire.get(key), str) for key in ("from", "to", "field")):
+            raise ValueError("Invalid workflow wire")
+        if wire.get("field") == "file" and (
+            version != 7 or kinds.get(wire.get("from")) not in ("input", "branch")
+            or kinds.get(wire.get("to")) not in ("program", "branch")
+        ):
+            raise ValueError("Files must flow from Input or Branch to Program or Branch")
     scripts = programs.copy()
-    if version in (5, 6):
+    if version in (5, 6, 7):
         if len(inputs) != 1:
             raise ValueError("The workflow needs one Input")
-        script = input_script(inputs[0]) if version == 5 else interactive_script(inputs[0])
+        script = interactive_script(inputs[0]) if version == 6 else input_script(inputs[0], version)
         if script:
             if script in programs:
                 raise ValueError("Input must use its own script")
             scripts.add(script)
-        if version == 6 and any(node.get("type") == "output" and node.get("action") == "write_back" for node in nodes):
-            raise ValueError("Interactive Input cannot authorize editor writeback")
+        if version in (6, 7) and any(node.get("type") == "output" and node.get("action") == "write_back" for node in nodes):
+            raise ValueError("Form and file workflows cannot authorize editor writeback")
     elif any({"script", "requires", "sources", "mode", "fields"}.intersection(node) for node in inputs):
-        raise ValueError("Use version 5 for scripted Input or version 6 for interactive Input")
+        raise ValueError("Use version 5 or 7 for scripted Input or version 6 for interactive Input")
     if len({path.casefold() for path in scripts}) != len(scripts):
         raise ValueError("Script paths must be distinct on case-insensitive file systems")
 
     dependency_files = {}
-    if version == 4 or (version in (5, 6) and (root / "dependencies").exists()):
+    if version == 4 or (version in (5, 6, 7) and (root / "dependencies").exists()):
         if not programs:
             raise ValueError("An npm workflow needs at least one ESM program")
         for path, limit in (

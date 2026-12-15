@@ -1,0 +1,34 @@
+{
+  "version": 7,
+  "name": "Read a document",
+  "nodes": [
+    {
+      "id": "source", "name": "Document", "type": "input",
+      "description": {
+        "en": "Choose a PDF, DOCX or XLSX file. Spreadsheets use the first visible sheet.",
+        "zh-CN": "选择 PDF、DOCX 或 XLSX 文件。工作簿默认读取首张可见工作表。",
+        "zh-TW": "選擇 PDF、DOCX 或 XLSX 檔案。活頁簿預設讀取第一張可見工作表。"
+      },
+      "script": "scripts/input.js", "sources": { "document": "file" },
+      "modalities": ["file"], "requires": ["file"]
+    },
+    {
+      "id": "read", "name": "Read text and tables", "type": "program",
+      "description": "Extract locally and stop if content is missing.",
+      "script": "scripts/read.js"
+    },
+    {
+      "id": "result", "name": "Display text", "type": "output",
+      "description": "Show extracted text without changing the source file.",
+      "action": "show"
+    }
+  ],
+  "routes": [
+    { "from": "source", "to": "read" },
+    { "from": "read", "to": "result" }
+  ],
+  "wires": [
+    { "from": "source", "to": "read", "field": "file" },
+    { "from": "read", "to": "result", "field": "text" }
+  ]
+}

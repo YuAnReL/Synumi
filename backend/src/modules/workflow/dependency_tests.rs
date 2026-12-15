@@ -112,6 +112,38 @@ fn fixture(cache: &Path) -> Dependencies {
 }
 
 #[tokio::test]
+async fn file_workflow_round_trips_with_an_esm_dependency_lock() {
+    use crate::modules::workflow::FileSnapshot;
+    let root = Staging(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let workspace = root.0.join("run");
+    let cache = root.0.join("cache");
+    fs::create_dir_all(&workspace).unwrap();
+    let deps = fixture(&cache);
+    let mut definition = json!(workflow(&deps, r#"
+        import {linked} from "adapter";
+        export function run(input) {
+            return {text:linked + ":" + synumi.readFileText(input.file)};
+        }"#));
+    definition["version"] = json!(7);
+    definition["nodes"][0] = json!({"id":"source","name":"File","type":"input",
+        "script":"scripts/read.js","sources":{"source":"file"},"modalities":["file"],"requires":["file"]});
+    definition["scripts"]["scripts/read.js"] = json!(r#"async function run(input) {
+        const {data} = await input.read("source","file");
+        return {status:"ready",data}
+    }"#);
+    definition["wires"][0]["field"] = json!("file");
+    let flow: Workflow = serde_json::from_value(definition).unwrap();
+    let path = root.0.join("definition");
+    bundle::write_directory(&flow, &path).unwrap();
+    let saved = bundle::read_directory(&path).unwrap();
+    let imported = bundle::import(&bundle::export(&saved).unwrap()).unwrap();
+    let prepared = prepared_dependencies(&cache, imported.dependencies.as_ref().unwrap()).unwrap();
+    let input = Data { file: FileSnapshot::synthetic("data", "hello"), ..Data::default() };
+    let run = execute_prepared(&imported, input, &workspace, None, false, Some(prepared)).await;
+    assert_eq!(run.data.unwrap().text.as_deref(), Some("one:hello"));
+}
+
+#[tokio::test]
 async fn installed_versions_follow_the_importer_and_keep_workspace_limits() {
     let root = Staging(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let workspace = root.0.join("run");
