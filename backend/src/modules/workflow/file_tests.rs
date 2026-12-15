@@ -26,10 +26,182 @@ fn graph(script: &str) -> Workflow {
     .unwrap()
 }
 
+fn document_graph() -> Workflow {
+    serde_json::from_value(json!({
+        "version":8, "name":"Document input",
+        "nodes":[
+            {"id":"source","name":"Source","type":"input","script":"scripts/read.js",
+             "sources":{"orders":"file"},"modalities":["document","text"],"requires":["document"]},
+            {"id":"result","name":"Show","type":"output","action":"show"}
+        ],
+        "routes":[{"from":"source","to":"result"}],
+        "wires":[{"from":"source","to":"result","field":"text"}],
+        "scripts":{"scripts/read.js":r#"async function run(input) {
+            const source = input.hasFormInput ? "$form" : "orders";
+            const result = await input.read(source, "document");
+            if (result.status !== "ok") return {status:"no_match", missingModalities:["document"],
+                failedChecks:[{modality:"document",condition:"Readable document",reason:result.reason}]};
+            const {document} = result.data;
+            if (result.source !== source || "file" in result.data || "path" in document ||
+                document.format !== "text" || document.status !== "complete" ||
+                !Object.isFrozen(document.blocks[0]) || !document.blocks[0].text.endsWith("private-end")) throw Error();
+            const note = await input.read("$form", "text");
+            return {status:"ready",data:{...note.data, document}};
+        }"#}
+    })).unwrap()
+}
+
+#[test]
+fn author_keeps_old_graphs_editable_and_rejects_new_raw_file_inputs() {
+    let patch = |before: Workflow, after: Workflow| {
+        let request: AuthorRequest = serde_json::from_value(json!({
+            "instruction":"Change input", "turn":1, "draft":before
+        }))
+        .unwrap();
+        patch_draft(
+            &request,
+            vec![PatchOperation::SetNode {
+                node: after.nodes[0].clone(),
+            }],
+        )
+    };
+    let legacy = graph("function run(){return {text:'test'}}");
+    assert_eq!(patch(legacy.clone(), legacy.clone()).unwrap().version, 7);
+    assert_eq!(
+        patch(document_graph(), document_graph()).unwrap().version,
+        8
+    );
+    assert!(matches!(
+        patch(document_graph(), legacy),
+        Err("workflowInputModalities")
+    ));
+}
+
+#[tokio::test]
+async fn document_input_keeps_the_complete_parsed_source_and_question_separate() {
+    let dir = Workspace::new();
+    let path = dir.0.join("private-source.txt");
+    let source = format!("{}private-end", "a".repeat(1024 * 1024 - 11));
+    fs::write(&path, &source).unwrap();
+    let workflow = bundle::import(&bundle::export(&document_graph()).unwrap()).unwrap();
+    let fields = workflow.form_fields();
+    assert_eq!(fields[0].modality, Modality::Document);
+    assert!(fields[0].required && fields[0].methods == [FormMethod::File]);
+    let workspace = dir.0.clone();
+    let fixed = acquire_input(&workflow, &dir.0, None, move |alias, kind, mode| {
+        assert_eq!(
+            (alias.as_str(), kind, mode),
+            ("orders", Input::File, Modality::Document)
+        );
+        let root = workspace.clone();
+        async move { acquire_file(&root, &root.join("private-source.txt"), mode) }
+    })
+    .await;
+    let upload = read_document_upload(&path).unwrap();
+    fs::write(&path, "replaced").unwrap();
+    let mut submitted = Data::text("Question".into());
+    submitted.document = Some(upload.document.into());
+    let form = submit_form_input(&workflow, &dir.0, submitted).await;
+    for (outcome, question) in [(fixed, None), (form, Some("Question"))] {
+        let InputOutcome::Ready {
+            data,
+            original_source: None,
+        } = outcome
+        else {
+            panic!("{:?}", outcome.diagnostic())
+        };
+        assert!(data.file.is_none());
+        assert_eq!(data.text.as_deref(), question);
+        assert_eq!(
+            data.document.as_ref().unwrap().parsed().unwrap().blocks[0]["text"],
+            source
+        );
+        assert!(!format!("{data:?}").contains("private-end"));
+        let summary = json!(data);
+        assert_eq!(
+            summary["document"],
+            json!({"format":"text","status":"complete"})
+        );
+        let restored: Data = serde_json::from_value(summary).unwrap();
+        assert!(!restored.validate());
+        if question.is_some() {
+            let history = Workspace::new();
+            let trace = RunTrace::start(&dir.0, &history.0, &workflow, &data).unwrap();
+            let run =
+                execute_recorded(&workflow, data, &dir.0, None, false, None, Some(&trace)).await;
+            assert_eq!(run.report.error, None);
+            let report = json!(run.report);
+            assert_eq!(report["nodes"][0]["output"]["document"]["format"], "text");
+            assert!(report["nodes"][1]["input"].get("document").is_none());
+            assert!(!report.to_string().contains("private-end"));
+            assert!(trace_sample(&history.0).is_err());
+            assert!(!fs::read_to_string(history.0.join("input.json"))
+                .unwrap()
+                .contains("private-end"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn document_input_rejects_raw_reads_forgery_and_invalid_bindings() {
+    let dir = Workspace::new();
+    let path = dir.0.join("source.txt");
+    fs::write(&path, "original").unwrap();
+    let InputRead::Found(data) = acquire_document(&path).unwrap() else {
+        panic!()
+    };
+    let mut workflow = document_graph();
+    let missing = submit_form_input(&workflow, &dir.0, Data::text("question".into())).await;
+    assert!(
+        matches!(missing, InputOutcome::NoMatch(details) if details.missing_modalities == [Modality::Document])
+    );
+    for expr in ["{...document}", "null", "{format:'text',status:'complete'}"] {
+        workflow.scripts.insert("scripts/read.js".into(), format!(
+            "async function run(input){{const {{data:{{document}}}}=await input.read('orders','document');return {{status:'ready',data:{{document:{expr}}}}}}}"));
+        assert!(matches!(
+            submit_form_input(&workflow, &dir.0, data.clone()).await,
+            InputOutcome::Error(InputFault::InvalidResult)
+        ));
+    }
+    workflow.scripts.insert(
+        "scripts/read.js".into(),
+        "async function run(input){await input.read('$form','file')}".into(),
+    );
+    assert!(matches!(
+        submit_form_input(&workflow, &dir.0, data).await,
+        InputOutcome::Error(InputFault::InvalidRead)
+    ));
+    fs::write(&path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    assert!(matches!(
+        acquire_document(&path),
+        Ok(InputRead::Unavailable(InputMiss::DocumentLimit))
+    ));
+    for version in [5, 6, 7] {
+        workflow.version = version;
+        assert!(workflow.validate().is_err());
+    }
+    let mut invalid = json!(document_graph());
+    invalid["nodes"][0]["sources"]["orders"] = json!("clipboard");
+    assert!(serde_json::from_value::<Workflow>(invalid)
+        .unwrap()
+        .validate()
+        .is_err());
+    for name in ["file", "document"] {
+        let mut invalid = json!(document_graph());
+        invalid["wires"][0]["field"] = json!(name);
+        assert_eq!(
+            serde_json::from_value::<Workflow>(invalid)
+                .unwrap()
+                .validate(),
+            Err("workflowInvalidWire")
+        );
+    }
+}
+
 fn snapshot(dir: &Workspace, bytes: &[u8]) -> Data {
     let path = dir.0.join("private-source");
     fs::write(&path, bytes).unwrap();
-    let InputRead::Found(data) = acquire_document(&path).unwrap() else {
+    let InputRead::Found(data) = acquire_raw_file(&path).unwrap() else {
         panic!()
     };
     data
@@ -55,7 +227,7 @@ async fn complete_snapshot_through_acquisition_form_script_and_history() {
     let portable = bundle::import(&bundle::export(&workflow).unwrap()).unwrap();
     let result = acquire_input(&portable, &root.0, None, move |_, _, _| {
         let path = path.clone();
-        async move { acquire_document(&path) }
+        async move { acquire_raw_file(&path) }
     })
     .await;
     fs::write(source.0.join("private-source"), b"[]").unwrap();
@@ -167,16 +339,16 @@ async fn file_bounds_and_encoding_are_explicit() {
     let path = dir.0.join("empty");
     let handle = fs::File::create(&path).unwrap();
     assert!(matches!(
-        acquire_document(&path),
+        acquire_raw_file(&path),
         Ok(InputRead::Unavailable(InputMiss::Empty))
     ));
     handle.set_len(MAX_FILE as u64 + 1).unwrap();
     assert!(matches!(
-        acquire_document(&path),
+        acquire_raw_file(&path),
         Ok(InputRead::Unavailable(InputMiss::FileTooLarge))
     ));
     handle.set_len(MAX_FILE as u64).unwrap();
-    let InputRead::Found(data) = acquire_document(&path).unwrap() else {
+    let InputRead::Found(data) = acquire_raw_file(&path).unwrap() else {
         panic!()
     };
     let binary = graph(

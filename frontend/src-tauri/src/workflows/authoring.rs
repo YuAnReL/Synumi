@@ -554,7 +554,7 @@ impl Workflows {
         workflow: &Workflow,
         args: &AuthorArguments,
     ) -> Result<(), &'static str> {
-        if workflow.version != workflow::FILE_INPUT_VERSION {
+        if workflow.attachment_modality().is_none() {
             turn.sample_file = None;
         } else {
             if let Some(file) = &args.sample_file {
@@ -918,7 +918,7 @@ fn supports_sample(workflow: &Workflow, sample: &Sample, file: bool) -> bool {
         (sample.text.is_none() || modes.contains(&Modality::Text))
             && (sample.audio.is_none() || modes.contains(&Modality::Audio))
             && (sample.vision.is_none() || accepts_vision)
-            && (!file || modes.contains(&Modality::File))
+            && (!file || workflow.attachment_modality().is_some())
             && (file || !sample.is_empty())
     })
 }

@@ -326,6 +326,7 @@ fn gather(
 
 fn trace(data: &Data) -> Data {
     let mut data = data.clone();
+    data.document = data.document.as_ref().map(super::Document::summary);
     data.file = data.file.as_ref().map(super::FileSnapshot::summary);
     if let Some(text) = data.text.as_mut() {
         if text.len() > 8192 {

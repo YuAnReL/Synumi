@@ -282,8 +282,7 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
         "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
         "language": window.state::<Settings>().ui_language(),
         "fields": session.fields,
-        "document":session.attachments.get(&Modality::File).and_then(|item| item.data.file.as_ref())
-            .and_then(document_upload::document_summary),
+        "document":session.attachments.values().find_map(|item| document_upload::input_summary(&item.data)),
         "attachments": session.attachments.iter().map(|(modality, attachment)| (*modality, attachment.name.as_str()))
             .collect::<HashMap<_, _>>(),
     }))
@@ -312,11 +311,9 @@ pub(super) async fn input_form_action(
                 .and_then(|name| name.to_str())
                 .ok_or("workflowInvalidMedia")?
                 .to_owned();
-            if modality == Modality::File {
-                let file = document_upload::upload_attachment(path).await?;
-                return attach(&activity, modality, name, move |_| {
-                    Ok(InputRead::Found(Data { file: Some(file), ..Data::default() }))
-                }).await;
+            if matches!(modality, Modality::Document | Modality::File) {
+                let data = document_upload::select_input(path, modality).await?;
+                return attach(&activity, modality, name, move |_| Ok(InputRead::Found(data))).await;
             }
             attach(&activity, modality, name, move |workspace| {
                 workflow::acquire_file(workspace, &path, modality)
@@ -412,7 +409,7 @@ async fn attach(
         None => name,
     };
     let value = json!({"modality": modality, "name": name, "replaced": replaced,
-        "document":data.file.as_ref().and_then(document_upload::document_summary)});
+        "document":document_upload::input_summary(&data)});
     attachments.retain(|other, _| other.field() != modality.field());
     attachments.insert(modality, Arc::new(Attachment { name, data, workspace }));
     Ok(value)

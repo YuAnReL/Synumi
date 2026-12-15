@@ -1261,7 +1261,7 @@ test("data entries list the host's methods by modality and use that modality whe
     { kind: "focused_text", modalities: ["text"] },
     { kind: "selected_text", modalities: ["text"] },
     { kind: "clipboard", modalities: ["text", "image"] },
-    { kind: "file", modalities: ["text", "audio", "image", "video", "file"] },
+    { kind: "file", modalities: ["text", "audio", "image", "video", "document"] },
   ];
   const entries = methods.filter(({ kind }) => kind !== "file")
     .map(({ kind }) => ({ id: kind, revision: "builtin", name: kind, kind }));
@@ -1303,7 +1303,7 @@ test("data entries list the host's methods by modality and use that modality whe
   assert.equal(byId("workflow-entry-id").value, "local");
   click("entry-probe");
   await settle();
-  click("entry-category-file");
+  click("entry-category-document");
   assert.deepEqual(Array.from(offered()), ["file"]);
   click("entry-probe");
   await settle();
@@ -1312,7 +1312,7 @@ test("data entries list the host's methods by modality and use that modality whe
     { id: "selected_text", modality: "text" },
     { id: "clipboard", modality: "image" },
     { id: "local", modality: "audio" },
-    { id: "local", modality: "file" },
+    { id: "local", modality: "document" },
   ]);
 });
 
@@ -1323,7 +1323,7 @@ test("document selection parses immediately, displays literal local text and pre
   };
   let choices = 0;
   const { byId, requests, settle } = await openBuiltInPolish(null, (action, mode) => {
-    if (action === "workflow_input_methods") return [{ kind: "file", modalities: ["file"] }];
+    if (action === "workflow_input_methods") return [{ kind: "file", modalities: ["document"] }];
     if (action === "workflow_input_entry_choose_file") {
       assert.equal(mode, "document");
       if (++choices === 1) return selected;
@@ -1333,7 +1333,7 @@ test("document selection parses immediately, displays literal local text and pre
   });
   const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
   await click("entries-open");
-  await click("entry-category-file");
+  await click("entry-category-document");
   await click("entry-file");
   const result = byId("workflow-entry-result");
   assert.ok(result.children.some(node => node.textContent.includes("3 visible sheets")));
@@ -1470,6 +1470,30 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
   return { actions, byId: document.getElementById, settle };
 }
 
+test("the document field uses a file picker, gates submission and keeps the question separate", async () => {
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "document", label: "Report", methods: ["file"], required: true },
+    { modality: "text", label: "Question", methods: ["typing"], required: true },
+  ], {}, () => ({ name: "order.xlsx", document: { status: "complete", format: "xlsx", count: 2 } }));
+  const [field, question] = byId("form-fields").children;
+  const [choose, remove] = field.children.find(c => c.className === "form-actions").children;
+  const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
+  await click(choose);
+  assert.deepEqual(actions[0], { kind: "file", modality: "document" });
+  assert.equal(choose.textContent, "Replace file");
+  assert.equal(byId("form-submit").disabled, true);
+  const typed = question.children.find(c => c.tag === "textarea");
+  typed.value = "How many?";
+  typed.dispatchEvent(new Event("input"));
+  assert.equal(byId("form-submit").disabled, false);
+  byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: "How many?" });
+  await click(remove);
+  assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document" });
+  assert.equal(byId("form-submit").disabled, true);
+});
+
 test("form shows parsing status and keeps the previous document if parsing fails", async () => {
   let picks = 0;
   const { byId, settle } = await inputFormFixture([
@@ -1600,6 +1624,29 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   const frozen = requests.find(({ action }) => action === "workflow_freeze");
   assert.deepEqual({ ...frozen.value.entry_bindings }, { focused: focused.id, reference: file.id });
   assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
+});
+
+test("document workflow displays its required modality and requests a one-off document test", async () => {
+  const draft = { version: 8, name: "Document input", nodes: [{ id: "input", type: "input",
+    modalities: ["document"], script: "scripts/read.js", sources: { source: "file" }, requires: ["document"] }],
+    routes: [], wires: [] };
+  const { byId, requests, settle } = await openBuiltInPolish(null, action => {
+    if (action === "workflow_generate") return { draft };
+    if (action === "workflow_debug") return null;
+  });
+  const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  await click("back");
+  await click("new");
+  byId("workflow-request").value = "Require a document";
+  await click("generate");
+  assert.equal(byId("workflow-debug-file").hidden, false);
+  assert.equal(byId("workflow-debug").hidden, true);
+  assert.equal(byId("workflow-launch-inputs").children[0].textContent, "Document · Required");
+  await click("debug-file");
+  const request = requests.find(({ action }) => action === "workflow_debug").value;
+  assert.equal(request.choose_file, true);
+  assert.equal(request.workflow.nodes[0].modalities[0], "document");
+  assert.equal(request.workflow.nodes[0].sources.source, "file");
 });
 
 test("version 7 previews request a one-off native file without saving a binding", async () => {

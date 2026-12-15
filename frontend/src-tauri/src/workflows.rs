@@ -519,15 +519,24 @@ impl Workflows {
                 run.test_case = Some(Arc::new(case));
             }
         }
-        let document = if run.choose_file {
-            if run.workflow.version != workflow::FILE_INPUT_VERSION || run.author.is_some() || run.replay_of.is_some() {
+        let attachment = if run.choose_file {
+            let modality = run.workflow.attachment_modality().ok_or("workflowInvalidRequest")?;
+            if run.author.is_some() || run.replay_of.is_some() {
                 return Err("workflowInvalidRequest");
             }
             let selected = acquisition::choose_file(app).await?;
             let Some(path) = selected.as_str().map(PathBuf::from) else { return Ok(Value::Null) };
-            Some(document_upload::upload_attachment(path).await?)
+            Some(document_upload::select_input(path, modality).await?)
+        } else if let Some(file) = run.author.as_ref().and_then(|author| author.file.clone()) {
+            let mut data = workflow::Data::default();
+            match run.workflow.attachment_modality() {
+                Some(workflow::Modality::Document) => data.document = Some(file.parse_document()?),
+                Some(workflow::Modality::File) => data.file = Some(file),
+                _ => return Err("workflowInvalidRequest"),
+            }
+            Some(data)
         } else {
-            run.author.as_ref().and_then(|author| author.file.clone())
+            None
         };
         let id = Uuid::new_v4().to_string();
         let directory = self.trial_directory(&run.session, &id)?;
@@ -543,12 +552,15 @@ impl Workflows {
             (Some((Input::File, _)), Some(path)) if Path::new(path).is_absolute() => {
                 workflow::file_input(&workspace, Path::new(path), modalities)
             }
-            _ if document.is_some() && run.sample.is_empty() => Ok(workflow::Data::default()),
+            _ if attachment.is_some() && run.sample.is_empty() => Ok(workflow::Data::default()),
             _ => workflow::sample_input(&workspace, run.sample, modalities),
         };
         let mut sample_diagnostic = None;
         let input = input.map(|mut data| {
-            data.file = document;
+            if let Some(attachment) = attachment {
+                data.file = attachment.file;
+                data.document = attachment.document;
+            }
             data
         });
         let input = match input {
@@ -561,7 +573,7 @@ impl Workflows {
                     workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
                 }
             }
-            Ok(data) if run.replay_of.is_none() && (run.workflow.interactive_input().is_some() || run.workflow.version == workflow::FILE_INPUT_VERSION) => {
+            Ok(data) if run.replay_of.is_none() && (run.workflow.interactive_input().is_some() || run.workflow.attachment_modality().is_some()) => {
                 let result = workflow::submit_form_input(&run.workflow, &workspace, data).await;
                 sample_diagnostic = Some(result.diagnostic());
                 match result {
@@ -770,7 +782,7 @@ impl Workflows {
                 && json!(item.workflow) == json!(freeze.workflow)
         });
         let write_definition = previous.is_none();
-        if needs_sources && (write_definition || freeze.workflow.version == workflow::FILE_INPUT_VERSION)
+        if needs_sources && (write_definition || freeze.workflow.attachment_modality().is_some())
             && !acquisition::bindings_valid(&freeze.workflow, &input_bindings, true)
         {
             return Err("workflowInputBindings");

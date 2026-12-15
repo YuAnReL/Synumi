@@ -7,13 +7,14 @@ pub const VERSION: u8 = 3;
 pub const DEPENDENCY_VERSION: u8 = 4;
 pub const SCRIPTED_INPUT_VERSION: u8 = 5;
 pub const INTERACTIVE_INPUT_VERSION: u8 = 6;
-pub const FILE_INPUT_VERSION: u8 = 7;
+pub const FILE_INPUT_VERSION: u8 = 7; // Legacy raw-file graphs only.
+pub const DOCUMENT_INPUT_VERSION: u8 = 8;
 pub const MAX_TEXT: usize = 128 * 1024;
 pub const MAX_SCRIPT: usize = 64 * 1024;
 pub const MAX_NODES: usize = 64;
 
 pub(super) fn supported_graph_version(version: u8) -> bool {
-    matches!(version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION)
+    matches!(version, VERSION | DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -22,6 +23,7 @@ pub enum Field {
     Text,
     Audio,
     Vision,
+    Document,
     File,
 }
 
@@ -32,6 +34,7 @@ pub enum Modality {
     Audio,
     Image,
     Video,
+    Document,
     File,
 }
 
@@ -40,6 +43,7 @@ impl Modality {
         match self {
             Self::Text => Field::Text,
             Self::Audio => Field::Audio,
+            Self::Document => Field::Document,
             Self::File => Field::File,
             Self::Image | Self::Video => Field::Vision,
         }
@@ -57,6 +61,8 @@ pub struct Data {
     pub vision: Option<Media>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<super::FileSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<super::Document>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -75,6 +81,7 @@ impl Data {
 
     pub fn validate(&self) -> bool {
         self.file.as_ref().is_none_or(super::FileSnapshot::valid)
+            && self.document.as_ref().is_none_or(|doc| doc.parsed().is_some() && self.file.is_none())
             && self.text.as_ref().is_none_or(|value| value.len() <= MAX_TEXT && !value.contains('\0'))
             && [&self.audio, &self.vision]
                 .into_iter()
@@ -87,6 +94,7 @@ impl Data {
     pub fn present(&self, field: Field) -> bool {
         match field {
             Field::Text => self.text.is_some(),
+            Field::Document => self.document.is_some(),
             Field::File => self.file.is_some(),
             Field::Audio => self.audio.is_some(),
             Field::Vision => self.vision.is_some(),
@@ -96,6 +104,7 @@ impl Data {
     pub fn assign(&mut self, field: Field, from: &Self) {
         match field {
             Field::Text => self.text.clone_from(&from.text),
+            Field::Document => self.document.clone_from(&from.document),
             Field::File => self.file.clone_from(&from.file),
             Field::Audio => self.audio.clone_from(&from.audio),
             Field::Vision => self.vision.clone_from(&from.vision),
@@ -117,7 +126,7 @@ impl Input {
         match self {
             Self::FocusedText | Self::SelectedText => &[Modality::Text],
             Self::Clipboard => &[Modality::Text, Modality::Image],
-            Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video, Modality::File],
+            Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video, Modality::Document],
         }
     }
 
@@ -154,7 +163,7 @@ impl FormMethod {
         match self {
             Self::Typing => modality == Modality::Text,
             Self::Paste => matches!(modality, Modality::Text | Modality::Image),
-            Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video | Modality::File),
+            Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video | Modality::Document | Modality::File),
             Self::Screenshot => modality == Modality::Image,
         }
     }
@@ -290,6 +299,7 @@ impl Condition {
             return false;
         }
         match self {
+            Self::Present { field: Field::Document } => false,
             Self::Equals { value } | Self::Contains { value } => value.len() <= 8192,
             Self::All { conditions } | Self::Any { conditions } => {
                 (1..=16).contains(&conditions.len())
@@ -574,6 +584,14 @@ impl Workflow {
         }
     }
 
+    pub fn attachment_modality(&self) -> Option<Modality> {
+        match self.version {
+            DOCUMENT_INPUT_VERSION => Some(Modality::Document),
+            FILE_INPUT_VERSION => Some(Modality::File),
+            _ => None,
+        }
+    }
+
     pub fn form_fields(&self) -> Vec<FormField> {
         if let Some((form, _)) = self.interactive_input() {
             return form.fields.clone();
@@ -585,6 +603,7 @@ impl Workflow {
             let (en, cn, tw, methods) = match modality {
                 Modality::Text => ("Text", "文本", "文字", vec![Typing, Paste]),
                 Modality::Image => ("Image", "图片", "圖片", vec![File, Paste, Screenshot]),
+                Modality::Document => ("Document", "文档", "文件", vec![File]),
                 Modality::File => ("File", "文件", "檔案", vec![File]),
                 Modality::Audio => ("Audio", "音频", "音訊", vec![File]),
                 Modality::Video => ("Video", "视频", "影片", vec![File]),
@@ -592,7 +611,7 @@ impl Workflow {
             FormField {
                 modality,
                 label: Label::Localized([("en".into(), en.into()), ("zh-CN".into(), cn.into()), ("zh-TW".into(), tw.into())].into()),
-                hint: if modality == Modality::File {
+                hint: if matches!(modality, Modality::File | Modality::Document) {
                     self.nodes.iter().find(|n| matches!(n.kind, NodeKind::Input { .. }))
                         .and_then(|n| n.description.clone())
                 } else { None },
@@ -639,8 +658,8 @@ impl Workflow {
     pub fn validate(&self) -> Result<(), &'static str> {
         self.validate_graph()?;
         match (&self.dependencies, self.version) {
-            (None, VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION) => {}
-            (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION)
+            (None, VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION) => {}
+            (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION)
                 if self.program_paths().next().is_some() => {
                 dependencies
                     .check()
@@ -676,7 +695,8 @@ impl Workflow {
             return Err("workflowInvalidVersion");
         }
         let files = self.version == FILE_INPUT_VERSION;
-        if files && self.output() == Some(Output::WriteBack) {
+        let documents = self.version == DOCUMENT_INPUT_VERSION;
+        if (files || documents) && self.output() == Some(Output::WriteBack) {
             return Err("workflowInvalidWriteBack");
         }
         if !valid_name(&self.name) {
@@ -693,7 +713,8 @@ impl Workflow {
         for node in &self.nodes {
             if let NodeKind::Input { source, modalities } = &node.kind {
                 if files != modalities.contains(&Modality::File)
-                    || (files && !matches!(source, InputSource::Scripted(spec)
+                    || documents != modalities.contains(&Modality::Document)
+                    || ((files || documents) && !matches!(source, InputSource::Scripted(spec)
                         if spec.sources.values().any(|kind| *kind == Input::File)))
                 {
                     return Err("workflowInputModalities");
@@ -724,7 +745,7 @@ impl Workflow {
                     }
                 }
                 NodeKind::Input { source: InputSource::Scripted(input), modalities } => {
-                    if !matches!(self.version, SCRIPTED_INPUT_VERSION | FILE_INPUT_VERSION) {
+                    if !matches!(self.version, SCRIPTED_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION) {
                         return Err("workflowInvalidVersion");
                     }
                     if !script_path(&input.script)
@@ -770,7 +791,7 @@ impl Workflow {
                     instructions,
                     modalities,
                 } => {
-                    if !valid_text(instructions, 8192) || !valid_modalities(modalities) || modalities.contains(&Modality::File) {
+                    if !valid_text(instructions, 8192) || !valid_modalities(modalities) || modalities.iter().any(|m| matches!(m, Modality::File | Modality::Document)) {
                         return Err("workflowInvalidInstructions");
                     }
                 }
@@ -864,6 +885,10 @@ impl Workflow {
         }
         let mut wires = HashSet::new();
         for wire in &self.wires {
+            // Document is an Input output only until consumers define their contracts.
+            if wire.field == Field::Document {
+                return Err("workflowInvalidWire");
+            }
             if wire.field == Field::File && (!files
                 || !matches!(nodes.get(wire.from.as_str()).map(|n| &n.kind), Some(NodeKind::Input { .. } | NodeKind::Branch { .. }))
                 || !matches!(nodes.get(wire.to.as_str()).map(|n| &n.kind), Some(NodeKind::Program { .. } | NodeKind::Branch { .. }))) {

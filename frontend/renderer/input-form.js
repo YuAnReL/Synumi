@@ -101,7 +101,7 @@
     let previewRequest = 0;
     let choose;
     function selected(attachment, encodedImage = "", doc) {
-      if (choose && modality === "file") choose.textContent = text(attachment === undefined ? "workflowInputChooseFile" : "workflowFileReplace");
+      if (choose && (modality === "document" || modality === "file")) choose.textContent = text(attachment === undefined ? "workflowInputChooseFile" : "workflowFileReplace");
       if (attachment === undefined) attachments.delete(modality);
       else attachments.add(modality);
       name.textContent = attachment === undefined ? "" :
@@ -162,13 +162,14 @@
         hint.className = "form-hint";
         group.append(hint);
       }
-      if (field.modality === "file") {
-        const notice = element("p", text("workflowFileNotice") + (state.uses_model ? " " + text("workflowFileModel") : ""));
+      const attachment = field.modality === "document" || field.modality === "file";
+      if (attachment) {
+        const notice = element("p", text(field.modality === "document" ? "workflowDocumentNotice" : "workflowFileNotice") + (state.uses_model ? " " + text("workflowFileModel") : ""));
         notice.className = "form-hint";
         group.append(notice);
       }
       if (field.modality === "text") addText(field, group);
-      else addMedia(field, group, state.attachments[field.modality], field.modality === "file" ? state.document : null);
+      else addMedia(field, group, state.attachments[field.modality], attachment ? state.document : null);
       fields.append(group);
     }
     updateSubmit();

@@ -51,6 +51,8 @@ pub enum InputMiss {
     Empty,
     Unreadable,
     FormatMissing,
+    DocumentLimit,
+    DocumentUnreadable,
     FileTooLarge,
     FileMissing,
     SourceChanged,
@@ -62,6 +64,8 @@ impl InputMiss {
             Self::Empty => "The entry contains no usable data.",
             Self::Unreadable => "The focused control could not provide text.",
             Self::FormatMissing => "The requested format was not present.",
+            Self::DocumentLimit => "The document exceeds the automatic parsing limits.",
+            Self::DocumentUnreadable => "The document is damaged, encrypted or has no readable content.",
             Self::FileTooLarge => "The file exceeds 16 MiB.",
             Self::FileMissing => "The bound file could not be found.",
             Self::SourceChanged => "The source changed after the shortcut was pressed.",
@@ -70,8 +74,8 @@ impl InputMiss {
 }
 
 #[derive(Clone, Debug)]
-pub enum InputRead {
-    Found(Data),
+pub enum InputRead<T = Data> {
+    Found(T),
     Unavailable(InputMiss),
 }
 
@@ -159,7 +163,7 @@ pub fn validate_acquired_input(
     data: &Data,
 ) -> Result<Option<InputMismatch>, InputFault> {
     if workflow.scripted_input().is_none() && workflow.interactive_input().is_none() {
-        return (data.file.is_none() && data.validate()).then_some(None).ok_or(InputFault::InvalidResult);
+        return (data.file.is_none() && data.document.is_none() && data.validate()).then_some(None).ok_or(InputFault::InvalidResult);
     }
     validate_selected_input(workflow, workspace, data)
 }
@@ -209,6 +213,10 @@ fn validate_selected_input(
 
 pub fn input_data_modalities(workspace: &Path, data: &Data) -> Result<Vec<Modality>, InputFault> {
     let mut present = Vec::new();
+    if let Some(doc) = &data.document {
+        if doc.parsed().is_none() { return Err(InputFault::InvalidResult); }
+        present.push(Modality::Document);
+    }
     if let Some(file) = &data.file {
         if !file.valid() { return Err(InputFault::InvalidResult); }
         present.push(Modality::File);
@@ -261,10 +269,19 @@ impl FormInput {
 // The script receives the objects but cannot assign provenance to a new one.
 const BIND_INPUT: &str = r#"
     (nativeRead, lastCopyAgeMs, hasFormInput) => {
+        const documents = new WeakMap();
+        const rememberDocument = documents.set.bind(documents);
         const files = new WeakMap();
         const rememberFile = files.set.bind(files);
         const freeze = Object.freeze;
         const own = Object.hasOwn;
+        const keys = Object.keys;
+        function freezeDocument(value) {
+            if (value === null || typeof value !== "object") return;
+            freeze(value);
+            const names = keys(value);
+            for (let i = 0; i < names.length; i++) freezeDocument(value[names[i]]);
+        }
         const origins = new WeakMap();
         const errors = new WeakMap();
         const setOrigin = origins.set.bind(origins);
@@ -277,6 +294,10 @@ const BIND_INPUT: &str = r#"
                 const result = await nativeRead(...arguments_);
                 if (result.status === "ok") {
                     setOrigin(result.data, result.source);
+                    if (own(result.data, "document")) {
+                        freezeDocument(result.data.document);
+                        rememberDocument(result.data.document, result.source);
+                    }
                     if (own(result.data, "file")) rememberFile(freeze(result.data.file), result.source);
                 } else if (result.status === "error") {
                     const error = new ErrorType(result.reason);
@@ -287,7 +308,7 @@ const BIND_INPUT: &str = r#"
                 return result;
             }
         });
-        return { api, fileOf: files.get.bind(files), sourceOf: origins.get.bind(origins), errorOf: errors.get.bind(errors) };
+        return { api, documentOf: documents.get.bind(documents), fileOf: files.get.bind(files), sourceOf: origins.get.bind(origins), errorOf: errors.get.bind(errors) };
     }
 "#;
 
@@ -390,6 +411,16 @@ where
     }
 }
 
+fn source_for<'js>(
+    data: &JsValue<'js>, key: &str, lookup: Function<'js>,
+) -> Result<Option<String>, InputFault> {
+    let Some(object) = data.as_object() else { return Ok(None) };
+    let value: JsValue = object.get(key).map_err(|_| InputFault::InvalidResult)?;
+    if value.is_undefined() { return Ok(None); }
+    let alias = lookup.call::<_, Option<String>>((value,)).map_err(|_| InputFault::InvalidResult)?;
+    alias.map(Some).ok_or(InputFault::InvalidResult)
+}
+
 async fn run<F, ReadFuture>(
     script: String,
     input: ScriptedInput,
@@ -428,6 +459,7 @@ where
             .map_err(script_error)?;
         let api: rquickjs::Object = bindings.get("api").map_err(script_error)?;
         let source_of: Function = bindings.get("sourceOf").map_err(script_error)?;
+        let document_of: Function = bindings.get("documentOf").map_err(script_error)?;
         let file_of: Function = bindings.get("fileOf").map_err(script_error)?;
         let error_of: Function = bindings.get("errorOf").map_err(script_error)?;
         let parameters = ctx
@@ -453,12 +485,8 @@ where
             Err(_) => return Err(InputFault::InvalidResult),
         };
         let data: JsValue = result.get("data").map_err(result_error)?;
-        let raw_file = data.as_object().map(|obj| obj.get::<_, JsValue>("file")).transpose().map_err(result_error)?;
-        let file_source = match raw_file.filter(|value| !value.is_undefined()) {
-            Some(file) => Some(file_of.call::<_, Option<String>>((file,)).map_err(result_error)?
-                .ok_or(InputFault::InvalidResult)?),
-            None => None,
-        };
+        let file_source = source_for(&data, "file", file_of)?;
+        let document_source = source_for(&data, "document", document_of)?;
         let origin = source_of
             .call::<_, Option<String>>((data,))
             .map_err(result_error)?;
@@ -468,7 +496,30 @@ where
             .ok_or(InputFault::InvalidResult)?
             .to_string()
             .map_err(result_error)?;
-        let mut response: ScriptResult = serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?;
+        // Only a document returned by this invocation can cross the boundary.
+        // Compare the serialized body too, since getters or toJSON can substitute it.
+        let mut response: ScriptResult = if let Some(alias) = document_source {
+            let original = if let Some(form) = &sources.form {
+                form.data.document.clone()
+            } else {
+                match cache.lock().await.get(&(alias, Modality::Document)) {
+                    Some(Ok(InputRead::Found(original))) => original.document.clone(),
+                    _ => None,
+                }
+            }.ok_or(InputFault::InvalidResult)?;
+            let mut value: Value = serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?;
+            let body = value.get_mut("data").and_then(Value::as_object_mut)
+                .and_then(|data| data.remove("document")).ok_or(InputFault::InvalidResult)?;
+            if body != json!(original.parsed().ok_or(InputFault::InvalidResult)?) {
+                return Err(InputFault::InvalidResult);
+            }
+            let mut result = serde_json::from_value(value).map_err(|_| InputFault::InvalidResult)?;
+            let ScriptResult::Ready { data } = &mut result else { return Err(InputFault::InvalidResult) };
+            data.document = Some(original);
+            result
+        } else {
+            serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?
+        };
         if let ScriptResult::Ready { data } = &mut response {
             match (&data.file, file_source) {
                 (Some(descriptor), Some(alias)) => {
@@ -544,7 +595,13 @@ where
                     Err(InputFault::InvalidRead)
                 };
                 let value = match result {
-                    Ok(InputRead::Found(data)) => json!({"status":"ok","data":data.script_value(),"source":source}),
+                    Ok(InputRead::Found(data)) => {
+                        let mut value = data.script_value();
+                        if let Some(parsed) = data.document.as_ref().and_then(super::Document::parsed) {
+                            value["document"] = json!(parsed);
+                        }
+                        json!({"status":"ok","data":value,"source":source})
+                    }
                     Ok(InputRead::Unavailable(code)) => {
                         json!({"status":"unavailable","code":code,"reason":code.reason()})
                     }
@@ -557,6 +614,10 @@ where
 }
 
 fn read_modality(kind: Input, allowed: &[Modality], requested: Option<&str>) -> Option<Modality> {
+    // The raw capability is only valid for an explicit, declared v7 read.
+    if requested == Some("file") {
+        return (kind == Input::File && allowed.contains(&Modality::File)).then_some(Modality::File);
+    }
     let mut available = kind
         .modalities()
         .iter()
@@ -567,5 +628,6 @@ fn read_modality(kind: Input, allowed: &[Modality], requested: Option<&str>) -> 
         return available.find(|kind| *kind == requested);
     }
     let first = available.next()?;
-    (first != Modality::File && available.next().is_none()).then_some(first)
+    let legacy_file = kind == Input::File && allowed.contains(&Modality::File);
+    (!legacy_file && available.next().is_none()).then_some(first)
 }

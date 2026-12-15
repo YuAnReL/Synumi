@@ -96,6 +96,56 @@ impl Data {
     }
 }
 
+/// A workflow document contains no path, original bytes or file capability.
+/// Only the summary survives serialization to reports and traces. A summary
+/// read back from disk cannot satisfy the Input contract.
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    format: String,
+    status: String,
+    #[serde(skip)]
+    content: Option<Arc<super::ParsedDocument>>,
+}
+
+impl std::fmt::Debug for Document {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Document")
+            .field("format", &self.format)
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+impl Document {
+    pub fn parsed(&self) -> Option<&super::ParsedDocument> {
+        self.content.as_deref()
+    }
+
+    pub(super) fn summary(&self) -> Self {
+        Self {
+            content: None,
+            ..self.clone()
+        }
+    }
+}
+
+impl From<super::ParsedDocument> for Document {
+    fn from(doc: super::ParsedDocument) -> Self {
+        Self {
+            format: doc.format.into(),
+            status: doc.status.into(),
+            content: Some(Arc::new(doc)),
+        }
+    }
+}
+
+impl FileSnapshot {
+    pub fn parse_document(&self) -> Result<Document, &'static str> {
+        super::ParsedDocument::from_upload(self.bytes(), self.name()).map(Document::from)
+    }
+}
+
 /// A local document selection. The original bytes are released after parsing.
 /// This is intentionally not serializable as a workflow input or history entry.
 pub struct DocumentUpload {
@@ -145,8 +195,8 @@ pub fn read_attachment(path: &Path) -> Result<FileSnapshot, &'static str> {
 }
 
 fn read_upload(path: &Path) -> Result<FileSnapshot, &'static str> {
-    match acquire_document(path) {
-        Ok(InputRead::Found(data)) => data.file.ok_or("workflowInputFault_read_failed"),
+    match read_snapshot(path) {
+        Ok(InputRead::Found(snapshot)) => Ok(snapshot),
         Ok(InputRead::Unavailable(InputMiss::Empty)) => Err("workflowFileEmpty"),
         Ok(InputRead::Unavailable(InputMiss::FileTooLarge)) => Err("workflowFileTooLarge"),
         Ok(InputRead::Unavailable(InputMiss::SourceChanged)) => Err("workflowFileChanged"),
@@ -156,7 +206,36 @@ fn read_upload(path: &Path) -> Result<FileSnapshot, &'static str> {
 }
 
 pub fn acquire_document(path: &Path) -> Result<InputRead, InputFault> {
-    fn read(path: &Path) -> io::Result<InputRead> {
+    let snapshot = match read_snapshot(path)? {
+        InputRead::Found(snapshot) => snapshot,
+        InputRead::Unavailable(reason) => return Ok(InputRead::Unavailable(reason)),
+    };
+    match snapshot.parse_document() {
+        Ok(document) => Ok(InputRead::Found(Data {
+            document: Some(document),
+            ..Data::default()
+        })),
+        Err("document_limit") => Ok(InputRead::Unavailable(InputMiss::DocumentLimit)),
+        Err("document_unsupported" | "file_encoding_invalid") => {
+            Ok(InputRead::Unavailable(InputMiss::FormatMissing))
+        }
+        Err(_) => Ok(InputRead::Unavailable(InputMiss::DocumentUnreadable)),
+    }
+}
+
+/// Compatibility adapter only for version 7 scripts.
+pub fn acquire_raw_file(path: &Path) -> Result<InputRead, InputFault> {
+    Ok(match read_snapshot(path)? {
+        InputRead::Found(snapshot) => InputRead::Found(Data {
+            file: Some(snapshot),
+            ..Data::default()
+        }),
+        InputRead::Unavailable(reason) => InputRead::Unavailable(reason),
+    })
+}
+
+fn read_snapshot(path: &Path) -> Result<InputRead<FileSnapshot>, InputFault> {
+    fn read(path: &Path) -> io::Result<InputRead<FileSnapshot>> {
         // Check before opening (e.g. a FIFO) and again on the open handle.
         if !fs::metadata(path)?.is_file() {
             return Ok(InputRead::Unavailable(InputMiss::FormatMissing));
@@ -188,14 +267,11 @@ pub fn acquire_document(path: &Path) -> Result<InputRead, InputFault> {
             .ok_or_else(|| io::Error::other("missing file name"))?
             .to_string_lossy()
             .into_owned();
-        Ok(InputRead::Found(Data {
-            file: Some(FileSnapshot {
-                name,
-                size: bytes.len(),
-                bytes: bytes.into(),
-                document: None,
-            }),
-            ..Data::default()
+        Ok(InputRead::Found(FileSnapshot {
+            name,
+            size: bytes.len(),
+            bytes: bytes.into(),
+            document: None,
         }))
     }
     match read(path) {

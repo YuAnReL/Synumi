@@ -500,8 +500,8 @@ pub(crate) fn copy_collected_data(data: &Data, from: &Path, to: &Path) -> Result
     let mut copied = Data { text: data.text.clone(), ..Data::default() };
     for modality in workflow::input_data_modalities(from, data)? {
         let media = match modality {
-            Modality::File => {
-                copied.file.clone_from(&data.file);
+            Modality::File | Modality::Document => {
+                copied.assign(modality.field(), data);
                 continue;
             }
             Modality::Text => continue,
@@ -526,7 +526,8 @@ pub(super) async fn read_entry(
     modality: Modality,
     workspace: Arc<CaptureWorkspace>,
 ) -> SourceCapture {
-    if !entry.kind.modalities().contains(&modality) {
+    let legacy_file = entry.kind == Input::File && modality == Modality::File;
+    if !legacy_file && !entry.kind.modalities().contains(&modality) {
         return Err(InputFault::InvalidRead);
     }
     if entry.kind.is_focused() {
@@ -567,6 +568,8 @@ pub(super) async fn read_entry(
 pub(super) fn preview(data: &Data, workspace: &CaptureWorkspace) -> Value {
     json!({
         "text": data.text.as_deref().map(|text| text.chars().take(1000).collect::<String>()),
+        "document":super::document_upload::input_summary(data),
+        "excerpt":data.document.as_ref().and_then(workflow::Document::parsed).map(super::document_upload::excerpt),
         "file":data.file.as_ref().map(|file| json!({"name":file.name(), "size":file.size()})),
         "audio": data.audio.is_some(),
         "vision": data.vision.is_some(),
@@ -670,7 +673,7 @@ impl InputEntries {
         probe: ProbeEntry,
     ) -> Result<Value, &'static str> {
         let entry = self.entry(&probe.id).ok_or("workflowInputBindings")?;
-        if probe.modality == Modality::File && entry.kind == Input::File {
+        if probe.modality == Modality::Document && entry.kind == Input::File {
             let path = entry.path.as_deref().ok_or("workflowInputBindings")?;
             let preview = super::document_upload::preview_upload(PathBuf::from(path)).await?;
             return Ok(json!({"source":"probe", "revision":entry.revision, "result":InputDiagnostic::Ready, "preview":preview}));
@@ -800,6 +803,31 @@ mod tests {
         fs::remove_dir_all(parent).unwrap();
     }
 
+    #[tokio::test]
+    async fn document_form_and_fixed_binding_use_the_same_content_without_reopening_on_submit() {
+        let home = std::env::temp_dir().join(format!("synumi-doc-{}", Uuid::new_v4()));
+        let captured = CaptureWorkspace::create(&home).unwrap();
+        let ready = CaptureWorkspace::create(&home).unwrap();
+        let source = home.join("source.txt");
+        fs::write(&source, "selected").unwrap();
+        let selected = super::super::document_upload::select_input(source.clone(), Modality::Document).await.unwrap();
+        let InputRead::Found(fixed) = workflow::acquire_file(captured.path(), &source, Modality::Document).unwrap() else { panic!() };
+        assert_eq!(selected, fixed);
+        fs::write(&source, "new").unwrap();
+        let submitted = copy_collected_data(&selected, captured.path(), ready.path()).unwrap();
+        assert_eq!(submitted.document.unwrap().parsed().unwrap().blocks[0]["text"], "selected");
+        assert!(submitted.file.is_none());
+        assert_eq!(fs::read_dir(ready.path()).unwrap().count(), 0);
+        let InputRead::Found(next) = workflow::acquire_document(&source).unwrap() else { panic!() };
+        assert_eq!(next.document.unwrap().parsed().unwrap().blocks[0]["text"], "new");
+        let modes = entry_capabilities();
+        let file = modes.as_array().unwrap().iter().find(|entry| entry["kind"] == "file").unwrap();
+        let modalities = file["modalities"].as_array().unwrap();
+        assert!(modalities.contains(&json!("document")) && !modalities.contains(&json!("file")));
+        drop((captured, ready));
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn file_snapshots_move_between_capture_and_run_without_a_workspace_copy() {
         let home = std::env::temp_dir().join(format!("synumi-file-{}", Uuid::new_v4()));
@@ -807,12 +835,12 @@ mod tests {
         let ready = CaptureWorkspace::create(&home).unwrap();
         let source = home.join("source");
         fs::write(&source, b"old").unwrap();
-        let InputRead::Found(data) = workflow::acquire_document(&source).unwrap() else { panic!() };
+        let InputRead::Found(data) = workflow::acquire_raw_file(&source).unwrap() else { panic!() };
         fs::write(&source, b"updated").unwrap();
         let input = copy_collected_data(&data, captured.path(), ready.path()).unwrap();
         assert_eq!(input.file.as_ref().unwrap().size(), 3);
         assert_eq!(fs::read_dir(ready.path()).unwrap().count(), 0);
-        let InputRead::Found(next) = workflow::acquire_document(&source).unwrap() else { panic!() };
+        let InputRead::Found(next) = workflow::acquire_raw_file(&source).unwrap() else { panic!() };
         assert_eq!(next.file.unwrap().size(), 7);
         drop((captured, ready));
         fs::remove_dir_all(home).unwrap();

@@ -1,18 +1,18 @@
 # Scripted Input
 
-Scripted Input uses graph version 5 or version 7 for whole files. Check version support before delivering a package to an older Synumi build.
+Scripted Input uses version 5 for ordinary text and media, version 8 for documents and version 7 for legacy whole-file workflows. Check version support before delivering a package to an older Synumi build.
 
 ## Author the node
 
 Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, and `file`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
 
-Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio and video use `file`.
+Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio, video and documents use `file`.
 
-`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, `video`, or (v7 only) `file`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
+`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, `video`, or `document` (v8 only). Existing v7 inputs may still use `file`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
 
 The Input script is standalone JavaScript with `async function run(input, parameters)`. Use the resolved workflow parameters as the second argument. `input.read(alias, modality)` reads a bound entry. Omit the modality when the entry and node share exactly one supported modality. The host reads each resolved entry and modality once per attempt and reuses that snapshot on repeat calls. When matching external input, `input.lastCopyAgeMs` gives the age of the latest observed copy event or `null` when there was no event. Apply the 15-second policy with `<= 15_000`.
 
-Synumi supplies submitted text or media through `input.read("$form", modality)`. Use that built-in source without declaring a local entry. A form run also supplies its submitted modality as the fallback for a read through a configured alias. An `ok` read includes `source`, which identifies the actual alias or `$form`. Use `input.hasFormInput` to skip conditions that apply only to external sources, and apply the same content checks to all data. During a form run Synumi leaves external sources unread, `input.lastCopyAgeMs` is `null`, and form data carries no focused-input provenance.
+Synumi supplies submitted text, documents or media through `input.read("$form", modality)`. Use that built-in source without declaring a local entry. A form run also supplies its submitted modality as the fallback for a read through a configured alias. An `ok` read includes `source`, which identifies the actual alias or `$form`. Use `input.hasFormInput` to skip conditions that apply only to external sources, and apply the same content checks to all data. During a form run Synumi leaves external sources unread, `input.lastCopyAgeMs` is `null`, and form data carries no focused-input provenance.
 
 A read returns `{ status: "ok", data }` or `{ status: "unavailable", code, reason }`. Use the latter for a normal miss such as stale clipboard content or an unreadable format. A permission, binding, or read failure rejects with a host error that can be handled explicitly if the workflow has a valid fallback. Input scripts get their data through these reads. Put later processing and external actions in the regular workflow nodes.
 
@@ -22,9 +22,25 @@ A read returns `{ status: "ok", data }` or `{ status: "unavailable", code, reaso
 
 Write reasons in the user's language using actual observations. For a missed time condition, report the observed copy age or absence of a copy event. Report the clipboard's format only after checking it. Use concise reasons without copied text, file contents, or absolute paths.
 
+## Document input (version 8)
+
+Declare `"sources":{"report":"file"}`, `"modalities":["document"]` and `"requires":["document"]`. Choose a form or bind a fixed file locally. The Input script receives an immutable, locally parsed object with `format`, `status`, ordered `blocks` and `warnings`. The available formats are PDF text by page, DOCX body paragraphs and tables, all visible XLSX sheets, and UTF-8 text. Inspect warnings when status is `partial`. Return the original document object. The host rejects a reconstructed object, an unavailable document, or a request to read raw bytes. Keep any independent user question in `text`, declared separately. The document field ends at Input for now. No node accepts a document wire or uses its content automatically.
+
+```js
+async function run(input) {
+  const source = input.hasFormInput ? "$form" : "report";
+  const result = await input.read(source, "document");
+  if (result.status === "ok") return { status: "ready", data: result.data };
+  return {
+    status: "no_match", missingModalities: ["document"],
+    failedChecks: [{ source, modality: "document", condition: "Readable document", reason: result.reason }]
+  };
+}
+```
+
 ## File input
 
-Use v7 only for a whole file. Bind a source such as `{"document":"file"}` and read it with `await input.read(input.hasFormInput ? "$form" : "document", "file")`. Return the original file object in ready data. You may combine it with submitted text. Use metadata for matching and a downstream Program for reading or parsing the contents. A file can be 1 byte to 16 MiB. Empty, missing or oversized files cannot satisfy a required field. When the workflow only needs the old text or media conversion, keep its existing modality and version. Do not include an attachment or local path in the package.
+For existing version 7 workflows only, preserve the original file contract. Bind a source such as `{"document":"file"}` and read it with `await input.read(input.hasFormInput ? "$form" : "document", "file")`. Return the original file object in ready data. You may combine it with submitted text. Use metadata for matching and a downstream Program for reading or parsing the contents. A file can be 1 byte to 16 MiB. Empty, missing or oversized files cannot satisfy a required field. When the workflow only needs the old text or media conversion, keep its existing modality and version. Do not include an attachment or local path in the package.
 
 ## Example
 

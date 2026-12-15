@@ -6,8 +6,8 @@
     window.__TAURI__.core.invoke("settings_action", { action: "workflow_" + action, value });
   const { text, documentSummary } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
-  const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video", file: "File" };
-  const entryCategories = ["text", "image", "audio", "file"];
+  const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video", document: "Document", file: "File" };
+  const entryCategories = ["text", "image", "audio", "document"];
   const entryLabels = { focused_text: "workflowInputFocusedEntry", selected_text: "workflowInputSelectedEntry",
     clipboard: "workflowInputClipboardEntry", file: "workflowInputLocalFile" };
   const modeName = (kind) => say("workflow" + modes[kind], kind);
@@ -49,6 +49,9 @@
     element.textContent = key ? [say(key, say("workflowOperationFailed")), detail].filter(Boolean).join(" · ") : "";
     element.toggleAttribute("data-error", failed);
     if (wasVisible !== Boolean(element.textContent)) graphView?.refit();
+  }
+  function attachmentMode() {
+    return scriptedInput()?.modalities.find((kind) => kind === "document" || kind === "file");
   }
   function checked(prefix) {
     return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
@@ -156,17 +159,17 @@
     setCopy("launch-hint", needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
     updateSaveState(invalidParameters, busy || invalidParameters || !draft ||
       (!changedLaunchCondition && !dependenciesReady) ||
-      (needsSources && unbound && (!changedLaunchCondition || draft.version === 7)));
+      (needsSources && unbound && (!changedLaunchCondition || Boolean(attachmentMode()))));
     ui("prepare-dependencies").disabled = busy || !draft?.dependencies;
     ui("export").disabled = busy || !id;
     ui("debug").disabled = busy || invalidParameters || !draft || !dependenciesReady || !(hasTestInput() || (!builtin && checked("input").join() === "text") ||
       ui("sample-vision").files.length || (ui("source-type").value === "file" && ui("source").value.trim()));
-    const files = scriptedInput()?.modalities.includes("file");
+    const files = attachmentMode();
     ui("debug-file").hidden = !files;
     ui("debug-file").disabled = busy || invalidParameters || !dependenciesReady;
-    ui("debug").hidden = Boolean(files && scriptedInput().requires.includes("file"));
+    ui("debug").hidden = Boolean(files && scriptedInput().requires.includes(files));
     ui("file-note").hidden = !files;
-    if (files) ui("file-note").textContent = say("workflowFileNotice") +
+    if (files) ui("file-note").textContent = say(files === "document" ? "workflowDocumentNotice" : "workflowFileNotice") +
       (draft.nodes.some((node) => node.type === "llm") ? " " + say("workflowFileModel") : "");
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
@@ -592,7 +595,7 @@
     ui("entry-save").disabled = busy || !kind || fixed || !ui("entry-name").value.trim()
       || (kind === "file" && !entryPath);
     ui("entry-probe").disabled = busy || !selected ||
-      (entryCategory === "file" && selected.path !== entryPath);
+      (entryCategory === "document" && selected.path !== entryPath);
     ui("screenshot").disabled = busy;
   }
   function populateEntryForm() {
@@ -622,7 +625,7 @@
   }
   function drawEntryCategory() {
     ui("screenshot").hidden = entryCategory !== "image";
-    ui("document-hint").hidden = entryCategory !== "file";
+    ui("document-hint").hidden = entryCategory !== "document";
     for (const category of entryCategories) {
       ui("entry-category-" + category).setAttribute("aria-pressed", String(category === entryCategory));
     }
@@ -963,9 +966,9 @@
     }
     target.append(list);
     target.append(button(say("workflowReportInGraph"), () => void perform(() => showReportOnGraph(record, isTrial))));
-    if (report.nodes.some((step) => step.output?.file)) {
+    if (report.nodes.some((step) => step.output?.document || step.output?.file)) {
       target.append(elem("p", say("workflowFileReselect")));
-      if (scriptedInput()?.modalities.includes("file")) {
+      if (attachmentMode()) {
         target.append(button(say("workflowFileTest"), () => void perform(() => testDraft(true))));
       }
     } else if (record.trace_available) {
@@ -1047,7 +1050,7 @@
   ui("entry-file").addEventListener("click", () => void perform(async () => {
     const target = ui("entry-result");
     try {
-      const selected = await call("input_entry_choose_file", entryCategory === "file" ? "document" : null);
+      const selected = await call("input_entry_choose_file", entryCategory === "document" ? "document" : null);
       if (ui("entries-panel").hidden || !selected) return;
       entryPath = selected.path ?? selected;
       ui("entry-path").textContent = entryPath;

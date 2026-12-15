@@ -64,6 +64,24 @@ class ScriptedInputPackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input.js must be a file"):
             self.package()
 
+    def test_document_uses_file_as_source_only(self):
+        self.definition["version"] = 8
+        source = self.definition["nodes"][0]
+        source.update(modalities=["document", "text"], requires=["document"])
+        self.definition["wires"][0]["field"] = "text"
+        self.assertIn("scripts/input.js", self.package())
+        self.definition["wires"][0]["field"] = "document"
+        with self.assertRaisesRegex(ValueError, "Input output only"):
+            self.package()
+        self.definition["wires"][0]["field"] = "text"
+        source["sources"]["source"] = "clipboard"
+        with self.assertRaisesRegex(ValueError, "requires a file entry"):
+            self.package()
+        source["sources"]["source"] = "file"
+        source.update(modalities=["file"], requires=["file"])
+        with self.assertRaisesRegex(ValueError, "version 7 Input"):
+            self.package()
+
     def test_interactive_package_keeps_fields_and_optional_check(self):
         self.definition["version"] = 6
         self.definition["nodes"][0] = {

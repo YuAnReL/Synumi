@@ -591,6 +591,7 @@ async fn selects_first_matching_branch_and_passes_only_explicit_fields() {
     let fixture = Workspace::new();
     let mut workflow = branch_workflow();
     let input = Data {
+        document: None,
         file: None,
         text: Some("task: review".into()),
         audio: Some(Media {

@@ -12,6 +12,34 @@ pub(crate) fn document_summary(file: &workflow::FileSnapshot) -> Option<Value> {
     file.document().map(summary)
 }
 
+pub(crate) fn input_summary(data: &workflow::Data) -> Option<Value> {
+    data.document
+        .as_ref()
+        .and_then(workflow::Document::parsed)
+        .map(summary)
+        .or_else(|| data.file.as_ref().and_then(document_summary))
+}
+
+pub(crate) async fn select_input(
+    path: PathBuf,
+    modality: workflow::Modality,
+) -> Result<workflow::Data, &'static str> {
+    let mut data = workflow::Data::default();
+    match modality {
+        workflow::Modality::Document => {
+            let upload =
+                tauri::async_runtime::spawn_blocking(move || workflow::read_document_upload(&path))
+                    .await
+                    .map_err(|_| "document_invalid")?
+                    .map_err(upload_error)?;
+            data.document = Some(upload.document.into());
+        }
+        workflow::Modality::File => data.file = Some(upload_attachment(path).await?),
+        _ => return Err("workflowInputModalities"),
+    }
+    Ok(data)
+}
+
 fn summary(doc: &workflow::ParsedDocument) -> Value {
     let mut warnings = Vec::new();
     for warning in &doc.warnings {
@@ -37,7 +65,7 @@ fn summary(doc: &workflow::ParsedDocument) -> Value {
     })
 }
 
-fn excerpt(doc: &workflow::ParsedDocument) -> String {
+pub(super) fn excerpt(doc: &workflow::ParsedDocument) -> String {
     let mut remaining = 1000;
     let mut output = String::new();
     let mut append = |text: &str| {
