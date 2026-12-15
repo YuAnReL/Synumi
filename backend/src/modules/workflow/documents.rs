@@ -1,7 +1,7 @@
 //! Bounded local extraction. No filenames, external relationships or embedded
 //! executable content are passed to an application or to a model.
 use roxmltree::{Document, Node, ParsingOptions};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -56,6 +56,8 @@ struct Extraction<F> {
     blocks: Vec<Value>,
     warnings: Vec<Value>,
     remaining: usize,
+    remaining_cells: usize,
+    upload: bool,
 }
 
 #[cfg(test)]
@@ -72,12 +74,90 @@ pub(super) fn extract_report(
     if options.len() > 8192 || !active() {
         return Err(LIMIT);
     }
+    let document = parse(
+        bytes,
+        serde_json::from_str(options).map_err(|_| RANGE)?,
+        false,
+        active,
+        report,
+    )?;
+    serde_json::to_value(document).map_err(|_| INVALID)
+}
+
+/// In-memory output of local ingestion. Only the explicit preview is sent to the UI.
+#[derive(Serialize, PartialEq)]
+pub struct ParsedDocument {
+    pub format: &'static str,
+    pub status: &'static str,
+    pub blocks: Vec<Value>,
+    pub warnings: Vec<Value>,
+}
+
+impl ParsedDocument {
+    pub(super) fn from_upload(bytes: &[u8], name: &str) -> Result<Self> {
+        let start = std::time::Instant::now();
+        let active = || start.elapsed() < std::time::Duration::from_secs(15);
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if bytes.starts_with(b"%PDF-")
+            || bytes.starts_with(b"PK\x03\x04")
+            || bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        {
+            return parse(
+                bytes,
+                Options {
+                    allow_partial: true,
+                    ..Default::default()
+                },
+                true,
+                active,
+                |_, _, _| {},
+            );
+        }
+        if matches!(extension.as_str(), "pdf" | "docx" | "xlsx") {
+            return Err(INVALID);
+        }
+        if bytes.len() > MAX_RESULT {
+            return Err(LIMIT);
+        }
+        let text = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .map_err(|_| "file_encoding_invalid")?;
+        if text
+            .chars()
+            .any(|c| c.is_ascii_control() && !matches!(c, '\t' | '\r' | '\n' | '\x0c'))
+        {
+            return Err(UNSUPPORTED);
+        }
+        if text.trim().is_empty() {
+            return Err(EMPTY);
+        }
+        Ok(Self {
+            format: "text",
+            status: "complete",
+            blocks: vec![json!({"type":"text","text":text})],
+            warnings: vec![],
+        })
+    }
+}
+
+fn parse(
+    bytes: &[u8],
+    options: Options,
+    upload: bool,
+    active: impl Fn() -> bool,
+    report: impl FnOnce(&str, &[Value], bool),
+) -> Result<ParsedDocument> {
     let mut result = Extraction {
-        options: serde_json::from_str(options).map_err(|_| RANGE)?,
+        options,
         active,
         blocks: Vec::new(),
         warnings: Vec::new(),
         remaining: MAX_RESULT,
+        remaining_cells: MAX_CELLS,
+        upload,
     };
     let format = if bytes.starts_with(b"%PDF-") {
         result.pdf(bytes)?;
@@ -129,9 +209,12 @@ pub(super) fn extract_report(
     } else {
         return Err(PARTIAL);
     };
-    Ok(
-        json!({"format":format, "status":status, "blocks":result.blocks, "warnings":result.warnings}),
-    )
+    Ok(ParsedDocument {
+        format,
+        status,
+        blocks: result.blocks,
+        warnings: result.warnings,
+    })
 }
 
 impl<F: Fn() -> bool> Extraction<F> {
@@ -209,7 +292,7 @@ impl<F: Fn() -> bool> Extraction<F> {
             return Err(RANGE);
         }
         let content = package.xml("word/document.xml")?;
-        let doc = parse(&content)?;
+        let doc = parse_xml(&content)?;
         let root = doc.root_element();
         if !is(root, "document") {
             return Err(INVALID);
@@ -265,21 +348,68 @@ impl<F: Fn() -> bool> Extraction<F> {
 
     fn excel(&mut self, package: &mut Package<'_>) -> Result<()> {
         let book_xml = package.xml("xl/workbook.xml")?;
-        let book = parse(&book_xml)?;
+        let book = parse_xml(&book_xml)?;
         if !is(book.root_element(), "workbook") {
             return Err(INVALID);
         }
         let sheets = child(book.root_element(), "sheets").ok_or(INVALID)?;
-        let sheet = sheets
-            .children()
-            .filter(|n| is(*n, "sheet"))
-            .find(|node| match &self.options.sheet {
-                Some(name) => node.attribute("name") == Some(name),
-                None => node.attribute("state").unwrap_or("visible") == "visible",
-            })
-            .ok_or(RANGE)?;
+        let requested = self.options.sheet.clone();
+        let selected =
+            sheets
+                .children()
+                .filter(|n| is(*n, "sheet"))
+                .filter(|node| match &requested {
+                    Some(name) => node.attribute("name") == Some(name),
+                    None => node.attribute("state").unwrap_or("visible") == "visible",
+                });
+        let rel_xml = package.xml("xl/_rels/workbook.xml.rels")?;
+        let rels = parse_xml(&rel_xml)?;
+        let strings = if package.has("xl/sharedStrings.xml") {
+            let xml = package.xml("xl/sharedStrings.xml")?;
+            let sst = parse_xml(&xml)?;
+            sst.root_element()
+                .children()
+                .filter(|n| is(*n, "si"))
+                .map(rich_string)
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        // v7's scripted extractor defaults to one sheet. A new upload includes
+        // every visible worksheet in workbook order, with one shared budget.
+        let mut count = 0;
+        for sheet in selected {
+            count += 1;
+            if count > 256 || !(self.active)() {
+                return Err(LIMIT);
+            }
+            self.sheet(package, sheet, &rels, &strings)?;
+            if !self.upload {
+                break;
+            }
+        }
+        if count == 0 {
+            return Err(if self.upload { EMPTY } else { RANGE });
+        }
+        Ok(())
+    }
+
+    fn sheet_warning(&mut self, name: &str, mut warning: Value) -> Result<()> {
+        if self.upload {
+            warning["sheet"] = json!(name);
+        }
+        self.push(warning, true)
+    }
+
+    fn sheet(
+        &mut self,
+        package: &mut Package<'_>,
+        sheet: Node<'_, '_>,
+        rels: &Document<'_>,
+        strings: &[String],
+    ) -> Result<()> {
         let name = sheet.attribute("name").ok_or(INVALID)?;
-        if name.len() > 256 {
+        if name.is_empty() || name.len() > 256 {
             return Err(INVALID);
         }
         if sheet.attribute("state").unwrap_or("visible") != "visible" {
@@ -290,8 +420,6 @@ impl<F: Fn() -> bool> Extraction<F> {
             .find(|a| a.name() == "id")
             .ok_or(INVALID)?
             .value();
-        let rel_xml = package.xml("xl/_rels/workbook.xml.rels")?;
-        let rels = parse(&rel_xml)?;
         let link = rels
             .root_element()
             .children()
@@ -308,19 +436,8 @@ impl<F: Fn() -> bool> Extraction<F> {
         if !path.starts_with("worksheets/") || path.contains("..") || path.contains('\\') {
             return Err(INVALID);
         }
-        let strings = if package.has("xl/sharedStrings.xml") {
-            let xml = package.xml("xl/sharedStrings.xml")?;
-            let sst = parse(&xml)?;
-            sst.root_element()
-                .children()
-                .filter(|n| is(*n, "si"))
-                .map(rich_string)
-                .collect::<Vec<_>>()
-        } else {
-            vec![]
-        };
         let xml = package.xml(&format!("xl/{path}"))?;
-        let doc = parse(&xml)?;
+        let doc = parse_xml(&xml)?;
         if !is(doc.root_element(), "worksheet") {
             return Err(INVALID);
         }
@@ -330,6 +447,9 @@ impl<F: Fn() -> bool> Extraction<F> {
         let mut cells = HashMap::new();
         let mut budget = MAX_RESULT;
         for cell in data.descendants().filter(|n| is(*n, "c")) {
+            if !(self.active)() {
+                return Err(LIMIT);
+            }
             let address = cell.attribute("r").ok_or(INVALID)?;
             let (r, c) = coordinate(address)?;
             if bounds.is_some_and(|((top, left), (bottom, right))| {
@@ -342,7 +462,7 @@ impl<F: Fn() -> bool> Extraction<F> {
             let value = child(cell, "v").and_then(|v| v.text());
             let formula = child(cell, "f").is_some();
             if formula && value.is_none() {
-                self.push(json!({"code":"formula_uncached","cell":address}), true)?;
+                self.sheet_warning(name, json!({"code":"formula_uncached","cell":address}))?;
             }
             let raw = match (cell.attribute("t"), value) {
                 (Some("s"), Some(i)) => Some(
@@ -364,22 +484,27 @@ impl<F: Fn() -> bool> Extraction<F> {
             {
                 return Err(INVALID);
             }
-            if cells.len() > MAX_CELLS {
+            if cells.len() > self.remaining_cells {
                 return Err(LIMIT);
             }
         }
         if bounds.is_none() && cells.is_empty() {
+            if self.upload {
+                return self.push(json!({"type":"empty_sheet","sheet":name}), false);
+            }
             return Err(EMPTY);
         }
         let ((top, left), (bottom, right)) = bounds.unwrap_or(extent);
-        if u64::from(bottom - top + 1) * u64::from(right - left + 1) > MAX_CELLS as u64 {
+        let area = u64::from(bottom - top + 1) * u64::from(right - left + 1);
+        if area > self.remaining_cells as u64 {
             return Err(LIMIT);
         }
+        self.remaining_cells -= area as usize;
         for merged in doc.descendants().filter(|n| is(*n, "mergeCell")) {
             let address = merged.attribute("ref").ok_or(INVALID)?;
             let ((a, b), (x, y)) = rectangle(address)?;
             if x >= top && a <= bottom && y >= left && b <= right {
-                self.push(json!({"code":"merged_cells","range":address}), true)?;
+                self.sheet_warning(name, json!({"code":"merged_cells","range":address}))?;
             }
         }
         for row in top..=bottom {
@@ -453,7 +578,7 @@ fn word_text(node: Node<'_, '_>) -> String {
     text
 }
 
-fn parse(content: &str) -> Result<Document<'_>> {
+fn parse_xml(content: &str) -> Result<Document<'_>> {
     let doc = Document::parse_with_options(
         content,
         ParsingOptions {

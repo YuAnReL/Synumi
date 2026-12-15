@@ -4,7 +4,7 @@
   const ui = (name) => document.getElementById("workflow-" + name);
   const call = (action, value = null) =>
     window.__TAURI__.core.invoke("settings_action", { action: "workflow_" + action, value });
-  const { text } = window.synumiLocale;
+  const { text, documentSummary } = window.synumiLocale;
   const say = (key, fallback = key) => text(key) || fallback;
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video", file: "File" };
   const entryCategories = ["text", "image", "audio", "file"];
@@ -141,7 +141,8 @@
     ui("remove-input-file").disabled = busy;
     ui("remove-input-file").hidden = !attachedInputFile;
     ui("attached-input-file").hidden = !attachedInputFile;
-    ui("attached-input-file").textContent = attachedInputFile?.split(/[\\/]/).at(-1) ?? "";
+    ui("attached-input-file").textContent = attachedInputFile
+      ? [attachedInputFile.name, documentSummary(attachedInputFile.document)].filter(Boolean).join(" · ") : "";
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
     ui("request").disabled = busy || builtin;
@@ -541,6 +542,10 @@
     }
     if (preview?.text != null) target.append(elem("pre", preview.text));
     if (preview?.file) target.append(elem("p", preview.file.name + " · " + preview.file.size + " B"));
+    if (preview?.document) {
+      target.append(elem("p", documentSummary(preview.document)));
+      if (preview.excerpt) target.append(elem("p", say("documentPreview")), elem("pre", preview.excerpt));
+    }
     if (preview?.audio) target.append(elem("p", modeName("audio")));
     if (preview?.vision) target.append(elem("p", modality ? modeName(modality) : say("workflowImage") + " / " + say("workflowVideo")));
     if (preview?.image && window.createImageBitmap) {
@@ -586,7 +591,8 @@
     for (const field of ["entry-name", "entry-selection", "entry-file"]) ui(field).disabled = busy || fixed;
     ui("entry-save").disabled = busy || !kind || fixed || !ui("entry-name").value.trim()
       || (kind === "file" && !entryPath);
-    ui("entry-probe").disabled = busy || !selected;
+    ui("entry-probe").disabled = busy || !selected ||
+      (entryCategory === "file" && selected.path !== entryPath);
     ui("screenshot").disabled = busy;
   }
   function populateEntryForm() {
@@ -616,6 +622,7 @@
   }
   function drawEntryCategory() {
     ui("screenshot").hidden = entryCategory !== "image";
+    ui("document-hint").hidden = entryCategory !== "file";
     for (const category of entryCategories) {
       ui("entry-category-" + category).setAttribute("aria-pressed", String(category === entryCategory));
     }
@@ -1038,11 +1045,16 @@
   ui("entry-kind").addEventListener("change", () => drawEntryList());
   ui("entry-name").addEventListener("input", update);
   ui("entry-file").addEventListener("click", () => void perform(async () => {
-    const path = await call("input_entry_choose_file");
-    if (path) {
-      entryPath = path;
-      ui("entry-path").textContent = path;
-      ui("entry-result").replaceChildren();
+    const target = ui("entry-result");
+    try {
+      const selected = await call("input_entry_choose_file", entryCategory === "file" ? "document" : null);
+      if (ui("entries-panel").hidden || !selected) return;
+      entryPath = selected.path ?? selected;
+      ui("entry-path").textContent = entryPath;
+      if (selected.document) renderAcquisition(target, { status: "ready" }, selected);
+      else target.replaceChildren();
+    } catch (error) {
+      target.textContent = say(String(error), say("workflowOperationFailed"));
     }
   }));
   ui("entry-save").addEventListener("click", () => void perform(async () => {
@@ -1065,7 +1077,7 @@
       const { result, preview } = await call("input_entry_probe", {
         id: ui("entry-id").value, modality: entryCategory,
       });
-      renderAcquisition(target, result, preview, entryCategory);
+      if (!ui("entries-panel").hidden) renderAcquisition(target, result, preview, entryCategory);
     } catch (error) {
       target.textContent = say(String(error), say("workflowOperationFailed"));
     }
@@ -1271,8 +1283,11 @@
   ui("attach-input-file").addEventListener("click", () => void perform(async () => {
     if (builtin) return;
     const currentSession = session;
-    const path = await call("input_entry_choose_file");
-    if (path && session === currentSession) attachedInputFile = path;
+    const selected = await call("input_entry_choose_file", "attachment");
+    if (selected && session === currentSession) {
+      attachedInputFile = typeof selected === "string" ? { path: selected, name: selected.split(/[\\/]/).at(-1) } : selected;
+      status("");
+    }
   }));
   ui("remove-input-file").addEventListener("click", () => {
     attachedInputFile = null;
@@ -1304,7 +1319,7 @@
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
         dependency_error: dependencyError || null,
-        input_file: attachedInputFile,
+        input_file: attachedInputFile?.path ?? null,
         ...(scriptedInput() ? { entry_bindings: Object.fromEntries(bindings) } : {}),
       });
       if (session !== currentSession) return;

@@ -62,7 +62,7 @@ Press **Ctrl+Alt+R** in the source app to open the workflow list in a new profil
 
 Select **Open input form** workflows to provide the required fields and start them with **Run**. A workflow with its own shortcut can open the same form directly.
 
-Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes the Input script. For a fixed local file, attach it in the conversation so the Agent can bind it. Open **Data entries** and choose Text, Image, Audio, or File to try an acquisition method or manage reusable files. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
+Open **Dashboard → Workflows** and select **+**. Describe the data the workflow needs, when it should run, and the result you want. The Agent writes the Input script. For a fixed local file, attach it in the conversation so the Agent can bind it. Open **Data entries** and choose Text, Image, Audio, or Document to try an acquisition method or manage reusable files. Choosing a document immediately produces a local preview. Check the extraction status before saving the entry. Click a node to inspect its configuration, prompt, branch conditions, or JavaScript.
 
 In **Data entries → Image**, select **Take screenshot** to draw a region on the display where the Dashboard is open. The editor supports a pen, arrow, rectangle, crop, and undo. **Copy image** puts the edited image on the system clipboard. **Save PNG** opens the Windows save dialog. If your form offers **Take screenshot**, **Use this image** returns the edit to that field.
 

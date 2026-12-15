@@ -19,6 +19,9 @@ pub struct FileSnapshot {
     size: usize,
     #[serde(skip)]
     bytes: Arc<[u8]>,
+    // Only selected uploads carry a parsed document. Never serialize its contents.
+    #[serde(skip)]
+    document: Option<Result<Arc<super::ParsedDocument>, &'static str>>,
 }
 
 impl std::fmt::Debug for FileSnapshot {
@@ -44,7 +47,16 @@ impl FileSnapshot {
             name: name.into(),
             size: text.len(),
             bytes: Arc::from(text.as_bytes()),
+            document: None,
         })
+    }
+
+    pub fn document(&self) -> Option<&super::ParsedDocument> {
+        self.document.as_ref()?.as_deref().ok()
+    }
+
+    pub fn document_error(&self) -> Option<&'static str> {
+        self.document.as_ref()?.as_ref().err().copied()
     }
 
     pub fn size(&self) -> usize {
@@ -66,6 +78,7 @@ impl FileSnapshot {
             name: String::new(),
             size: self.size,
             bytes: Arc::default(),
+            document: None,
         }
     }
     pub(super) fn matches(&self, descriptor: &Self) -> bool {
@@ -80,6 +93,65 @@ impl Data {
             data["file"]["name"] = serde_json::json!(file.name());
         }
         data
+    }
+}
+
+/// A local document selection. The original bytes are released after parsing.
+/// This is intentionally not serializable as a workflow input or history entry.
+pub struct DocumentUpload {
+    pub name: String,
+    pub size: usize,
+    pub document: super::ParsedDocument,
+}
+
+pub fn read_document_upload(path: &Path) -> Result<DocumentUpload, &'static str> {
+    let snapshot = read_upload(path)?;
+    let document = super::ParsedDocument::from_upload(snapshot.bytes(), snapshot.name())?;
+    Ok(DocumentUpload {
+        name: snapshot.name,
+        size: snapshot.size,
+        document,
+    })
+}
+
+/// The general attachment picker and existing file workflows also accept arbitrary
+/// binary files. Preserve that input when no document representation exists.
+pub fn read_attachment(path: &Path) -> Result<FileSnapshot, &'static str> {
+    let mut snapshot = read_upload(path)?;
+    if super::media::media_type(snapshot.bytes()).is_none() {
+        let parsed = super::ParsedDocument::from_upload(snapshot.bytes(), snapshot.name());
+        snapshot.document = match parsed {
+            Ok(doc) => Some(Ok(Arc::new(doc))),
+            // A v7 script may read only a range, or handle non-document binary input.
+            Err("document_limit") => Some(Err("document_limit")),
+            Err(code @ ("document_unsupported" | "file_encoding_invalid")) => {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if matches!(
+                    ext.as_str(),
+                    "txt" | "json" | "csv" | "md" | "tsv" | "pdf" | "docx" | "xlsx"
+                ) {
+                    return Err(code);
+                }
+                None
+            }
+            Err(code) => return Err(code),
+        };
+    }
+    Ok(snapshot)
+}
+
+fn read_upload(path: &Path) -> Result<FileSnapshot, &'static str> {
+    match acquire_document(path) {
+        Ok(InputRead::Found(data)) => data.file.ok_or("workflowInputFault_read_failed"),
+        Ok(InputRead::Unavailable(InputMiss::Empty)) => Err("workflowFileEmpty"),
+        Ok(InputRead::Unavailable(InputMiss::FileTooLarge)) => Err("workflowFileTooLarge"),
+        Ok(InputRead::Unavailable(InputMiss::SourceChanged)) => Err("workflowFileChanged"),
+        Err(InputFault::PermissionDenied) => Err("workflowInputFault_permission_denied"),
+        _ => Err("workflowInputFault_read_failed"),
     }
 }
 
@@ -121,6 +193,7 @@ pub fn acquire_document(path: &Path) -> Result<InputRead, InputFault> {
                 name,
                 size: bytes.len(),
                 bytes: bytes.into(),
+                document: None,
             }),
             ..Data::default()
         }))

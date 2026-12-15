@@ -2,7 +2,7 @@
 
 (() => {
   const { core } = window.__TAURI__;
-  const { text, use } = window.synumiLocale;
+  const { text, use, documentSummary } = window.synumiLocale;
   const byId = (id) => document.getElementById(id);
   const fields = byId("form-fields"), status = byId("form-status"), submit = byId("form-submit");
   const requirements = byId("form-requirements");
@@ -84,7 +84,7 @@
     controls.push(typed);
     group.append(typed);
   }
-  function addMedia(field, group, attachment) {
+  function addMedia(field, group, attachment, parsed) {
     const { modality, methods } = field;
     const actions = element("div");
     actions.className = "form-actions";
@@ -100,11 +100,12 @@
     preview.hidden = true;
     let previewRequest = 0;
     let choose;
-    function selected(attachment, encodedImage = "") {
+    function selected(attachment, encodedImage = "", doc) {
       if (choose && modality === "file") choose.textContent = text(attachment === undefined ? "workflowInputChooseFile" : "workflowFileReplace");
       if (attachment === undefined) attachments.delete(modality);
       else attachments.add(modality);
-      name.textContent = attachment === undefined ? "" : attachment || text("workflowFormPasted");
+      name.textContent = attachment === undefined ? "" :
+        [attachment || text("workflowFormPasted"), documentSummary(doc)].filter(Boolean).join(" · ");
       remove.hidden = attachment === undefined;
       const request = ++previewRequest;
       preview.hidden = true;
@@ -124,7 +125,7 @@
     function attach(reply) {
       if (!reply) return;
       mediaSelections.get(reply.replaced)?.();
-      selected(reply.name, reply.preview);
+      selected(reply.name, reply.preview, reply.document);
     }
     mediaSelections.set(modality, selected);
     if (methods.includes("file")) {
@@ -146,7 +147,7 @@
     }
     actions.append(remove);
     group.append(actions, name, preview);
-    selected(attachment);
+    selected(attachment, "", parsed);
   }
   function render(state) {
     use(state.language);
@@ -167,7 +168,7 @@
         group.append(notice);
       }
       if (field.modality === "text") addText(field, group);
-      else addMedia(field, group, state.attachments[field.modality]);
+      else addMedia(field, group, state.attachments[field.modality], field.modality === "file" ? state.document : null);
       fields.append(group);
     }
     updateSubmit();

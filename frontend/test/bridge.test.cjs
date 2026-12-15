@@ -1316,6 +1316,57 @@ test("data entries list the host's methods by modality and use that modality whe
   ]);
 });
 
+test("document selection parses immediately, displays literal local text and preserves a good selection on failure", async () => {
+  const selected = {
+    path: "/docs/data.xlsx", file: { name: "data.xlsx", size: 2123 },
+    document: { status: "complete", format: "xlsx", count: 3 }, excerpt: "<strong>Orders</strong>",
+  };
+  let choices = 0;
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action, mode) => {
+    if (action === "workflow_input_methods") return [{ kind: "file", modalities: ["file"] }];
+    if (action === "workflow_input_entry_choose_file") {
+      assert.equal(mode, "document");
+      if (++choices === 1) return selected;
+      if (choices === 2) return null;
+      throw "document_invalid";
+    }
+  });
+  const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  await click("entries-open");
+  await click("entry-category-file");
+  await click("entry-file");
+  const result = byId("workflow-entry-result");
+  assert.ok(result.children.some(node => node.textContent.includes("3 visible sheets")));
+  assert.equal(result.children.at(-1).textContent, selected.excerpt);
+  await click("entry-file");
+  assert.equal(result.children.at(-1).textContent, selected.excerpt);
+  await click("entry-file");
+  assert.match(result.textContent, /damaged document/);
+  assert.equal(byId("workflow-entry-path").textContent, selected.path);
+  assert.ok(!requests.some(r => ["workflow_generate", "workflow_debug", "workflow_input_entry_probe"].includes(r.action)));
+});
+
+test("conversation attachment reports missed PDF pages without forwarding the parsed document", async () => {
+  const selected = { path: "/docs/input.pdf", name: "input.pdf",
+    document: { status: "partial", format: "pdf", count: 3, missing_pages: [2, 4] } };
+  const { byId, requests, settle } = await openBuiltInPolish(polishFixture(), (action, mode) => {
+    if (action === "workflow_input_entry_choose_file") {
+      assert.equal(mode, "attachment");
+      return selected;
+    }
+    if (action === "workflow_generate") return { message: "Ready" };
+  });
+  byId("workflow-attach-input-file").dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(byId("workflow-attached-input-file").textContent, /Partial extraction.*2, 4/);
+  byId("workflow-request").value = "Bind this source";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  const request = requests.find(r => r.action === "workflow_generate").value;
+  assert.equal(request.input_file, selected.path);
+  assert.ok(!JSON.stringify(request).includes("missing_pages"));
+});
+
 test("the launcher keeps focus by workflow ID when checks reorder the list and grey rows only disclose reasons", async () => {
   const document = new EventTarget();
   class Element extends EventTarget {
@@ -1418,6 +1469,27 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
   await settle();
   return { actions, byId: document.getElementById, settle };
 }
+
+test("form shows parsing status and keeps the previous document if parsing fails", async () => {
+  let picks = 0;
+  const { byId, settle } = await inputFormFixture([
+    { modality: "file", label: "Report", methods: ["file"], required: true }
+  ], {}, () => {
+    if (++picks > 1) throw "document_invalid";
+    return { name: "report.docx", document: { status: "complete", format: "docx", count: 5 } };
+  });
+  const field = byId("form-fields").children[0];
+  const choose = field.children.find(c => c.className === "form-actions").children[0];
+  const label = field.children.find(c => c.className === "form-attachment");
+  choose.dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(label.textContent, /report.docx.*Parsed locally.*5 paragraphs/);
+  choose.dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(label.textContent, /report.docx.*Parsed locally/);
+  assert.match(byId("form-status").textContent, /damaged document/);
+  assert.equal(byId("form-submit").disabled, false);
+});
 
 test("whole files are independent of images and cancelling replacement keeps the current file", async () => {
   const replies = [{ name: "<orders>.xlsx · 30 B" }, null, { name: "new.xlsx · 90 B" }];

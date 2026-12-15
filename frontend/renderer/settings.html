@@ -186,7 +186,7 @@
                 <button id="workflow-entry-category-text" type="button" class="secondary" aria-pressed="true" data-i18n="workflowText">Text</button>
                 <button id="workflow-entry-category-image" type="button" class="secondary" aria-pressed="false" data-i18n="workflowImage">Image</button>
                 <button id="workflow-entry-category-audio" type="button" class="secondary" aria-pressed="false" data-i18n="workflowAudio">Audio</button>
-                <button id="workflow-entry-category-file" type="button" class="secondary" aria-pressed="false" data-i18n="workflowFile">File</button>
+                <button id="workflow-entry-category-file" type="button" class="secondary" aria-pressed="false" data-i18n="workflowDocument">Document</button>
               </div>
               <label class="workflow-field"><span data-i18n="workflowInputMethod">Acquisition method</span>
                 <select id="workflow-entry-kind"></select>
@@ -194,6 +194,7 @@
               <label id="workflow-entry-id-row" class="workflow-field" hidden><span data-i18n="workflowInputEntry">Entry</span><select id="workflow-entry-id"></select></label>
               <label id="workflow-entry-name-row" class="workflow-field" hidden><span data-i18n="workflowInputEntryName">Name</span><input id="workflow-entry-name" maxlength="120"></label>
               <label id="workflow-entry-scope-row" class="workflow-field" hidden><span><input id="workflow-entry-selection" type="checkbox"> <span data-i18n="workflowInputSelectionOnly">Read selected text only</span></span></label>
+              <p id="workflow-document-hint" class="muted" data-i18n="documentHint" hidden></p>
               <div id="workflow-entry-file-row" class="workflow-actions" hidden>
                 <button id="workflow-entry-file" type="button" class="secondary" data-i18n="workflowInputChooseFile">Choose file</button>
                 <span id="workflow-entry-path"></span>

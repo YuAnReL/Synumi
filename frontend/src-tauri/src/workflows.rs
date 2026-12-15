@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 pub(crate) mod acquisition;
 mod authoring;
+pub(crate) mod document_upload;
 mod records;
 mod test_cases;
 
@@ -420,7 +421,7 @@ impl Workflows {
                 let edit = serde_json::from_value(value).map_err(|_| "workflowInputEntryInvalid")?;
                 self.entries.as_ref().map_err(|error| *error)?.save(edit).map(|entry| json!(entry))
             }
-            "workflow_input_entry_choose_file" => acquisition::choose_file(app).await,
+            "workflow_input_entry_choose_file" => document_upload::choose_input(app, value.as_str()).await,
             "workflow_input_entry_probe" => {
                 let probe = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
                 self.entries.as_ref().map_err(|error| *error)?.probe_entry(app, self.capture_workspace()?, probe).await
@@ -524,11 +525,7 @@ impl Workflows {
             }
             let selected = acquisition::choose_file(app).await?;
             let Some(path) = selected.as_str().map(PathBuf::from) else { return Ok(Value::Null) };
-            match tauri::async_runtime::spawn_blocking(move || workflow::acquire_document(&path)).await
-                .map_err(|_| "workflowInputFault_read_failed")?.map_err(acquisition::fault_message)? {
-                workflow::InputRead::Found(data) => data.file,
-                workflow::InputRead::Unavailable(miss) => return Err(acquisition::file_error(miss)),
-            }
+            Some(document_upload::upload_attachment(path).await?)
         } else {
             run.author.as_ref().and_then(|author| author.file.clone())
         };

@@ -39,5 +39,17 @@
     }
   }
 
-  window.synumiLocale = Object.freeze({ use, text, languages });
+  function documentSummary(doc) {
+    if (!doc) return "";
+    if (doc.status === "unavailable") return text("documentRawOnly");
+    const partial = doc.status === "partial";
+    const parts = [text(partial ? "documentPartial" : "documentParsed"), doc.format.toUpperCase(),
+      text("documentCount_" + doc.format).replace("{count}", doc.count)];
+    if (partial && doc.missing_pages?.length) parts.push(text("documentMissingPages"), doc.missing_pages.join(", "));
+    if (partial && doc.format === "docx") parts.push(text("documentMissingWord"));
+    if (partial && doc.format === "xlsx") parts.push(text("documentMissingExcel"));
+    return parts.join(" · ");
+  }
+
+  window.synumiLocale = Object.freeze({ use, text, languages, documentSummary });
 })();

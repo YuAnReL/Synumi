@@ -4,6 +4,7 @@ use super::{
     launcher::{self, Matched},
     AppHandle, Draft, Host, SavedWorkflow, Settings,
 };
+use crate::workflows::document_upload;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -281,6 +282,8 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
         "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
         "language": window.state::<Settings>().ui_language(),
         "fields": session.fields,
+        "document":session.attachments.get(&Modality::File).and_then(|item| item.data.file.as_ref())
+            .and_then(document_upload::document_summary),
         "attachments": session.attachments.iter().map(|(modality, attachment)| (*modality, attachment.name.as_str()))
             .collect::<HashMap<_, _>>(),
     }))
@@ -309,6 +312,12 @@ pub(super) async fn input_form_action(
                 .and_then(|name| name.to_str())
                 .ok_or("workflowInvalidMedia")?
                 .to_owned();
+            if modality == Modality::File {
+                let file = document_upload::upload_attachment(path).await?;
+                return attach(&activity, modality, name, move |_| {
+                    Ok(InputRead::Found(Data { file: Some(file), ..Data::default() }))
+                }).await;
+            }
             attach(&activity, modality, name, move |workspace| {
                 workflow::acquire_file(workspace, &path, modality)
             })
@@ -390,7 +399,6 @@ async fn attach(
         .map_err(|_| "workflowInvalidMedia")?;
     let data = match reply {
         Ok(InputRead::Found(data)) => data,
-        Ok(InputRead::Unavailable(miss)) if modality == Modality::File => return Err(acquisition::file_error(miss)),
         Err(workflow::InputFault::PermissionDenied) => {
             return Err("workflowInputFault_permission_denied")
         }
@@ -403,7 +411,8 @@ async fn attach(
         Some(file) => format!("{name} · {} B", file.size()),
         None => name,
     };
-    let value = json!({"modality": modality, "name": name, "replaced": replaced});
+    let value = json!({"modality": modality, "name": name, "replaced": replaced,
+        "document":data.file.as_ref().and_then(document_upload::document_summary)});
     attachments.retain(|other, _| other.field() != modality.field());
     attachments.insert(modality, Arc::new(Attachment { name, data, workspace }));
     Ok(value)

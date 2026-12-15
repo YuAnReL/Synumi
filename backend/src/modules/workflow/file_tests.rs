@@ -330,6 +330,152 @@ async fn partial_extraction_is_visible_in_the_delivered_result() {
     assert_eq!(result.report.nodes[1].actions[0].status, "partial");
 }
 
+#[test]
+fn document_upload_preserves_complete_utf8_but_does_not_expose_text_in_the_attachment() {
+    let dir = Workspace::new();
+    let path = dir.0.join("notes");
+    let source = format!("{}\r\nLAST", "中文".repeat(30000));
+    fs::write(&path, format!("\u{feff}{source}")).unwrap();
+    let upload = read_document_upload(&path).unwrap();
+    let attachment = read_attachment(&path).unwrap();
+    fs::write(&path, b"changed").unwrap();
+    assert_eq!(upload.name, "notes");
+    assert_eq!(upload.size, source.len() + 3);
+    assert_eq!(upload.document.format, "text");
+    assert_eq!(upload.document.blocks[0]["text"], source);
+    assert_eq!(
+        attachment.document().unwrap().blocks,
+        upload.document.blocks
+    );
+    assert_eq!(json!(attachment), json!({"size":source.len()+3}));
+    assert!(!format!("{attachment:?}").contains("LAST"));
+    assert_eq!(
+        read_document_upload(&path).unwrap().document.blocks[0]["text"],
+        "changed"
+    );
+}
+
+#[test]
+fn document_upload_rejects_bad_inputs_without_a_text_fallback() {
+    let dir = Workspace::new();
+    for (name, data, error) in [
+        ("empty", &b""[..], "workflowFileEmpty"),
+        ("spaces", b"\xef\xbb\xbf \r\n", "document_no_text"),
+        ("bad.pdf", b"not a PDF", "document_invalid"),
+        ("bad.docx", b"PK\x03\x04broken", "document_invalid"),
+        ("bad.xlsx", b"missing workbook", "document_invalid"),
+        ("input.txt", b"bad\xff", "file_encoding_invalid"),
+        ("binary", b"text\0more", "document_unsupported"),
+    ] {
+        let path = dir.0.join(name);
+        fs::write(&path, data).unwrap();
+        assert_eq!(read_document_upload(&path).err(), Some(error));
+    }
+    let path = dir.0.join("long.txt");
+    fs::write(&path, vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    assert_eq!(read_document_upload(&path).err(), Some("document_limit"));
+    let legacy = read_attachment(&path).unwrap();
+    assert_eq!(legacy.document_error(), Some("document_limit"));
+    assert!(legacy.document().is_none());
+    assert_eq!(legacy.size(), 1024 * 1024 + 1);
+    fs::write(&path, [0xff]).unwrap();
+    assert_eq!(read_attachment(&path).unwrap_err(), "file_encoding_invalid");
+    let image = dir.0.join("image.png");
+    fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+    assert!(read_attachment(&image).unwrap().document().is_none());
+}
+
+#[test]
+fn upload_reads_visible_sheets_including_empty_sheets_and_preserves_positions() {
+    let dir = Workspace::new();
+    let path = dir.0.join("workbook.xlsx");
+    let book = r#"<workbook xmlns:r="urn:id"><sheets>
+      <sheet name="First" r:id="a"/><sheet name="Hidden" state="hidden" r:id="b"/>
+      <sheet name="Empty" r:id="c"/><sheet name="Last" r:id="d"/>
+      <sheet name="Other" state="veryHidden" r:id="e"/>
+    </sheets></workbook>"#;
+    let rels = r#"<Relationships>
+      <Relationship Id="d" Target="/xl/worksheets/d.xml"/>
+      <Relationship Id="c" Target="worksheets/c.xml"/>
+      <Relationship Id="a" Target="worksheets/a.xml"/>
+    </Relationships>"#;
+    let workbook = |last: &str| {
+        office(&[
+            ("xl/workbook.xml", book),
+            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/sharedStrings.xml", "<sst><si><t>收入</t></si></sst>"),
+            (
+                "xl/worksheets/a.xml",
+                r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#,
+            ),
+            ("xl/worksheets/c.xml", "<worksheet><sheetData/></worksheet>"),
+            ("xl/worksheets/d.xml", last),
+        ])
+    };
+    let bytes = workbook(
+        r#"<worksheet><sheetData><row><c r="B5" t="s"><v>0</v></c>
+      <c r="D5"><f>1+2</f><v>3</v></c><c r="E5"><f>SUM(D5)</f></c></row></sheetData></worksheet>"#,
+    );
+    fs::write(&path, &bytes).unwrap();
+    let doc = read_document_upload(&path).unwrap().document;
+    assert_eq!(doc.format, "xlsx");
+    assert_eq!(doc.status, "partial");
+    assert_eq!(
+        doc.blocks
+            .iter()
+            .map(|b| b["sheet"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["First", "Empty", "Last"]
+    );
+    assert_eq!(doc.blocks[1]["type"], "empty_sheet");
+    assert_eq!(doc.blocks[2]["row"], 5);
+    assert_eq!(doc.blocks[2]["cells"][0]["value"], "收入");
+    assert!(doc.blocks[2]["cells"][1]["value"].is_null());
+    assert_eq!(doc.blocks[2]["cells"][2]["value"], "3");
+    assert_eq!(
+        doc.warnings[0],
+        json!({"sheet":"Last","cell":"E5","code":"formula_uncached"})
+    );
+    assert_eq!(
+        documents::extract(&bytes, "{}", || true).unwrap()["blocks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::write(
+        &path,
+        workbook(
+            r#"<worksheet><sheetData><row><c r="A1"/><c r="CV100"/></row></sheetData></worksheet>"#,
+        ),
+    )
+    .unwrap();
+    assert_eq!(read_document_upload(&path).err(), Some("document_limit"));
+}
+
+#[test]
+fn upload_preserves_word_body_order_and_reports_omitted_images() {
+    let dir = Workspace::new();
+    let path = dir.0.join("word.docx");
+    fs::write(
+        &path,
+        office(&[(
+            "word/document.xml",
+            r#"<w:document xmlns:w="urn:test"><w:body>
+        <w:p><w:r><w:t>Intro</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>amount</w:t></w:r></w:p></w:tc><w:tc/></w:tr></w:tbl>
+        <w:p><w:r><w:drawing/><w:t>End</w:t></w:r></w:p></w:body></w:document>"#,
+        )]),
+    )
+    .unwrap();
+    let doc = read_document_upload(&path).unwrap().document;
+    assert_eq!(doc.status, "partial");
+    assert_eq!(doc.blocks[0]["text"], "Intro");
+    assert_eq!(doc.blocks[1]["rows"], json!([["amount", ""]]));
+    assert_eq!(doc.blocks[2]["text"], "End");
+    assert_eq!(doc.warnings[0]["code"], "image");
+}
+
 fn office(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, xml) in parts {
@@ -432,6 +578,15 @@ fn pdf_reports_missing_text_by_page_and_checks_range() {
     doc.trailer.set("Root", root);
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
+    let dir = Workspace::new();
+    let path = dir.0.join("mixed.pdf");
+    fs::write(&path, &bytes).unwrap();
+    let parsed = read_document_upload(&path).unwrap().document;
+    assert_eq!(parsed.format, "pdf");
+    assert_eq!(parsed.status, "partial");
+    assert_eq!(parsed.blocks[0]["page"], 1);
+    assert_eq!(parsed.blocks[0]["text"].as_str().unwrap().trim(), "Hello");
+    assert_eq!(parsed.warnings[0], json!({"code":"no_text_layer","page":2}));
     let result = documents::extract(&bytes, r#"{"pages":[1]}"#, || true).unwrap();
     assert_eq!(
         result["blocks"][0]["text"].as_str().unwrap().trim(),

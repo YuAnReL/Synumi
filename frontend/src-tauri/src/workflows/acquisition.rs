@@ -670,6 +670,11 @@ impl InputEntries {
         probe: ProbeEntry,
     ) -> Result<Value, &'static str> {
         let entry = self.entry(&probe.id).ok_or("workflowInputBindings")?;
+        if probe.modality == Modality::File && entry.kind == Input::File {
+            let path = entry.path.as_deref().ok_or("workflowInputBindings")?;
+            let preview = super::document_upload::preview_upload(PathBuf::from(path)).await?;
+            return Ok(json!({"source":"probe", "revision":entry.revision, "result":InputDiagnostic::Ready, "preview":preview}));
+        }
         let (original, clipboard) = probe_source(entry.kind.is_focused()).await;
         let (result, contents) = match read_entry(
             app,
@@ -697,15 +702,6 @@ impl InputEntries {
             Err(code) => (InputDiagnostic::Error { code }, Value::Null),
         };
         Ok(json!({"source":"probe","revision":entry.revision,"result":result,"preview":contents}))
-    }
-}
-
-pub(crate) fn file_error(miss: InputMiss) -> &'static str {
-    match miss {
-        InputMiss::Empty => "workflowFileEmpty",
-        InputMiss::FileTooLarge => "workflowFileTooLarge",
-        InputMiss::SourceChanged => "workflowFileChanged",
-        _ => "workflowInputFault_read_failed",
     }
 }
 
