@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi · 输入窗口设计对照</title>
+  <link rel="stylesheet" href="../../frontend/renderer/style.css">
+  <link rel="stylesheet" href="../../frontend/renderer/dark.css" media="(prefers-color-scheme: dark)" id="dark">
+  <link rel="stylesheet" href="../../frontend/renderer/input-form.css">
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="../../frontend/renderer/messages.js"></script>
+  <script defer src="../../frontend/renderer/i18n.js"></script>
+  <script defer src="../../frontend/renderer/recording.js"></script>
+  <script defer src="preview.js"></script>
+  <script defer src="../../frontend/renderer/input-form.js"></script>
+</head>
+<body class="proposal">
+  <nav aria-label="原型设置">
+    <strong>Synumi <span>输入窗口</span></strong>
+    <select id="scene" aria-label="工作流示例">
+      <option value="document">文档与问题</option>
+      <option value="text">纯文本</option>
+      <option value="image">图片与说明</option>
+      <option value="audio">录音与备注</option>
+      <option value="mixed">多项输入</option>
+    </select>
+    <div class="versions">
+      <button id="current" aria-pressed="false">现有布局</button>
+      <button id="proposed" aria-pressed="true">新版布局</button>
+    </div>
+    <button id="theme">深色</button>
+    <button id="reset">重置</button>
+  </nav>
+  <div class="stage">
+    <main class="card glass-frame" id="input-form">
+      <header>
+        <img class="new" width="24" height="24" src="../../frontend/renderer/synumi.png" alt="">
+        <h1 id="form-title"></h1>
+        <button id="form-close" type="button" aria-label="关闭输入框">×</button>
+      </header>
+      <form id="form-content">
+        <div id="form-fields"></div>
+        <footer>
+          <div>
+            <div id="form-requirements" role="status"></div>
+            <div id="form-status" role="status"></div>
+            <div id="privacy" class="new"></div>
+          </div>
+          <button id="form-submit" type="submit" aria-describedby="form-requirements" disabled>运行</button>
+        </footer>
+      </form>
+    </main>
+    <button id="reopen" hidden>重新打开输入窗口</button>
+  </div>
+  <aside>
+    <div id="simulation" role="status"></div>
+    交互样稿 · 附件、截图、录音和运行均为模拟，不会访问设备或发送内容。
+  </aside>
+</body>
+</html>

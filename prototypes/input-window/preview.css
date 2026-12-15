@@ -1,0 +1,87 @@
+html, body { overflow: auto; }
+body {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--guide-surface);
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+nav, nav .versions, .stage, #reopen { display: flex; align-items: center; justify-content: center; }
+nav { flex-wrap: wrap; gap: 12px; padding: 18px; border-bottom: 1px solid var(--separator); background: var(--glass-surface); }
+nav strong { font-size: 16px; margin-right: 14px; }
+nav strong span { font-size: 14px; font-weight: 500; margin-left: 6px; color: var(--muted-text); }
+nav .versions { padding: 3px; border-radius: 9px; background: var(--surface-hover); }
+nav select, nav button, #reopen { font: inherit; color: inherit; background: transparent; padding: 7px 12px; border-radius: 7px; }
+nav select, #reopen { border: 1px solid var(--apply-border); cursor: pointer; }
+nav button:is(:hover, [aria-pressed="true"]), #reopen { background: var(--glass-surface); box-shadow: 0 1px 5px #24203125; }
+nav button[aria-pressed="true"] { color: var(--accent-outline); font-weight: 650; }
+.stage { padding: 26px 10px; }
+#input-form { width: min(510px, 100vw - 20px); height: 475px; box-shadow: 0 20px 52px -16px #23225142, 0 3px 12px #2420310f; }
+aside { text-align: center; padding: 0 12px 22px; color: var(--muted-text); font-size: 12px; line-height: 1.8; }
+#simulation { font-weight: 650; color: var(--accent-outline); }
+@media (max-height: 690px) {
+  nav { padding: 8px; }
+  .stage { padding-block: 10px; }
+  aside { padding-bottom: 6px; }
+}
+body:not(.proposal) .new, .proposal .old, .proposal .form-hint { display: none; }
+
+/* New layout. The field list is the only scrolling region. */
+.proposal #input-form header { padding: 13px 20px; align-items: center; gap: 10px; border: 0; }
+.proposal #form-title { font-size: 17px; font-weight: 650; flex: 1; }
+.proposal #form-close { margin-right: -6px; }
+.proposal #form-fields { display: flex; flex-direction: column; padding: 5px 20px 16px; gap: 17px; }
+.proposal .form-field { flex: none; margin: 0; }
+.proposal legend { width: 100%; margin: 0 0 8px; line-height: 20px; font-size: 14px; }
+.proposal small, .proposal .limit { font-size: 12px; font-weight: 400; color: var(--muted-text); margin-left: 9px; }
+.proposal .limit { float: right; }
+.proposal .text { flex: 1 0 auto; display: flex; flex-direction: column; }
+.proposal textarea {
+  flex: 1; min-height: 104px; max-height: none; resize: none; font-size: 15px; line-height: 1.65;
+  padding: 12px 14px; border: 1px solid var(--apply-border); border-radius: 10px;
+}
+.proposal textarea::placeholder { color: var(--muted-text); opacity: .8; }
+.proposal textarea:focus { outline: none; border-color: var(--guide-field-border); box-shadow: 0 0 0 3px #8f7af81f; }
+.proposal .form-field:not(.text) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.proposal .form-actions, .proposal .audio-recorder { margin: 0; gap: 6px; }
+.proposal .form-actions { grid-column: 1 / -1; }
+.proposal .form-field button {
+  padding: 7px 12px; border: 1px solid var(--separator); border-radius: 8px; color: var(--text); background: transparent;
+}
+.proposal .form-field button:hover:not(:disabled) { background: var(--surface-hover); }
+.proposal .form-field button:first-child { color: var(--accent-outline); background: var(--guide-field-surface); }
+.proposal .form-attachment:empty, .proposal .document .form-attachment { display: none; }
+.proposal .form-attachment, .proposal .document-info {
+  grid-column: 1 / -1; grid-row: 1; margin: 0; padding: 11px 12px; border-radius: 9px; color: var(--text);
+  background: var(--surface-hover); font-size: 13px; line-height: 1.6;
+}
+.proposal .form-attachment::before { content: "✓"; font-weight: 700; color: var(--accent-outline); margin-right: 9px; }
+.proposal .document-info span { display: block; color: var(--muted-text); font-size: 12px; }
+@media (min-width: 500px) {
+  .proposal .document-info { padding-right: 162px; }
+  .proposal .document:has(.form-attachment:not(:empty)) .form-actions {
+    grid-column: 1 / -1; grid-row: 1; justify-self: end; padding-right: 10px; z-index: 1;
+  }
+  .proposal .document:has(.form-attachment:not(:empty)) button { padding: 6px 8px; border: 0; background: transparent; }
+  .proposal .document:has(.form-attachment:not(:empty)) button:hover { background: var(--surface-active); }
+  .proposal .image:has(canvas:not([hidden])) .form-attachment { grid-column: 1; }
+  .proposal .image .form-preview { grid-column: 2; grid-row: 1; max-height: 60px; }
+}
+.proposal .form-preview { margin: 0; border-radius: 8px; max-height: 80px; grid-column: 1 / -1; }
+.proposal .audio-recorder { grid-column: 1 / -1; }
+@media (min-width: 471px) {
+  .proposal .audio .form-actions { grid-column: 2; grid-row: 2; }
+  .proposal .audio .audio-recorder { grid-column: 1; grid-row: 2; }
+  .proposal .audio:has(.form-attachment:empty) :is(.form-actions, .audio-recorder) { grid-row: 1; }
+}
+.proposal #form-content footer { align-items: center; padding: 13px 20px; gap: 20px; }
+.proposal #form-requirements { font-size: 13px; color: var(--text); font-weight: 550; }
+.proposal #privacy { color: var(--muted-text); font-size: 12px; line-height: 1.6; }
+.proposal #form-requirements:not(:empty) ~ #privacy { margin-top: 3px; }
+.proposal #form-submit { border-radius: 9px; flex: none; padding: 9px 22px; font-size: 14px; font-weight: 600; }
+.proposal #form-submit::after { content: " →"; }
+.proposal #form-submit:disabled { background: var(--surface-active); color: var(--muted-text); opacity: 1; }
+@media (max-width: 470px) {
+  .proposal .limit { float: none; display: block; margin: 0; }
+  .proposal #form-content footer { gap: 8px; }
+}
