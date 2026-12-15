@@ -8,7 +8,6 @@ use crate::workflows::document_upload;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc, Mutex},
     time::Duration,
@@ -22,11 +21,13 @@ use tauri::{
 };
 use tokio::sync::{oneshot, watch};
 
+mod workspace;
+
 const WINDOW_PREFIX: &str = "workflow-form-";
 const STALE: &str = "workflowFormStale";
 const LIFETIME: Duration = Duration::from_secs(600);
-const WIDTH: f64 = 510.0;
-const HEIGHT: f64 = 475.0;
+const WIDTH: f64 = 644.0;
+const HEIGHT: f64 = 180.0;
 
 #[derive(Default)]
 pub(super) struct Forms(Mutex<Option<Session>>);
@@ -36,12 +37,16 @@ struct Session {
     origin: isize,
     item: Arc<SavedWorkflow>,
     fields: Vec<FormField>,
-    attachments: HashMap<Modality, Arc<Attachment>>,
+    attachments: Vec<Arc<Attachment>>,
+    pending: Option<workspace::PendingDrop>,
     busy: bool,
     _cancel_on_close: watch::Sender<()>,
 }
 
 struct Attachment {
+    id: String,
+    modality: Modality,
+    method: FormMethod,
     name: String,
     data: Data,
     workspace: Arc<CaptureWorkspace>,
@@ -50,11 +55,13 @@ struct Attachment {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum FormAction {
-    File { modality: Modality },
+    File { modality: Option<Modality>, replace: Option<String> },
+    Drop { token: String },
+    Resize { height: u32 },
     PasteImage,
     Screenshot,
     Recording { command: recording::Command },
-    Remove { modality: Modality },
+    Remove { modality: Modality, id: String },
     Submit { text: Option<String> },
     Cancel,
 }
@@ -169,7 +176,8 @@ pub(super) async fn open(
         origin,
         fields: item.workflow.form_fields(),
         item,
-        attachments: HashMap::new(),
+        attachments: Vec::new(),
+        pending: None,
         busy: false,
         _cancel_on_close: release,
     };
@@ -215,6 +223,8 @@ async fn show(
             .resizable(false)
             .maximizable(false)
             .decorations(false)
+            .transparent(true)
+            .shadow(false)
             .skip_taskbar(true)
             .always_on_top(true)
             .on_navigation(|url| app_page(url) && url.path() == "/input-form.html")
@@ -222,11 +232,11 @@ async fn show(
             .build()
             .map_err(|_| STALE)?;
     window.on_window_event({
-        let app = app.clone();
-        move |event| {
-            if matches!(event, WindowEvent::Destroyed) {
-                revoke(&app, id);
-            }
+        let source = window.clone();
+        move |event| match event {
+            WindowEvent::Destroyed => revoke(source.app_handle(), id),
+            WindowEvent::DragDrop(event) => workspace::drag(&source, id, event),
+            _ => {}
         }
     });
     let monitor = desktop::source_window_anchor(origin)
@@ -234,7 +244,8 @@ async fn show(
         .or_else(|| window.current_monitor().ok().flatten());
     if let Some(monitor) = monitor {
         let work = monitor.work_area();
-        let size = fit_panel(&window, WIDTH, HEIGHT, work.size, monitor.scale_factor());
+        let mut size = fit_panel(&window, WIDTH, workspace::MAX_HEIGHT, work.size, monitor.scale_factor());
+        size.height = (HEIGHT * size.width as f64 / WIDTH).ceil() as u32;
         let _ = window.set_size(size);
         let _ = window.set_position(PhysicalPosition::new(
             work.position.x + (work.size.width.saturating_sub(size.width) / 2) as i32,
@@ -285,9 +296,7 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
         "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
         "language": window.state::<Settings>().ui_language(),
         "fields": session.fields,
-        "document":session.attachments.values().find_map(|item| document_upload::input_summary(&item.data)),
-        "attachments": session.attachments.iter().map(|(modality, attachment)| (*modality, attachment.name.as_str()))
-            .collect::<HashMap<_, _>>(),
+        "attachments": session.attachments.iter().map(|item| item.summary()).collect::<Vec<_>>(),
     }))
 }
 
@@ -302,6 +311,16 @@ pub(super) async fn input_form_action(
         return Ok(Value::Null);
     }
     let host = window.state::<Host>();
+    if let FormAction::Resize { height } = action {
+        check(&host, &mut host.form.0.lock().unwrap(), id)?;
+        workspace::resize(&window, height)?;
+        return Ok(Value::Null);
+    }
+    // A native drop is a user gesture even while Explorer or Finder retains focus.
+    // Only the single-use token from this exact window can consume those files.
+    if let FormAction::Drop { token } = action {
+        return workspace::consume_drop(&window, id, &token).await;
+    }
     // A permission sheet may own focus. Polling and cancellation cannot start
     // capture or attach bytes, but still require the current form session.
     if let FormAction::Recording {
@@ -326,34 +345,32 @@ pub(super) async fn input_form_action(
                 host.recorder.action(window.label(), command)?
             };
             if let Some(bytes) = bytes {
-                let mut attached = attach(&activity, Modality::Audio, "Recording.wav".into(), move |workspace| {
-                    workflow::acquire_bytes(workspace, bytes, Modality::Audio)
-                }).await?;
+                let mut attached = attach(
+                    &activity,
+                    Modality::Audio,
+                    FormMethod::Microphone,
+                    "Recording.wav".into(),
+                    move |workspace| workflow::acquire_bytes(workspace, bytes, Modality::Audio),
+                ).await?;
                 attached["audio"] = info["audio"].take();
                 attached["elapsed_ms"] = info["elapsed_ms"].take();
                 return Ok(attached);
             }
             Ok(info)
         }
-        FormAction::File { modality } => {
-            authorize_method(&activity, modality, FormMethod::File)?;
+        FormAction::File { modality, replace } => {
+            if let Some(kind) = modality {
+                authorize_method(&activity, kind, FormMethod::File)?;
+            } else if !check(&host, &mut host.form.0.lock().unwrap(), id)?
+                .fields.iter().any(|field| field.methods.contains(&FormMethod::File))
+            {
+                return Err("workflowInputFormInvalid");
+            }
             let Some(path) = acquisition::choose_file_for(&window).await? else {
                 return Ok(Value::Null);
             };
-            let path = PathBuf::from(path);
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or("workflowInvalidMedia")?
-                .to_owned();
-            if matches!(modality, Modality::Document | Modality::File) {
-                let data = document_upload::select_input(path, modality).await?;
-                return attach(&activity, modality, name, move |_| Ok(InputRead::Found(data))).await;
-            }
-            attach(&activity, modality, name, move |workspace| {
-                workflow::acquire_file(workspace, &path, modality)
-            })
-            .await
+            let file = workspace::prepare(&activity, PathBuf::from(path), modality).await?;
+            workspace::install(&activity, vec![file], replace.as_deref())
         }
         FormAction::PasteImage => {
             authorize_method(&activity, Modality::Image, FormMethod::Paste)?;
@@ -361,6 +378,7 @@ pub(super) async fn input_form_action(
             attach(
                 &activity,
                 Modality::Image,
+                FormMethod::Paste,
                 String::new(),
                 move |workspace| match super::clipboard::read_image(clipboard, MAX_SAMPLE_MEDIA) {
                     Ok(Some(bytes)) => workflow::acquire_bytes(workspace, bytes, Modality::Image),
@@ -380,21 +398,25 @@ pub(super) async fn input_form_action(
             let preview = png.clone();
             let preview = tauri::async_runtime::spawn_blocking(move || super::screenshot::thumbnail(&preview)).await
                 .map_err(|_| "workflowInvalidMedia")??;
-            let mut attached = attach(&activity, Modality::Image, "Screenshot.png".into(), move |workspace| {
-                workflow::acquire_bytes(workspace, png, Modality::Image)
-            }).await?;
+            let mut attached = attach(
+                &activity,
+                Modality::Image,
+                FormMethod::Screenshot,
+                "Screenshot.png".into(),
+                move |workspace| workflow::acquire_bytes(workspace, png, Modality::Image),
+            ).await?;
             attached["preview"] = json!(preview);
             Ok(attached)
         }
-        FormAction::Remove { modality } => {
-            let host = activity.app.state::<Host>();
-            check(&host, &mut host.form.0.lock().unwrap(), id)?
-                .attachments
-                .remove(&modality);
+        FormAction::Remove { modality, id } => {
+            let mut active = host.form.0.lock().unwrap();
+            let files = &mut check(&host, &mut active, activity.id)?.attachments;
+            let position = files.iter().position(|file| file.id == id && file.modality == modality).ok_or(STALE)?;
+            files.remove(position);
             Ok(Value::Null)
         }
         FormAction::Submit { text } => submit(&activity, &window, text).await,
-        FormAction::Cancel => unreachable!("cancelled before acquiring form activity"),
+        FormAction::Cancel | FormAction::Resize { .. } | FormAction::Drop { .. } => unreachable!(),
     }
 }
 
@@ -416,9 +438,31 @@ fn authorize_method(
 async fn attach(
     activity: &Activity,
     modality: Modality,
+    method: FormMethod,
     name: String,
     read: impl FnOnce(&Path) -> Result<InputRead, workflow::InputFault> + Send + 'static,
 ) -> Result<Value, &'static str> {
+    let file = stage(activity, modality, method, name, read).await?;
+    // Only the explicit Record again operation replaces a previous take.
+    // A capture must never silently discard an uploaded image or audio file.
+    let replace = if method == FormMethod::Microphone {
+        let host = activity.app.state::<Host>();
+        let mut active = host.form.0.lock().unwrap();
+        check(&host, &mut active, activity.id)?.attachments.iter()
+            .find(|other| other.method == FormMethod::Microphone).map(|other| other.id.clone())
+    } else {
+        None
+    };
+    workspace::install(activity, vec![file], replace.as_deref())
+}
+
+async fn stage(
+    activity: &Activity,
+    modality: Modality,
+    method: FormMethod,
+    name: String,
+    read: impl FnOnce(&Path) -> Result<InputRead, workflow::InputFault> + Send + 'static,
+) -> Result<Arc<Attachment>, &'static str> {
     let host = activity.app.state::<Host>();
     let workspace = host
         .workflows
@@ -436,18 +480,9 @@ async fn attach(
         }
         _ => return Err("workflowInvalidMedia"),
     };
-    let mut active = host.form.0.lock().unwrap();
-    let attachments = &mut check(&host, &mut active, activity.id)?.attachments;
-    let replaced = attachments.keys().copied().find(|other| *other != modality && other.field() == modality.field());
-    let name = match &data.file {
-        Some(file) => format!("{name} · {} B", file.size()),
-        None => name,
-    };
-    let value = json!({"modality": modality, "name": name, "replaced": replaced,
-        "document":document_upload::input_summary(&data)});
-    attachments.retain(|other, _| other.field() != modality.field());
-    attachments.insert(modality, Arc::new(Attachment { name, data, workspace }));
-    Ok(value)
+    Ok(Arc::new(Attachment {
+        id: uuid::Uuid::new_v4().to_string(), modality, method, name, data, workspace,
+    }))
 }
 
 async fn submit(
@@ -467,6 +502,7 @@ async fn submit(
             session.fields.iter().any(|field| field.modality == Modality::Text),
         )
     };
+    workspace::check_slots(attachments.iter().map(|file| file.modality))?;
     if text
         .as_ref()
         .is_some_and(|text| text.len() > workflow::MAX_TEXT || text.contains('\0'))
@@ -486,13 +522,13 @@ async fn submit(
             text,
             ..Data::default()
         };
-        for (modality, attachment) in attachments {
+        for attachment in attachments {
             let copied = acquisition::copy_collected_data(
                 &attachment.data,
                 attachment.workspace.path(),
                 staged.path(),
             )?;
-            data.assign(modality.field(), &copied);
+            data.assign(attachment.modality.field(), &copied);
         }
         Ok::<Data, workflow::InputFault>(data)
     })

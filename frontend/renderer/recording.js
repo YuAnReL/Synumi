@@ -2,7 +2,7 @@
 
 // The native host owns the microphone and the attachment. Playback stays in
 // this window. A late reply cannot replace a new take or reopen a closed view.
-window.createRecorder = function (container, invoke, { onBusy, onRecorded } = {}) {
+window.createRecorder = function (container, invoke, { onBusy, onRecorded, startLabel, startIcon } = {}) {
   const { text } = window.synumiLocale;
   const row = document.createElement("div");
   row.className = "audio-recorder";
@@ -31,7 +31,8 @@ window.createRecorder = function (container, invoke, { onBusy, onRecorded } = {}
     return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
   function draw() {
-    record.textContent = text(take ? "recordingStop" : clip ? "recordingAgain" : "recordingStart");
+    record.textContent = take ? text("recordingStop") : clip ? text("recordingAgain") : startLabel || text("recordingStart");
+    if (!take && startIcon) record.append(startIcon);
     record.disabled = take ? !take.ready || Boolean(take.stopping) : disabled;
     record.setAttribute("aria-pressed", String(Boolean(take)));
     cancel.hidden = !take;

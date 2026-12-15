@@ -1,0 +1,290 @@
+//! Native input-window geometry and attachment staging. Paths never come from the renderer.
+use super::{
+    authorize_method, check, document_upload, stage, Activity, Attachment, Host, STALE, WIDTH,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use synumi_refinement::modules::workflow::{self, FormMethod, InputRead, Modality};
+use tauri::{DragDropEvent, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+
+pub(super) const MAX_HEIGHT: f64 = 520.0;
+const CAPACITY: usize = 8;
+const LIMIT: &str = "workflowFormCapacity";
+const INVALID: &str = "workflowInputFormInvalid";
+
+pub(super) struct PendingDrop {
+    token: String,
+    paths: Vec<PathBuf>,
+    created: Instant,
+}
+
+impl PendingDrop {
+    fn take(pending: &mut Option<Self>, token: &str) -> Result<Vec<PathBuf>, &'static str> {
+        let item = pending
+            .as_ref()
+            .filter(|item| item.token == token)
+            .ok_or(STALE)?;
+        if item.created.elapsed() > Duration::from_secs(5) {
+            pending.take();
+            return Err(STALE);
+        }
+        Ok(pending.take().unwrap().paths)
+    }
+}
+
+pub(super) fn drag(window: &WebviewWindow, id: u64, event: &DragDropEvent) {
+    // WebviewWindow receives drag events as WindowEvent. Never interpolate a path
+    // or a file name into a script, nor grant the WebView filesystem permissions.
+    let script = match event {
+        DragDropEvent::Enter { .. } => "window.dispatchEvent(new Event('form-enter'))".into(),
+        DragDropEvent::Leave => "window.dispatchEvent(new Event('form-leave'))".into(),
+        DragDropEvent::Drop { paths, .. } => {
+            let host = window.state::<Host>();
+            let mut active = host.form.0.lock().unwrap();
+            let Ok(session) = check(&host, &mut active, id) else {
+                return;
+            };
+            let token = uuid::Uuid::new_v4().to_string();
+            session.pending = None;
+            if !session.busy
+                && !host.recorder.active(window.label())
+                && session
+                    .fields
+                    .iter()
+                    .any(|f| f.methods.contains(&FormMethod::File))
+            {
+                session.pending = Some(PendingDrop {
+                    token: token.clone(),
+                    paths: paths.iter().take(CAPACITY + 1).cloned().collect(),
+                    created: Instant::now(),
+                });
+                format!("window.dispatchEvent(new CustomEvent('form-drop',{{detail:'{token}'}}))")
+            } else {
+                "window.dispatchEvent(new Event('form-leave'))".into()
+            }
+        }
+        _ => return,
+    };
+    let _ = window.eval(script);
+}
+
+pub(super) async fn consume_drop(
+    window: &WebviewWindow,
+    id: u64,
+    token: &str,
+) -> Result<Value, &'static str> {
+    let host = window.state::<Host>();
+    let paths = {
+        let mut active = host.form.0.lock().unwrap();
+        let session = check(&host, &mut active, id)?;
+        let paths = PendingDrop::take(&mut session.pending, token)?;
+        if session.busy || host.recorder.active(window.label()) {
+            return Err("workflowFormBusy");
+        }
+        if paths.is_empty() {
+            return Err(INVALID);
+        }
+        if paths.len() + session.attachments.len() > CAPACITY {
+            return Err(LIMIT);
+        }
+        session.busy = true;
+        paths
+    };
+    let activity = Activity {
+        app: window.app_handle().clone(),
+        id,
+    };
+    // Commit the entire batch together. An invalid last file must not mutate
+    // an earlier selection or leave invisible attachments behind.
+    let mut batch = Vec::new();
+    for path in paths {
+        batch.push(prepare(&activity, path, None).await?);
+    }
+    install(&activity, batch, None)
+}
+
+fn route(path: &Path, allowed: &[Modality]) -> Result<Modality, &'static str> {
+    use Modality::*;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let preferred = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" => Image,
+        "mp3" | "wav" => Audio,
+        "mp4" | "webm" => Video,
+        _ => Document,
+    };
+    // This is only routing. Each reader still validates the selected content.
+    if allowed.contains(&preferred) {
+        Ok(preferred)
+    } else if allowed.contains(&File) {
+        Ok(File)
+    } else if let [only] = allowed {
+        Ok(*only)
+    } else {
+        Err("workflowInputModalities")
+    }
+}
+
+pub(super) async fn prepare(
+    activity: &Activity,
+    path: PathBuf,
+    requested: Option<Modality>,
+) -> Result<Arc<Attachment>, &'static str> {
+    let kind = match requested {
+        Some(kind) => kind,
+        None => {
+            let host = activity.app.state::<Host>();
+            let mut active = host.form.0.lock().unwrap();
+            let session = check(&host, &mut active, activity.id)?;
+            let allowed = session
+                .fields
+                .iter()
+                .filter(|f| f.methods.contains(&FormMethod::File))
+                .map(|field| field.modality)
+                .collect::<Vec<_>>();
+            route(&path, &allowed)?
+        }
+    };
+    authorize_method(activity, kind, FormMethod::File)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("workflowInvalidMedia")?
+        .to_owned();
+    if matches!(kind, Modality::File | Modality::Document) {
+        let data = document_upload::select_input(path, kind).await?;
+        return stage(activity, kind, FormMethod::File, name, move |_| {
+            Ok(InputRead::Found(data))
+        })
+        .await;
+    }
+    stage(activity, kind, FormMethod::File, name, move |workspace| {
+        if !path.is_file() {
+            return Err(workflow::InputFault::ReadFailed);
+        }
+        workflow::acquire_file(workspace, &path, kind)
+    })
+    .await
+}
+
+impl Attachment {
+    pub(super) fn summary(&self) -> Value {
+        json!({"id": self.id, "modality":self.modality, "name":self.name,
+            "size":self.data.file.as_ref().map(|file| file.size()),
+            "document": document_upload::input_summary(&self.data)})
+    }
+}
+
+pub(super) fn install(
+    activity: &Activity,
+    batch: Vec<Arc<Attachment>>,
+    replace: Option<&str>,
+) -> Result<Value, &'static str> {
+    let host = activity.app.state::<Host>();
+    let mut active = host.form.0.lock().unwrap();
+    let files = &mut check(&host, &mut active, activity.id)?.attachments;
+    let mut reply = if batch.len() == 1 {
+        batch[0].summary()
+    } else {
+        json!({"items": batch.iter().map(|file| file.summary()).collect::<Vec<_>>()})
+    };
+    if let Some(id) = replace {
+        let [file] = batch.as_slice() else {
+            return Err(INVALID);
+        };
+        let old = files
+            .iter_mut()
+            .find(|f| f.id == id && f.modality.field() == file.modality.field())
+            .ok_or(STALE)?;
+        reply["replacedId"] = json!(old.id);
+        *old = file.clone();
+    } else {
+        if files.len() + batch.len() > CAPACITY {
+            return Err(LIMIT);
+        }
+        files.extend(batch);
+    }
+    Ok(reply)
+}
+
+pub(super) fn check_slots(kinds: impl Iterator<Item = Modality>) -> Result<(), &'static str> {
+    let mut seen = HashSet::new();
+    for kind in kinds {
+        if !seen.insert(kind.field()) {
+            return Err("workflowFormConflict");
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn resize(window: &WebviewWindow, height: u32) -> Result<(), &'static str> {
+    let size = window.inner_size().map_err(|_| STALE)?;
+    let new_height =
+        (f64::from(height).clamp(54.0, MAX_HEIGHT) * f64::from(size.width) / WIDTH).ceil() as u32;
+    if size.height == new_height {
+        return Ok(());
+    }
+    let pos = window.outer_position().map_err(|_| STALE)?;
+    let mut y = pos.y + size.height as i32 - new_height as i32;
+    if let Some(monitor) = window.current_monitor().map_err(|_| STALE)? {
+        let area = monitor.work_area();
+        y = y.clamp(
+            area.position.y,
+            area.position.y + area.size.height.saturating_sub(new_height) as i32,
+        );
+    }
+    window
+        .set_size(PhysicalSize::new(size.width, new_height))
+        .map_err(|_| STALE)?;
+    window
+        .set_position(PhysicalPosition::new(pos.x, y))
+        .map_err(|_| STALE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Modality::*;
+
+    #[test]
+    fn only_a_current_native_drop_can_grant_paths_once() {
+        let mut pending = Some(PendingDrop {
+            token: "current".into(),
+            paths: vec![PathBuf::from("sample.txt")],
+            created: Instant::now(),
+        });
+        assert!(PendingDrop::take(&mut pending, "old").is_err());
+        assert_eq!(PendingDrop::take(&mut pending, "current").unwrap().len(), 1);
+        assert!(PendingDrop::take(&mut pending, "current").is_err());
+        let mut expired = Some(PendingDrop {
+            token: "expired".into(),
+            paths: vec![],
+            created: Instant::now() - Duration::from_secs(6),
+        });
+        assert!(PendingDrop::take(&mut expired, "expired").is_err());
+        assert!(serde_json::from_value::<super::super::FormAction>(
+            json!({"kind":"drop","token":"fake","paths":["sample.txt"]})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn uses_declared_file_routes_and_never_overwrites_a_slot_on_submit() {
+        assert_eq!(route(Path::new("x.PNG"), &[Image, File]), Ok(Image));
+        assert_eq!(route(Path::new("x.png"), &[File]), Ok(File));
+        assert_eq!(route(Path::new("x.XLSX"), &[Audio, Document]), Ok(Document));
+        assert!(route(Path::new("x.pdf"), &[Image, Audio]).is_err());
+        assert!(route(Path::new("x.png"), &[]).is_err());
+        assert!(check_slots([Document, Audio, Image].into_iter()).is_ok());
+        assert!(check_slots([Document, Document].into_iter()).is_err());
+        assert!(check_slots([Image, Video].into_iter()).is_err());
+    }
+}

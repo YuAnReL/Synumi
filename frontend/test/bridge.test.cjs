@@ -1450,7 +1450,13 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
     children = [];
     textContent = "";
     value = "";
-    append(...children) { this.children.push(...children); }
+    style = {};
+    classList = { toggle() {} };
+    querySelector(tag) { return this.children.find(child => child.tag === tag); }
+    remove() {
+      if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
+    }
+    append(...children) { children.forEach(child => { child.parent = this; }); this.children.push(...children); }
     setAttribute() {}
     focus() {}
   }
@@ -1459,21 +1465,27 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
     return elements.get(id);
   };
   document.createElement = (tag) => Object.assign(new Element(), { tag });
+  document.createElementNS = (_, tag) => document.createElement(tag);
   document.documentElement = { lang: "en" };
   document.querySelectorAll = () => [];
-  const window = { __TAURI__: { core: { async invoke(command, args) {
-    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments };
+  let nextId = 0;
+  const initial = Object.entries(attachments).map(([modality, name]) => ({ id: String(++nextId), modality, name }));
+  const window = Object.assign(new EventTarget(), { __TAURI__: { core: { async invoke(command, args) {
+    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments: initial };
     actions.push({ ...args.action });
-    return reply(args.action);
-  } } } };
+    const result = await reply(args.action);
+    if (result?.name !== undefined) {
+      return { id: String(++nextId), modality: args.action.modality ?? "audio", replacedId: args.action.replace, ...result };
+    }
+    return result;
+  } } } });
   loadLocale(window, document);
-  window.addEventListener = () => {};
   document.hasFocus = () => true;
   vm.runInNewContext(rendererSource("recording.js"), { window, document, setInterval() {}, clearInterval() {} });
   vm.runInNewContext(rendererSource("input-form.js"), { window, document });
   const settle = () => new Promise(setImmediate);
   await settle();
-  return { actions, byId: document.getElementById, settle };
+  return { actions, byId: document.getElementById, settle, window, document };
 }
 
 test("audio recording gates Run, preserves the last take on cancellation and submits no audio over the form bridge", async () => {
@@ -1486,7 +1498,7 @@ test("audio recording gates Run, preserves the last take on cancellation and sub
   });
   const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
   const field = byId("form-fields").children[0];
-  const [record, cancel, play, time] = field.children.find(c => c.className === "audio-recorder").children;
+  const [record, cancel, play, time] = byId("form-tools").children.find(c => c.className === "audio-recorder").children;
   const [file, remove] = field.children.find(c => c.className === "form-actions").children;
   const run = byId("form-submit");
   assert.deepEqual(actions, []);
@@ -1526,7 +1538,7 @@ test("a late start is cancelled after dismissal and a denied microphone does not
     }
   });
   const field = byId("form-fields").children[0];
-  const [record,,,,message] = field.children.find(c => c.className === "audio-recorder").children;
+  const [record,,,,message] = byId("form-tools").children.find(c => c.className === "audio-recorder").children;
   const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
   await click(record);
   assert.match(message.textContent, /microphone access/);
@@ -1544,14 +1556,14 @@ test("the document field uses a file picker, gates submission and keeps the ques
     { modality: "document", label: "Report", methods: ["file"], required: true },
     { modality: "text", label: "Question", methods: ["typing"], required: true },
   ], {}, () => ({ name: "order.xlsx", document: { status: "complete", format: "xlsx", count: 2 } }));
-  const [field, question] = byId("form-fields").children;
+  const [field] = byId("form-fields").children;
   const [choose, remove] = field.children.find(c => c.className === "form-actions").children;
   const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
   await click(choose);
   assert.deepEqual(actions[0], { kind: "file", modality: "document" });
   assert.equal(choose.textContent, "Replace file");
   assert.equal(byId("form-submit").disabled, true);
-  const typed = question.children.find(c => c.tag === "textarea");
+  const typed = byId("form-editor").children.find(c => c.tag === "textarea");
   typed.value = "How many?";
   typed.dispatchEvent(new Event("input"));
   assert.equal(byId("form-submit").disabled, false);
@@ -1559,7 +1571,7 @@ test("the document field uses a file picker, gates submission and keeps the ques
   await settle();
   assert.deepEqual(actions.at(-1), { kind: "submit", text: "How many?" });
   await click(remove);
-  assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document" });
+  assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document", id: "1" });
   assert.equal(byId("form-submit").disabled, true);
 });
 
@@ -1617,8 +1629,8 @@ test("the input form blocks submission until all required text and attachments a
     { modality: "image", label: "Reference", required: true, methods: ["file"] },
     { modality: "audio", label: "Recording", required: false, methods: ["file"] },
   ], {}, (action) => action.kind === "file" ? { name: "reference.png" } : null);
-  const [textField, imageField] = byId("form-fields").children;
-  const input = textField.children.find(({ tag }) => tag === "textarea");
+  const [, imageField] = byId("form-fields").children;
+  const input = byId("form-editor").children.find(({ tag }) => tag === "textarea");
   const [choose, remove] = imageField.children.find(({ className }) => className === "form-actions").children;
   const submit = byId("form-submit");
   const send = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
@@ -1660,7 +1672,83 @@ test("the input form accepts unnamed pasted media and requires data even when ev
   assert.equal(byId("form-submit").disabled, true);
   assert.equal(byId("form-requirements").textContent, "Add some input to run this workflow.");
   byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
-  assert.deepEqual(actions, [{ kind: "remove", modality: "image" }]);
+  assert.deepEqual(actions, [{ kind: "remove", modality: "image", id: "1" }]);
+});
+
+
+test("a native file drop consumes only its token, keeps duplicates and blocks ambiguous submissions", async () => {
+  const { actions, byId, settle, window } = await inputFormFixture([
+    { modality: "document", label: "Report", methods: ["file"], required: true },
+    { modality: "image", label: "Chart", methods: ["file"], required: false },
+  ], {}, action => action.kind === "drop" ? { items: [
+    { id: "first", modality: "document", name: "<report>.docx" },
+    { id: "second", modality: "document", name: "budget.xlsx", document: { status: "partial", format: "xlsx", count: 1 } },
+    { id: "third", modality: "image", name: "chart.png" },
+  ] } : null);
+  const event = () => Object.assign(new Event("form-drop"), { detail: "native-token" });
+  window.dispatchEvent(event());
+  window.dispatchEvent(event());
+  await settle();
+  assert.deepEqual(actions, [{ kind: "drop", token: "native-token" }]);
+  assert.equal(byId("files").children.length, 3);
+  assert.equal(byId("files").children[0].children[1].textContent, "<report>.docx");
+  assert.match(byId("form-warnings").textContent, /XLSX/);
+  assert.match(byId("form-requirements").textContent, /one attachment/);
+  const submit = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  submit();
+  assert.equal(actions.length, 1);
+  byId("files").children[1].children.at(-1).dispatchEvent(new Event("click"));
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document", id: "second" });
+  assert.equal(byId("files").children.length, 2);
+  assert.equal(byId("form-warnings").textContent, "");
+  assert.equal(byId("form-submit").disabled, false);
+  submit();
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
+});
+
+test("failed drops keep the text and prior attachments and release the busy state", async () => {
+  const { actions, byId, settle, window } = await inputFormFixture([
+    { modality: "text", label: "Question", methods: ["typing"], required: true },
+    { modality: "document", label: "Report", methods: ["file"], required: true },
+  ], { document: "sample.pdf" }, action => {
+    if (action.kind === "drop") throw "document_invalid";
+  });
+  const input = byId("form-editor").children[0];
+  input.value = "Which pages?";
+  input.dispatchEvent(new Event("input"));
+  window.dispatchEvent(Object.assign(new Event("form-drop"), { detail: "native-token" }));
+  assert.equal(byId("form-submit").disabled, true);
+  await settle();
+  assert.match(byId("form-status").textContent, /damaged document/);
+  assert.equal(input.disabled, false);
+  assert.equal(byId("files").children[0].children[1].textContent, "sample.pdf");
+  assert.equal(byId("form-submit").disabled, false);
+  byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: "Which pages?" });
+});
+
+test("text-only forms omit the grid and ignore file drops and composing shortcuts", async () => {
+  const { actions, byId, window, document } = await inputFormFixture([
+    { modality: "text", label: "Draft", methods: ["typing"], required: true },
+  ]);
+  assert.equal(byId("choose").hidden, true);
+  window.dispatchEvent(Object.assign(new Event("form-drop"), { detail: "ignored" }));
+  const input = byId("form-editor").children[0];
+  input.value = "synthetic";
+  input.dispatchEvent(new Event("input"));
+  let submitted = false;
+  byId("form-content").requestSubmit = () => { submitted = true; };
+  const enter = isComposing => document.dispatchEvent(Object.assign(new Event("keydown"), {
+    key: "Enter", ctrlKey: true, isComposing,
+  }));
+  enter(true);
+  assert.equal(submitted, false);
+  enter(false);
+  assert.equal(submitted, true);
+  assert.deepEqual(actions, []);
 });
 
 test("the workflow conversation applies the Agent's binding for an attached input file", async () => {

@@ -32,6 +32,8 @@ Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a m
 
 Select an item under **Open input form** to supply its fields and start it with **Run**. Interactive workflows with a direct shortcut open the same form.
 
+For a workflow that accepts files, drag supported files from Finder onto the input window. The grid expands upward and returns to a row of icons after the drop. Hover over an icon to remove it. Click the workflow name for field details and replacement options. Use the kite or ⌘+Enter to run and Esc to cancel.
+
 Change the interface language and appearance in **General**. To add or remove a direct shortcut, open the workflow, edit **Direct shortcut (optional)**, and select **Save settings**. Use **Start Synumi when I sign in** from an installed app to register a macOS login item.
 
 To use your own wording and tone, choose **Custom style** under **Polish text → Workflow parameters → Refinement style**, enter a description, and select **Save settings**. The description can contain line breaks and up to 1,000 characters.
