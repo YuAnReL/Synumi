@@ -36,6 +36,7 @@ use tokio::sync::oneshot;
 
 mod form;
 mod launcher;
+mod recording;
 mod screenshot;
 
 const REVIEW_WINDOW: &str = "review";
@@ -173,6 +174,7 @@ struct Host {
     input_attempt: AtomicU64,
     launcher: launcher::Launcher,
     form: form::Forms,
+    recorder: recording::Recorder,
     screenshots: screenshot::Screenshots,
     window_layout: tokio::sync::Mutex<PopupLayout>,
     tray: tokio::sync::Mutex<()>,
@@ -484,6 +486,7 @@ async fn open_settings(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn end_dashboard_session(app: &AppHandle) {
+    app.state::<Host>().recorder.close(settings::WINDOW);
     app.state::<Settings>().cancel_login();
     if let Ok(workflows) = &app.state::<Host>().workflows {
         workflows.close_trials();
@@ -516,6 +519,15 @@ async fn settings_window(window: WebviewWindow, action: String) -> Result<bool, 
 async fn settings_action(window: WebviewWindow, app: AppHandle, action: String, value: Option<Value>) -> Result<Value, &'static str> {
     let host = app.state::<Host>();
     let value = value.unwrap_or(Value::Null);
+    if action == "workflow_recording" {
+        if window.label() != settings::WINDOW { return Err("Dashboard window required."); }
+        let command = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
+        if matches!(command, recording::Command::Start) && !launcher::owns_foreground(&window) {
+            return Err("recordingExpired");
+        }
+        let (info, _) = host.recorder.action(window.label(), command)?;
+        return Ok(info);
+    }
     if action == "workflow_screenshot_open" {
         if window.label() != settings::WINDOW {
             return Err("Dashboard window required.");
@@ -1379,6 +1391,7 @@ pub fn run() {
                 input_attempt: AtomicU64::new(0),
                 launcher: Default::default(),
                 form: Default::default(),
+                recorder: Default::default(),
                 screenshots: Default::default(),
                 window_layout: tokio::sync::Mutex::new(PopupLayout::Review),
                 tray: tokio::sync::Mutex::new(()),
@@ -1429,6 +1442,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == settings::WINDOW && matches!(event, WindowEvent::Destroyed) {
+                window.state::<Host>().recorder.close(settings::WINDOW);
+            }
             if window.label() == REVIEW_WINDOW && matches!(event, WindowEvent::Focused(false)) {
                 let app = window.app_handle();
                 let host = app.state::<Host>();

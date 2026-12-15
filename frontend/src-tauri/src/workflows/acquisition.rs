@@ -24,7 +24,9 @@ use uuid::Uuid;
 use super::SavedWorkflow;
 
 const ENTRY_LIMIT: usize = 64;
-const ENTRY_KINDS: [Input; 4] = [Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File];
+const ENTRY_KINDS: [Input; 5] = [
+    Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File, Input::Microphone,
+];
 
 pub(super) fn entry_capabilities() -> Value {
     json!(ENTRY_KINDS.map(|kind| json!({"kind": kind, "modalities": kind.modalities()})))
@@ -48,6 +50,7 @@ fn default_entry(kind: Input) -> Option<Entry> {
         Input::FocusedText => ("focused_text", "Focused text"),
         Input::SelectedText => ("selected_text", "Selected text"),
         Input::Clipboard => ("clipboard", "Clipboard"),
+        Input::Microphone => ("microphone", "Microphone"),
         Input::File => return None,
     };
     Some(Entry {
@@ -150,7 +153,7 @@ impl InputEntries {
     }
 
     pub(super) fn save(&self, edit: EditEntry) -> Result<Entry, &'static str> {
-        if edit.kind == Input::SelectedText || (edit.id.is_none() && edit.kind != Input::File) {
+        if matches!(edit.kind, Input::SelectedText | Input::Microphone) || (edit.id.is_none() && edit.kind != Input::File) {
             return Err("workflowInputEntryInvalid");
         }
         self.store(edit, false)
@@ -337,17 +340,6 @@ impl FocusReads {
     }
 }
 
-pub(crate) async fn collect(
-    app: &AppHandle,
-    original: isize,
-    clipboard: ReadSource,
-    workflow: &Workflow,
-    bindings: Bindings,
-    workspace: Arc<CaptureWorkspace>,
-) -> (InputOutcome, Option<Draft>) {
-    Reader::new(app, original, clipboard, workspace, None).scripted(workflow, bindings).await
-}
-
 #[derive(Clone)]
 pub(crate) struct Reader {
     app: AppHandle,
@@ -530,6 +522,10 @@ pub(super) async fn read_entry(
     if !legacy_file && !entry.kind.modalities().contains(&modality) {
         return Err(InputFault::InvalidRead);
     }
+    // Matching, probing a workflow and opening the launcher must never start capture.
+    if entry.kind == Input::Microphone {
+        return Ok((InputRead::Unavailable(InputMiss::RecordingRequired), None));
+    }
     if entry.kind.is_focused() {
         return capture_workflow_focus(app, original, entry.selected_only || entry.kind == Input::SelectedText).await;
     }
@@ -609,6 +605,7 @@ pub(super) async fn simulate(
 #[serde(deny_unknown_fields)]
 pub(super) struct ProbeWorkflow {
     workflow: Workflow,
+    microphone: Option<String>,
     #[serde(default)]
     entry_bindings: BindingIds,
 }
@@ -650,15 +647,21 @@ impl InputEntries {
                 .any(|entry| entry.kind.is_focused()),
         )
         .await;
-        let (outcome, _) = collect(
-            app,
-            original,
-            clipboard,
-            &probe.workflow,
-            bindings,
-            workspace.clone(),
-        )
-        .await;
+        let reader = Reader::new(app, original, clipboard, workspace.clone(), None);
+        if let Some(audio) = probe.microphone {
+            // Seed only this explicit acquisition check. Automatic readers never
+            // receive this cache, and the recording is not a saved test case.
+            let entry = bindings.values().find(|entry| entry.kind == Input::Microphone)
+                .ok_or("workflowInputBindings")?;
+            let data = workflow::sample_input(workspace.path(), workflow::Sample {
+                audio: Some(audio), ..Default::default()
+            }, &[Modality::Audio])?;
+            reader.cache.lock().await.insert(
+                (entry.id.clone(), entry.revision.clone(), Modality::Audio),
+                Ok((InputRead::Found(data), None)),
+            );
+        }
+        let (outcome, _) = reader.scripted(&probe.workflow, bindings).await;
         let contents = match &outcome {
             InputOutcome::Ready { data, .. } => preview(data, &workspace),
             _ => Value::Null,

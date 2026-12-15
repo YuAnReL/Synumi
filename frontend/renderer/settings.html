@@ -200,6 +200,7 @@
                 <span id="workflow-entry-path"></span>
               </div>
               <button id="workflow-entry-save" type="button" class="secondary" data-i18n="workflowInputSaveEntry" hidden>Save entry</button>
+              <div id="workflow-microphone" hidden></div>
               <button id="workflow-entry-probe" type="button" class="secondary" data-i18n="workflowInputProbe">Test acquisition</button>
               <button id="workflow-screenshot" type="button" class="secondary" data-i18n="workflowScreenshotTake" hidden>Take screenshot</button>
               <div id="workflow-entry-result" role="status"></div>
@@ -314,6 +315,7 @@
                     <summary data-i18n="workflowNodeCode">Code</summary>
                     <pre id="workflow-input-script"></pre>
                   </details>
+                  <div id="workflow-input-microphone" hidden></div>
                   <button id="workflow-input-probe" type="button" class="secondary" data-i18n="workflowInputProbe">Test acquisition</button>
                   <div id="workflow-input-probe-result" role="status"></div>
                   <h3 data-i18n="workflowInputDiagnostics">Acquisition diagnostics</h3>
@@ -400,6 +402,7 @@
   </main>
   <script src="messages.js"></script>
   <script src="i18n.js"></script>
+  <script src="recording.js"></script>
   <script src="workflows.js"></script>
   <script src="settings.js"></script>
 </body>

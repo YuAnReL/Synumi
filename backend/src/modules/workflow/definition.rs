@@ -118,6 +118,7 @@ pub enum Input {
     FocusedText,
     SelectedText,
     Clipboard,
+    Microphone,
     File,
 }
 
@@ -126,6 +127,7 @@ impl Input {
         match self {
             Self::FocusedText | Self::SelectedText => &[Modality::Text],
             Self::Clipboard => &[Modality::Text, Modality::Image],
+            Self::Microphone => &[Modality::Audio],
             Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video, Modality::Document],
         }
     }
@@ -155,6 +157,7 @@ pub enum FormMethod {
     Typing,
     Paste,
     File,
+    Microphone,
     Screenshot,
 }
 
@@ -164,6 +167,7 @@ impl FormMethod {
             Self::Typing => modality == Modality::Text,
             Self::Paste => matches!(modality, Modality::Text | Modality::Image),
             Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video | Modality::Document | Modality::File),
+            Self::Microphone => modality == Modality::Audio,
             Self::Screenshot => modality == Modality::Image,
         }
     }
@@ -495,7 +499,7 @@ impl Workflow {
             _ => return Err("workflowInvalidVersion"),
         };
         if !(1..=8).contains(&steps.len())
-            || legacy.input == Input::File
+            || matches!(legacy.input, Input::File | Input::Microphone)
             || legacy.output == Output::WriteBack
         {
             return Err("workflowInvalidSteps");
@@ -605,7 +609,7 @@ impl Workflow {
                 Modality::Image => ("Image", "图片", "圖片", vec![File, Paste, Screenshot]),
                 Modality::Document => ("Document", "文档", "文件", vec![File]),
                 Modality::File => ("File", "文件", "檔案", vec![File]),
-                Modality::Audio => ("Audio", "音频", "音訊", vec![File]),
+                Modality::Audio => ("Audio", "音频", "音訊", vec![File, FormMethod::Microphone]),
                 Modality::Video => ("Video", "视频", "影片", vec![File]),
             };
             FormField {
@@ -735,7 +739,7 @@ impl Workflow {
             }
             match &node.kind {
                 NodeKind::Input { source: InputSource::Fixed(input), modalities } => {
-                    if !matches!(self.version, VERSION | DEPENDENCY_VERSION) || input.source == Input::SelectedText {
+                    if !matches!(self.version, VERSION | DEPENDENCY_VERSION) || matches!(input.source, Input::SelectedText | Input::Microphone) {
                         return Err("workflowInvalidVersion");
                     }
                     if !valid_modalities(modalities)
@@ -757,6 +761,8 @@ impl Workflow {
                         return Err("workflowInputBindings");
                     }
                     if !valid_modalities(modalities)
+                        || (input.sources.values().any(|source| *source == Input::Microphone)
+                            && !modalities.contains(&Modality::Audio))
                         || input.requires.iter().collect::<HashSet<_>>().len() != input.requires.len()
                         || !input.requires.iter().all(|kind| modalities.contains(kind))
                         || (input.requires.contains(&Modality::Image) && input.requires.contains(&Modality::Video))

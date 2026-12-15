@@ -50,6 +50,7 @@ impl InputFault {
 pub enum InputMiss {
     Empty,
     Unreadable,
+    RecordingRequired,
     FormatMissing,
     DocumentLimit,
     DocumentUnreadable,
@@ -63,6 +64,7 @@ impl InputMiss {
         match self {
             Self::Empty => "The entry contains no usable data.",
             Self::Unreadable => "The focused control could not provide text.",
+            Self::RecordingRequired => "Open the input form and record audio.",
             Self::FormatMissing => "The requested format was not present.",
             Self::DocumentLimit => "The document exceeds the automatic parsing limits.",
             Self::DocumentUnreadable => "The document is damaged, encrypted or has no readable content.",

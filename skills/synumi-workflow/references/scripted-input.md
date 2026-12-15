@@ -4,9 +4,9 @@ Scripted Input uses version 5 for ordinary text and media, version 8 for documen
 
 ## Author the node
 
-Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, and `file`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
+Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, `file`, and `microphone`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
 
-Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio, video and documents use `file`.
+Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio can use `file` or `microphone`. Video and documents use `file`.
 
 `modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, `video`, or `document` (v8 only). Existing v7 inputs may still use `file`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
 
@@ -21,6 +21,12 @@ A read returns `{ status: "ok", data }` or `{ status: "unavailable", code, reaso
 - The host reports an `error` result for an unhandled read error, invalid script result, or execution timeout. Ordinary mismatches produce input diagnostics and end the attempt before downstream nodes run.
 
 Write reasons in the user's language using actual observations. For a missed time condition, report the observed copy age or absence of a copy event. Report the clipboard's format only after checking it. Use concise reasons without copied text, file contents, or absolute paths.
+
+## Microphone input
+
+For a voice recording, use `"sources":{"voice":"microphone"}`, `"modalities":["audio"]` and `"requires":["audio"]` in a version 5 scripted Input. Read `await input.read(input.hasFormInput ? "$form" : "voice", "audio")`. Return the ordinary `audio` field. The built-in source needs no path or device identifier. Recordings use mono PCM WAV and stop after two minutes or 16 MiB, whichever comes first.
+
+Choose **Always open, then enter input** to record at run time. The user starts recording explicitly. A form can also accept an audio file. Matching and listing workflows never activate the microphone. An external read without an explicit recording returns `unavailable` with code `recording_required`. Report a missing audio input or use a declared fallback. To check the actual source, record under **Input configuration**. This checks only Input with that recording. An Agent trial uses a supplied audio sample.
 
 ## Document input (version 8)
 

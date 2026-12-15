@@ -6,7 +6,10 @@ Graph version 6 preserves workflow definitions with custom form fields. Each fie
 | --- | --- |
 | `text` | `typing`, `paste` |
 | `image` | `paste`, `file`, `screenshot` |
-| `audio` or `video` | `file` |
+| `audio` | `file`, `microphone` |
+| `video` | `file` |
+
+The `microphone` method offers explicit recording and local playback. The resulting WAV is submitted through the existing `audio` field. Include `file` as a second method to also allow uploads.
 
 Use a unique field for each declared modality. A form can use one of image or video, which share the `vision` field. Select **Always open, then enter input** in the editor to use a version 6 form. The form checks that required fields are present before enabling Run, and the host validates submitted data. Use Show, Copy, or Review for version 6 output.
 

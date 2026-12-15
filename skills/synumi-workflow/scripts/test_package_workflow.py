@@ -64,6 +64,15 @@ class ScriptedInputPackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input.js must be a file"):
             self.package()
 
+    def test_microphone_source_requires_audio(self):
+        node = self.definition["nodes"][0]
+        node["sources"]["source"] = "microphone"
+        with self.assertRaisesRegex(ValueError, "requires the audio"):
+            self.package()
+        node.update(modalities=["audio"], requires=["audio"])
+        self.definition["wires"][0]["field"] = "audio"
+        self.assertIn("scripts/input.js", self.package())
+
     def test_document_uses_file_as_source_only(self):
         self.definition["version"] = 8
         source = self.definition["nodes"][0]

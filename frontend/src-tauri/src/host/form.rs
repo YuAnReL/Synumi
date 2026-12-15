@@ -2,7 +2,7 @@ use super::{
     acquisition::{self, CaptureWorkspace},
     app_page, desktop, fit_panel,
     launcher::{self, Matched},
-    AppHandle, Draft, Host, SavedWorkflow, Settings,
+    recording, AppHandle, Draft, Host, SavedWorkflow, Settings,
 };
 use crate::workflows::document_upload;
 use serde::Deserialize;
@@ -53,6 +53,7 @@ pub(super) enum FormAction {
     File { modality: Modality },
     PasteImage,
     Screenshot,
+    Recording { command: recording::Command },
     Remove { modality: Modality },
     Submit { text: Option<String> },
     Cancel,
@@ -94,6 +95,7 @@ pub(super) fn has_focus(app: &AppHandle) -> bool {
 pub(super) fn close_active(app: &AppHandle) {
     let active = app.state::<Host>().form.0.lock().unwrap().take();
     if let Some(session) = active {
+        app.state::<Host>().recorder.close(&label(session.id));
         if let Some(window) = app.get_webview_window(&label(session.id)) {
             let _ = window.destroy();
         }
@@ -103,6 +105,7 @@ pub(super) fn close_active(app: &AppHandle) {
 fn revoke(app: &AppHandle, id: u64) {
     let host = app.state::<Host>();
     let mut active = host.form.0.lock().unwrap();
+    host.recorder.close(&label(id));
     if active.as_ref().is_some_and(|session| session.id == id) {
         active.take();
     }
@@ -298,8 +301,40 @@ pub(super) async fn input_form_action(
         close(window.app_handle(), id);
         return Ok(Value::Null);
     }
+    let host = window.state::<Host>();
+    // A permission sheet may own focus. Polling and cancellation cannot start
+    // capture or attach bytes, but still require the current form session.
+    if let FormAction::Recording {
+        command: command @ (recording::Command::Status { .. } | recording::Command::Cancel { .. }),
+    } = action {
+        if check(&host, &mut host.form.0.lock().unwrap(), id).is_err() {
+            host.recorder.close(window.label());
+            return Err(STALE);
+        }
+        return host.recorder.action(window.label(), command).map(|(info, _)| info);
+    }
     let activity = begin(&window, id)?;
+    if !matches!(action, FormAction::Recording { .. }) && host.recorder.active(window.label()) {
+        return Err("recordingBusy");
+    }
     match action {
+        FormAction::Recording { command } => {
+            authorize_method(&activity, Modality::Audio, FormMethod::Microphone)?;
+            let (mut info, bytes) = {
+                let mut active = host.form.0.lock().unwrap();
+                check(&host, &mut active, id)?;
+                host.recorder.action(window.label(), command)?
+            };
+            if let Some(bytes) = bytes {
+                let mut attached = attach(&activity, Modality::Audio, "Recording.wav".into(), move |workspace| {
+                    workflow::acquire_bytes(workspace, bytes, Modality::Audio)
+                }).await?;
+                attached["audio"] = info["audio"].take();
+                attached["elapsed_ms"] = info["elapsed_ms"].take();
+                return Ok(attached);
+            }
+            Ok(info)
+        }
         FormAction::File { modality } => {
             authorize_method(&activity, modality, FormMethod::File)?;
             let Some(path) = acquisition::choose_file_for(&window).await? else {

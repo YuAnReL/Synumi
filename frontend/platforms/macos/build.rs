@@ -12,6 +12,7 @@ fn main() {
         .compile("synumi_macos");
     for framework in [
         "AppKit",
+        "AVFoundation",
         "ApplicationServices",
         "CoreImage",
         "CoreMedia",

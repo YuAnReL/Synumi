@@ -57,6 +57,51 @@ fn scripted_workflow() -> serde_json::Value {
     definition
 }
 
+#[tokio::test]
+async fn microphone_is_an_audio_source_and_form_input_keeps_its_provenance() {
+    let mut definition = scripted_workflow();
+    let node = &mut definition["nodes"][0];
+    node["sources"] = json!({"voice":"microphone"});
+    node["modalities"] = json!(["audio"]);
+    node["requires"] = json!(["audio"]);
+    definition["scripts"]["scripts/input.js"] = json!(r#"
+        async function run(input) {
+            const result = await input.read("voice", "audio");
+            if (result.status !== "ok") return {status:"no_match", missingModalities:["audio"],
+                failedChecks:[{source:"voice", modality:"audio", condition:"Record",reason:result.reason}]};
+            if (result.source !== (input.hasFormInput ? "$form" : "voice") || !result.data.audio.path.endsWith(".wav"))
+                throw Error();
+            return {status:"ready",data:result.data};
+        }"#);
+    let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+    let workflow = bundle::import(&bundle::export(&workflow).unwrap()).unwrap();
+    assert_eq!(workflow.form_fields()[0].methods, [FormMethod::File, FormMethod::Microphone]);
+    let dir = Workspace::new();
+    let missing = acquire_input(&workflow, &dir.0, None, |_, kind, mode| async move {
+        assert_eq!((kind, mode), (Input::Microphone, Modality::Audio));
+        Ok(InputRead::Unavailable(InputMiss::RecordingRequired))
+    }).await;
+    assert!(matches!(missing, InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Audio]));
+    let InputRead::Found(input) = acquire_bytes(&dir.0, b"RIFF....WAVE".to_vec(), Modality::Audio).unwrap()
+        else { panic!("expected WAV") };
+    assert!(matches!(submit_form_input(&workflow, &dir.0, input.clone()).await,
+        InputOutcome::Ready { data, original_source: None } if data == input));
+    let probe = acquire_input(&workflow, &dir.0, None, move |_, _, _| {
+        let audio = input.clone();
+        async move { Ok(InputRead::Found(audio)) }
+    }).await;
+    assert!(matches!(probe, InputOutcome::Ready { original_source: None, .. }));
+    definition["nodes"][0]["modalities"] = json!(["text"]);
+    definition["nodes"][0]["requires"] = json!(["text"]);
+    assert_eq!(serde_json::from_value::<Workflow>(definition).unwrap().validate(), Err("workflowInputModalities"));
+    let mut form = interactive_workflow();
+    form["nodes"][0]["fields"][1]["methods"] = json!(["microphone"]);
+    assert!(serde_json::from_value::<Workflow>(form.clone()).unwrap().validate().is_err());
+    form["nodes"][0]["modalities"][1] = json!("audio");
+    form["nodes"][0]["fields"][1]["modality"] = json!("audio");
+    serde_json::from_value::<Workflow>(form).unwrap().validate().unwrap();
+}
+
 fn interactive_workflow() -> serde_json::Value {
     let mut definition = serde_json::to_value(branch_workflow()).unwrap();
     definition["version"] = json!(INTERACTIVE_INPUT_VERSION);

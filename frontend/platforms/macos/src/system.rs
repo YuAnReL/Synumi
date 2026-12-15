@@ -50,6 +50,7 @@ impl Drop for Bytes {
 }
 
 extern "C" {
+    fn wr_microphone_permission(request: bool) -> i32;
     fn free(pointer: *mut c_void);
     fn wr_frontmost() -> isize;
     fn wr_activate_source(origin: isize);
@@ -89,6 +90,14 @@ extern "C" {
         key: *mut Bytes,
         signature: *mut Bytes,
     ) -> bool;
+}
+
+/// None while the system is waiting for the user's decision.
+pub fn microphone_permission(request: bool) -> Option<bool> {
+    match unsafe { wr_microphone_permission(request) } {
+        0 => None,
+        result => Some(result == 1),
+    }
 }
 
 pub fn foreground() -> isize {

@@ -9,7 +9,7 @@
   const modes = { text: "Text", audio: "Audio", image: "Image", video: "Video", document: "Document", file: "File" };
   const entryCategories = ["text", "image", "audio", "document"];
   const entryLabels = { focused_text: "workflowInputFocusedEntry", selected_text: "workflowInputSelectedEntry",
-    clipboard: "workflowInputClipboardEntry", file: "workflowInputLocalFile" };
+    clipboard: "workflowInputClipboardEntry", file: "workflowInputLocalFile", microphone: "workflowMicrophone" };
   const modeName = (kind) => say("workflow" + modes[kind], kind);
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
@@ -26,7 +26,7 @@
   let parameterInputs = [];
   let dependenciesReady = true, dependencyError = "", dependencyReport = null;
   let entries = [], bindings = new Map(), bindingControls = [];
-  let entryCategory = "text", entryMethods = [];
+  let entryCategory = "text", entryMethods = [], micTest = null, launchEdited = false;
   let entryPath = null, savedRevision = null, savedLaunchCondition = null, latestInput = null;
   let savedSnapshot = null, hasUnsavedChanges = false, pendingNavigation = null;
   const graph = ui("graph");
@@ -133,6 +133,7 @@
     for (const input of bindingControls) input.disabled = busy;
     const unbound = bindingControls.some((input) => !input.value);
     ui("input-probe").disabled = busy || unbound;
+    micTest?.disable(busy || (ui("entries-panel").hidden && unbound));
     updateEntryControls();
     for (const { id: workflowId, open } of libraryButtons) {
       open.disabled = busy;
@@ -156,7 +157,8 @@
     ui("test-save").disabled = busy || !caseDirty;
     const needsSources = ui("launch-condition").value === "match_input";
     const changedLaunchCondition = id && ui("launch-condition").value !== savedLaunchCondition;
-    setCopy("launch-hint", needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
+    setCopy("launch-hint", needsSources && usesMicrophone() ? "recordingMatchHint"
+      : needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
     updateSaveState(invalidParameters, busy || invalidParameters || !draft ||
       (!changedLaunchCondition && !dependenciesReady) ||
       (needsSources && unbound && (!changedLaunchCondition || Boolean(attachmentMode()))));
@@ -199,6 +201,7 @@
     return navigate;
   }
   function closeSession() {
+    closeMicTest();
     stopShortcutRecording();
     if (session) void call("session_close", session).catch(() => {});
     activeAgent = null;
@@ -220,7 +223,9 @@
       const row = elem("li");
       const open = button(displayName(item.name, item.builtin), () => {
         if (session && id === item.id) {
+          closeMicTest();
           ui("entries-panel").hidden = true;
+          drawInputBindings();
           ui("editor").hidden = false;
         } else beforeLeave(() => perform(async () => openDraft(await call("read", item.id))));
       });
@@ -268,6 +273,9 @@
     input.modalities = checked("input");
     if (manualSource) input.source = ui("source-type").value;
   }
+  function usesMicrophone() {
+    return Object.values(scriptedInput()?.sources ?? {}).includes("microphone");
+  }
   async function openDraft(saved = null, imported = null) {
     closeSession();
     session = crypto.randomUUID();
@@ -276,7 +284,8 @@
     for (const name of ["composer", "attach-trial", "include-history-row"]) ui(name).hidden = builtin;
     ui("read-only").hidden = !builtin;
     draft = saved?.workflow ?? imported;
-    ui("launch-condition").value = saved?.launch_condition ?? "match_input";
+    launchEdited = Boolean(saved);
+    ui("launch-condition").value = saved?.launch_condition ?? (usesMicrophone() ? "open_form" : "match_input");
     savedLaunchCondition = saved ? ui("launch-condition").value : null;
     parameterInputs = [];
     bindingControls = [];
@@ -485,6 +494,17 @@
     if (form) ui("interactive-fields").replaceChildren(...form.fields.map((field) => elem("li",
       [localized(field.label), modeName(field.modality), field.required ? say("workflowFormRequired") : ""].filter(Boolean).join(" · "))));
     bindingControls = [];
+    if (ui("entries-panel").hidden) {
+      closeMicTest();
+      if (usesMicrophone()) {
+        const container = ui("input-microphone");
+        container.hidden = false;
+        container.append(elem("p", say("recordingProbeHint")));
+        micTest = window.createRecorder(container, command => call("recording", command), {
+          onRecorded: ({ audio }) => void probeInput(audio),
+        });
+      }
+    }
     if (!node) return;
     const sources = Object.entries(node.sources);
     bindings = new Map([...bindings].filter(([alias, id]) =>
@@ -598,7 +618,30 @@
       (entryCategory === "document" && selected.path !== entryPath);
     ui("screenshot").disabled = busy;
   }
+  function closeMicTest() {
+    micTest?.dispose();
+    micTest = null;
+    for (const id of ["microphone", "input-microphone"]) {
+      ui(id).replaceChildren();
+      ui(id).hidden = true;
+    }
+  }
+  function showMicTest() {
+    closeMicTest();
+    const microphone = ui("entry-kind").value === "microphone";
+    ui("entry-probe").hidden = microphone;
+    if (!microphone) return;
+    const container = ui("microphone");
+    container.hidden = false;
+    container.append(elem("p", say("recordingTestHint")));
+    micTest = window.createRecorder(container, command => call("recording", command));
+  }
+  window.addEventListener("synumi-workflows-hidden", closeMicTest);
+  ui("scripted-input").addEventListener("toggle", () => {
+    if (!ui("scripted-input").open && ui("entries-panel").hidden) micTest?.reset();
+  });
   function populateEntryForm() {
+    showMicTest();
     const entry = entries.find((item) => item.id === ui("entry-id").value);
     const kind = ui("entry-kind").value;
     const editable = kind === "file" || Boolean(entry && entry.revision !== "builtin");
@@ -1026,6 +1069,7 @@
     ui("entry-category-" + entryCategory).focus();
   }));
   ui("entries-back").addEventListener("click", () => {
+    closeMicTest();
     ui("entry-result").replaceChildren();
     ui("entries-panel").hidden = true;
     ui("editor").hidden = !session;
@@ -1085,22 +1129,26 @@
       target.textContent = say(String(error), say("workflowOperationFailed"));
     }
   }));
-  ui("input-probe").addEventListener("click", () => void perform(async () => {
+  ui("input-probe").addEventListener("click", () => void probeInput());
+  const probeInput = microphone => perform(async () => {
     const node = scriptedInput();
     if (!node) return;
     const target = ui("input-probe-result");
     target.textContent = Object.values(node.sources).some((kind) =>
       ["focused_text", "selected_text"].includes(kind)) ? say("workflowInputFocusPrompt") : "";
     try {
-      const { result, preview } = await call("input_probe", { workflow: draft, entry_bindings: Object.fromEntries(bindings) });
+      const { result, preview } = await call("input_probe", {
+        workflow: draft, entry_bindings: Object.fromEntries(bindings), ...(microphone && { microphone }),
+      });
       renderAcquisition(target, result, preview);
     } catch (error) {
       target.textContent = say(String(error), say("workflowOperationFailed"));
     }
-  }));
+  });
   ui("tools-toggle").addEventListener("click", () => {
     const tools = ui("tools");
     tools.hidden = !tools.hidden;
+    if (tools.hidden) micTest?.reset();
     ui("tools-toggle").setAttribute("aria-expanded", String(!tools.hidden));
     graphView?.refit();
     if (!tools.hidden && window.matchMedia?.("(max-width: 1070px)").matches) {
@@ -1150,7 +1198,7 @@
     ui(name).addEventListener("input", update);
     ui(name).addEventListener("change", update);
   }
-  ui("launch-condition").addEventListener("change", update);
+  ui("launch-condition").addEventListener("change", () => { launchEdited = true; update(); });
   for (const name of ["sample", "sample-audio", "sample-vision", "test-text", "test-remove-audio", "test-remove-vision"]) {
     ui(name).addEventListener("input", dirtyCase);
     ui(name).addEventListener("change", dirtyCase);
@@ -1342,6 +1390,7 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
+        if (!launchEdited && usesMicrophone()) ui("launch-condition").value = "open_form";
         if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;

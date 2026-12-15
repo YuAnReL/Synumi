@@ -24,6 +24,8 @@ Under **Dashboard → Workflows → Data entries**, choose Text, Image, Audio, o
 
 Choose **Data entries → Image → Take screenshot** to capture a region on the display where the Dashboard is open. On the first attempt, allow Synumi under **System Settings → Privacy & Security → Screen & System Audio Recording** (called **Screen Recording** on earlier macOS versions). If macOS asks, quit and reopen Synumi. Crop or annotate the image and then copy it or save it as a PNG. If an interactive form offers **Take screenshot**, **Use this image** returns the edit to its image field.
 
+Choose **Data entries → Audio → Microphone** to test the default input device. Allow Synumi to use the microphone when prompted. If access was denied, check **System Settings → Privacy & Security → Microphone**. In **Input configuration**, stopping a recording checks the Input script once. Select **Always open, then enter input** for a recording workflow. Audio forms offer local playback before submission.
+
 ## Preferences and permissions
 
 Press **⌘⌥⇧Space** in the source app to open the workflow list. Select a matched item to run it, or select a greyed-out item to see its input checks. Change the list shortcut under **Dashboard → General**. Each workflow launches from the list by default.

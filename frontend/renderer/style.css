@@ -230,6 +230,12 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
 .guide-page h1 { margin: 0 0 12px; font-size: 28px; line-height: 1.15; font-weight: 680; }
 .guide-page h1:focus { outline: none; }
 .guide-note { margin: 8px 0 0; color: var(--muted-text); line-height: 1.45; }
+.audio-recorder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.audio-recorder button { padding: 7px 10px; background: var(--surface-hover); color: var(--text); }
+.audio-recorder button:hover:not(:disabled) { background: var(--surface-active); }
+.audio-recorder button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: #d94343; }
+.audio-recorder .recording-time { font-variant-numeric: tabular-nums; color: var(--muted-text); }
+.audio-recorder [role="status"]:not(:empty) { flex-basis: 100%; color: var(--error-text); }
 .guide-recording { margin: 0 0 12px; }
 .guide-recording-frame {
   display: grid;

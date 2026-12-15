@@ -18,11 +18,11 @@ MAX_LOCK = 512 * 1024
 SCRIPT_PATH = re.compile(r"scripts/[a-zA-Z0-9_-]{1,64}\.js")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 MODALITIES = ("text", "audio", "image", "video")
-ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file")
+ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file", "microphone")
 FORM_METHODS = {
     "text": ("typing", "paste"),
     "image": ("paste", "file", "screenshot"),
-    "audio": ("file",),
+    "audio": ("file", "microphone"),
     "video": ("file",),
 }
 
@@ -45,6 +45,8 @@ def input_script(node: dict, version: int = 5) -> str:
     for modes in (allowed, required):
         if not isinstance(modes, list) or any(mode not in supported for mode in modes) or len(set(modes)) != len(modes):
             raise ValueError("Scripted Input must declare valid, unique modalities")
+    if "microphone" in sources.values() and "audio" not in allowed:
+        raise ValueError("Microphone requires the audio modality")
     if not allowed or any(mode not in allowed for mode in required) or {"image", "video"}.issubset(required):
         raise ValueError("Required modalities must fit the declared Input")
     script = node.get("script")

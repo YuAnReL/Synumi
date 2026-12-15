@@ -26,6 +26,7 @@
       "../renderer/launcher.css",
       "../renderer/input-form.html",
       "../renderer/input-form.js",
+      "../renderer/recording.js",
       "../renderer/input-form.css",
       "../renderer/screenshot.html",
       "../renderer/screenshot.js",

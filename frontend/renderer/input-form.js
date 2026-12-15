@@ -9,7 +9,7 @@
   const controls = [];
   const attachments = new Set();
   const mediaSelections = new Map();
-  let inputFields = [];
+  let inputFields = [], recorder = null;
   let busy = false, typed = null, pasteImage = null;
   const action = (kind, fields = {}) => core.invoke("input_form_action", { action: { kind, ...fields } });
   const local = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
@@ -54,12 +54,14 @@
   async function perform(task) {
     if (busy) return;
     busy = true;
+    recorder?.disable(true);
     controls.forEach((control) => { control.disabled = true; });
     updateSubmit();
     status.textContent = "";
     try { await task(); } catch (failure) { error(failure); }
     finally {
       busy = false;
+      recorder?.disable(false);
       controls.forEach((control) => { control.disabled = false; });
       updateSubmit();
     }
@@ -102,6 +104,7 @@
     let choose;
     function selected(attachment, encodedImage = "", doc) {
       if (choose && (modality === "document" || modality === "file")) choose.textContent = text(attachment === undefined ? "workflowInputChooseFile" : "workflowFileReplace");
+      if (modality === "audio") recorder?.clear();
       if (attachment === undefined) attachments.delete(modality);
       else attachments.add(modality);
       name.textContent = attachment === undefined ? "" :
@@ -146,7 +149,22 @@
       })));
     }
     actions.append(remove);
-    group.append(actions, name, preview);
+    group.append(actions);
+    if (modality === "audio" && methods.includes("microphone")) {
+      const hint = element("p", text("recordingHint"));
+      hint.className = "form-hint";
+      group.append(hint);
+      recorder = window.createRecorder(group, command => action("recording", { command }), {
+        onBusy(value) {
+          busy = value;
+          controls.forEach(control => { control.disabled = value; });
+          if (busy) status.textContent = "";
+          updateSubmit();
+        },
+        onRecorded: attach,
+      });
+    }
+    group.append(name, preview);
     selected(attachment, "", parsed);
   }
   function render(state) {
@@ -175,7 +193,11 @@
     updateSubmit();
     (typed ?? controls[0])?.focus();
   }
-  const dismiss = () => void action("cancel").catch(() => {});
+  const dismiss = () => {
+    recorder?.dispose();
+    void action("cancel").catch(() => {});
+  };
+  window.addEventListener("pagehide", () => recorder?.dispose());
   byId("form-close").addEventListener("click", dismiss);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); dismiss(); }

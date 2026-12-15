@@ -1,4 +1,5 @@
 #import "native.h"
+#import <AVFoundation/AVFoundation.h>
 #import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <stdatomic.h>
@@ -6,6 +7,19 @@
 static void onMain(dispatch_block_t block) {
     if (NSThread.isMainThread) block();
     else dispatch_sync(dispatch_get_main_queue(), block);
+}
+
+// Called from the recording worker only after an explicit user action.
+int wr_microphone_permission(bool request) {
+    @autoreleasepool {
+        AVAuthorizationStatus state = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (state == AVAuthorizationStatusAuthorized) return 1;
+        if (state != AVAuthorizationStatusNotDetermined) return -1;
+        if (request) {
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) { (void)granted; }];
+        }
+        return 0;
+    }
 }
 
 intptr_t wr_frontmost(void) {

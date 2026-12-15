@@ -76,6 +76,8 @@ To create a workflow with another Agent, give it the Synumi Workflow Skill. It c
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, Audio, or Document and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.
 
+Choose **Data entries → Audio → Microphone** to record and play a local test. Leave the view to discard it. Use **Always open, then enter input** to record in an audio workflow. The form accepts a file or a recording of up to two minutes or 16 MiB, whichever comes first. Recording starts only when you choose **Record audio**. Matching never activates the microphone. Running the workflow may save the audio in history and send it to the selected model.
+
 Choose **Data entries → Document → Choose file** to parse a document locally as soon as you select it. Synumi shows the format, parsing status and a preview of up to 1,000 characters. It reads PDF text by page, DOCX body paragraphs and tables, every visible XLSX worksheet in order, or UTF-8 text. Images and scanned pages have no OCR. Check any warnings about missing content. Selecting a document here does not run a workflow or contact a model.
 
 [Version 8 Input](skills/synumi-workflow/references/scripted-input.md#document-input-version-8) uses `file` as a source and returns a structured `document`. A question stays in `text`. Form uploads and fixed file bindings share this contract. Document wires to downstream nodes are not supported yet.

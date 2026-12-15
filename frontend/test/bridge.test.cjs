@@ -642,9 +642,12 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
         this.textContent = label;
         this.value = value;
       }
-    }, crypto, TextEncoder, requestAnimationFrame() {}, cancelAnimationFrame() {}, setInterval(callback) { interval = callback; },
+    }, crypto, TextEncoder, requestAnimationFrame() {}, cancelAnimationFrame() {}, clearInterval() {}, setInterval(callback) { interval = callback; },
   });
-  if (workflow) vm.runInContext(rendererSource("workflows.js"), context);
+  if (workflow) {
+    vm.runInContext(rendererSource("recording.js"), context);
+    vm.runInContext(rendererSource("workflows.js"), context);
+  }
   vm.runInContext(renderer, context);
   const settle = () => new Promise(setImmediate);
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -1464,11 +1467,77 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
     return reply(args.action);
   } } } };
   loadLocale(window, document);
+  window.addEventListener = () => {};
+  document.hasFocus = () => true;
+  vm.runInNewContext(rendererSource("recording.js"), { window, document, setInterval() {}, clearInterval() {} });
   vm.runInNewContext(rendererSource("input-form.js"), { window, document });
   const settle = () => new Promise(setImmediate);
   await settle();
   return { actions, byId: document.getElementById, settle };
 }
+
+test("audio recording gates Run, preserves the last take on cancellation and submits no audio over the form bridge", async () => {
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "audio", label: "Voice", methods: ["file", "microphone"], required: true },
+  ], {}, ({ command }) => {
+    if (command?.op === "start") return { id: "take" };
+    if (command?.op === "status") return { ready: true, elapsed_ms: 3300, limit_ms: 120000 };
+    if (command?.op === "stop") return { name: "Recording.wav", audio: "synthetic", elapsed_ms: 3300 };
+  });
+  const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
+  const field = byId("form-fields").children[0];
+  const [record, cancel, play, time] = field.children.find(c => c.className === "audio-recorder").children;
+  const [file, remove] = field.children.find(c => c.className === "form-actions").children;
+  const run = byId("form-submit");
+  assert.deepEqual(actions, []);
+  assert.equal(run.disabled, true);
+  await click(record);
+  assert.equal(record.textContent, "Stop recording");
+  assert.equal(file.disabled, true);
+  assert.equal(time.textContent, "0:03 / 2:00");
+  await click(record);
+  assert.equal(play.hidden, false);
+  assert.equal(run.disabled, false);
+  await click(record);
+  assert.equal(run.disabled, true);
+  await click(cancel);
+  assert.equal(run.disabled, false);
+  assert.equal(record.textContent, "Record again");
+  assert.equal(play.hidden, false);
+  byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
+  assert.deepEqual(actions.slice(0,-1).map(a => a.command.op), ["start","status","stop","start","status","cancel"]);
+  assert.ok(actions.every(a => !JSON.stringify(a).includes("synthetic")));
+  await click(remove);
+  assert.equal(play.hidden, true);
+  assert.equal(run.disabled, true);
+});
+
+test("a late start is cancelled after dismissal and a denied microphone does not replace an uploaded file", async () => {
+  let resolveStart;
+  let attempt = 0;
+  const { actions, byId, settle } = await inputFormFixture([
+    { modality: "audio", label: "Voice", methods: ["file","microphone"], required: true }
+  ], {audio:"existing.wav"}, ({command}) => {
+    if (command?.op === "start") {
+      if (++attempt === 1) throw "recordingPermission";
+      return new Promise(resolve => { resolveStart = resolve; });
+    }
+  });
+  const field = byId("form-fields").children[0];
+  const [record,,,,message] = field.children.find(c => c.className === "audio-recorder").children;
+  const click = async control => { control.dispatchEvent(new Event("click")); await settle(); };
+  await click(record);
+  assert.match(message.textContent, /microphone access/);
+  assert.equal(byId("form-submit").disabled, false);
+  assert.equal(field.children.find(c=>c.className === "form-attachment").textContent, "existing.wav");
+  await click(record);
+  await click(byId("form-close"));
+  resolveStart({id:"late"});
+  await settle();
+  assert.deepEqual({...actions.at(-1).command}, {op:"cancel",id:"late"});
+});
 
 test("the document field uses a file picker, gates submission and keeps the question separate", async () => {
   const { actions, byId, settle } = await inputFormFixture([
@@ -1624,6 +1693,47 @@ test("the workflow conversation applies the Agent's binding for an attached inpu
   const frozen = requests.find(({ action }) => action === "workflow_freeze");
   assert.deepEqual({ ...frozen.value.entry_bindings }, { focused: focused.id, reference: file.id });
   assert.equal(JSON.stringify(frozen.value.workflow).includes(referencePath), false);
+});
+
+test("microphone is opt-in in Data entries and the workflow acquisition test receives only its own recording", async () => {
+  const mic = {id:"microphone", revision:"builtin", name:"Microphone", kind:"microphone"};
+  const draft = {version:5, name:"Voice", nodes:[{id:"input",type:"input",script:"scripts/read.js",
+    modalities:["audio"],requires:["audio"],sources:{voice:"microphone"}}],routes:[],wires:[]};
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action, value) => {
+    if (action === "workflow_input_entries") return [mic];
+    if (action === "workflow_input_methods") return [{kind:"microphone",modalities:["audio"]}];
+    if (action === "workflow_generate") return {draft};
+    if (action === "workflow_input_probe") return {result:{status:"ready"}, preview:{audio:true}};
+    if (action === "workflow_recording") {
+      if (value.op === "start") return {id:"session"};
+      if (value.op === "status") return {ready:true,elapsed_ms:1000,limit_ms:120000};
+      if (value.op === "stop") return {audio:"synthetic-voice",elapsed_ms:1000};
+      return null;
+    }
+  });
+  const click = async el => { el.dispatchEvent(new Event("click")); await settle(); };
+  const choose = id => click(byId("workflow-" + id));
+  await choose("entries-open");
+  await choose("entry-category-audio");
+  assert.equal(byId("workflow-entry-kind").value,"microphone");
+  assert.equal(byId("workflow-entry-probe").hidden,true);
+  assert.ok(!requests.some(r=>r.action === "workflow_recording"));
+  await click(byId("workflow-microphone").children.at(-1).children[0]);
+  await choose("entries-back");
+  assert.equal(requests.filter(r=>r.action === "workflow_recording").at(-1).value.op,"cancel");
+  await choose("back");
+  await choose("new");
+  byId("workflow-request").value = "Take a voice note";
+  await choose("generate");
+  assert.equal(byId("workflow-launch-condition").value,"open_form");
+  assert.equal(byId("workflow-entry-bindings").children[0].children[1].value,"microphone");
+  const button = byId("workflow-input-microphone").children.at(-1).children[0];
+  await click(button);
+  await click(button);
+  assert.equal(requests.find(r=>r.action === "workflow_input_probe").value.microphone, "synthetic-voice");
+  assert.ok(requests.filter(r=>r.action !== "workflow_input_probe").every(r=>!JSON.stringify(r).includes("synthetic-voice")));
+  await choose("input-probe");
+  assert.equal(requests.filter(r=>r.action === "workflow_input_probe").at(-1).value.microphone, undefined);
 });
 
 test("document workflow displays its required modality and requests a one-off document test", async () => {
