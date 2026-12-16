@@ -228,7 +228,61 @@ pub fn read_document_upload(path: &Path) -> Result<DocumentUpload, &'static str>
 /// The general attachment picker and existing file workflows also accept arbitrary
 /// binary files. Preserve that input when no document representation exists.
 pub fn read_attachment(path: &Path) -> Result<FileSnapshot, &'static str> {
-    let mut snapshot = read_upload(path)?;
+    parse_attachment(path, read_upload(path)?)
+}
+
+/// A form may only accept media via the matching media field. Inspect the same
+/// snapshot that will be parsed or stored, even for an old raw-file workflow.
+pub fn read_form_upload(path: &Path, kind: super::Modality) -> Result<Data, &'static str> {
+    let snapshot = read_upload(path)?;
+    if is_media_upload(snapshot.bytes()) {
+        return Err("workflowFormFileType");
+    }
+    let mut data = Data::default();
+    match kind {
+        super::Modality::Document => data.document = Some(snapshot.parse_document()?),
+        super::Modality::File => data.file = Some(parse_attachment(path, snapshot)?),
+        _ => return Err("workflowInputFormInvalid"),
+    }
+    Ok(data)
+}
+
+fn is_media_upload(bytes: &[u8]) -> bool {
+    // Also recognize common media containers without a supported decoder.
+    if super::media::media_type(bytes).is_some()
+        || bytes.get(4..8) == Some(b"ftyp")
+        || bytes.starts_with(b"OggS")
+        || bytes.starts_with(b"fLaC")
+        || bytes.starts_with(b"\x1a\x45\xdf\xa3")
+        || bytes.starts_with(b"II*\0")
+        || bytes.starts_with(b"MM\0*")
+        || bytes.starts_with(b"\0\0\x01\0")
+        || (bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]))
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI "))
+        || (bytes.starts_with(b"FORM") && matches!(bytes.get(8..12), Some(b"AIFF" | b"AIFC")))
+    {
+        return true;
+    }
+    let head = bytes
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(bytes)
+        .trim_ascii_start();
+    if head.starts_with(b"<svg") || head.starts_with(b"<?xml") || head.starts_with(b"<!--") {
+        return std::str::from_utf8(head).ok().is_some_and(|xml| {
+            roxmltree::Document::parse_with_options(
+                xml,
+                roxmltree::ParsingOptions {
+                    nodes_limit: 100_000,
+                    ..Default::default()
+                },
+            )
+            .is_ok_and(|doc| doc.root_element().tag_name().name() == "svg")
+        });
+    }
+    false
+}
+
+fn parse_attachment(path: &Path, mut snapshot: FileSnapshot) -> Result<FileSnapshot, &'static str> {
     if super::media::media_type(snapshot.bytes()).is_none() {
         let parsed = super::ParsedDocument::from_upload(snapshot.bytes(), snapshot.name());
         snapshot.document = match parsed {

@@ -79,6 +79,11 @@ button:active:not(:disabled) { color: var(--focus); }
 }
 #choose { border-radius: inherit; font-size: 15px; }
 #choose .line { width: 21px; height: 21px; }
+#form-types, #drop-types { color: var(--muted); font-size: 13px; }
+#form-types { padding-inline-start: 10px; border-inline-start: 1px solid var(--rule); }
+#form-content.dragging.rejected #shelf { --rule: var(--danger); --paper: var(--surface); }
+.rejected .target { color: var(--danger); }
+.rejected .target .line { display: none; }
 .target { display: none; flex-direction: column; font-size: 16px; pointer-events: none; }
 .target .line { width: 41px; height: 41px; stroke-linecap: round; }
 

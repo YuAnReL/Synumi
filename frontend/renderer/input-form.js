@@ -29,8 +29,12 @@
     controls.add(node);
     return node;
   }
-  function error(key) {
-    status.textContent = text(String(key)) || text("workflowOperationFailed");
+  const fileLabel = mode => mode === "file" ? text("workflowFormOtherFiles") : modeName(mode);
+  const accepted = types => text("workflowFormAllowed").replace("{types}", types);
+  function error(key, field) {
+    status.textContent = key === "workflowFormFileType"
+      ? text(key) + " " + (field ? accepted(fileLabel(field.modality)) : byId("drop-types").textContent)
+      : text(String(key)) || text("workflowOperationFailed");
   }
   function diagnostic(result) {
     if (result.status === "error") return error("workflowInputFault_" + result.code);
@@ -79,7 +83,9 @@
     if (target >= before || immediate) finish();
     else resizeTimer = setTimeout(finish, 330);
   }
-  function setDrag(value) {
+  function setDrag(value, rejected = false) {
+    form.classList.toggle("rejected", rejected);
+    byId("drop-label").textContent = text(rejected ? "workflowFormFileType" : "workflowFormDrop");
     if (value === dragging) return;
     dragging = value;
     form.classList.toggle("dragging", dragging);
@@ -107,12 +113,12 @@
     controls.forEach(control => { control.disabled = value; });
     updateSubmit();
   }
-  async function perform(task) {
+  async function perform(task, field) {
     if (busy) return;
     const focus = document.activeElement;
     setBusy(true);
     recorder?.disable(true);
-    try { await task(); } catch (failure) { error(failure); }
+    try { await task(); } catch (failure) { error(failure, field); }
     finally {
       recorder?.disable(false);
       setBusy(false);
@@ -266,7 +272,7 @@
         const args = { modality };
         if (items.length === 1) args.replace = items[0].id;
         attach(await action("file", args));
-      }));
+      }, field));
       actions.append(detail.choose);
     }
     if (modality === "image" && methods.includes("paste")) {
@@ -298,7 +304,17 @@
     info.title = text("workflowFormInfo") + " · " + state.name;
     info.setAttribute("aria-label", info.title);
     inputFields = state.fields;
-    canPick = inputFields.some(field => field.methods.includes("file"));
+    const fileFields = inputFields.filter(field => field.methods.includes("file"));
+    canPick = fileFields.length > 0;
+    if (canPick) {
+      const types = fileFields.map(field => fileLabel(field.modality)).join(" · ");
+      const hint = accepted(types);
+      byId("form-types").textContent = types;
+      byId("drop-types").textContent = hint;
+      byId("choose").title = hint;
+      byId("more").title = hint;
+      byId("more").setAttribute("aria-label", text("workflowInputChooseFile") + " · " + hint);
+    }
     for (const field of inputFields) {
       const group = element("fieldset");
       group.className = "form-field";
@@ -343,7 +359,9 @@
   const pick = () => void perform(async () => attach(await action("file")));
   byId("choose").addEventListener("click", pick);
   byId("more").addEventListener("click", pick);
-  window.addEventListener("form-enter", () => { if (canPick && !busy) setDrag(true); });
+  window.addEventListener("form-enter", event => {
+    if (canPick && !busy) setDrag(true, event.detail === false);
+  });
   window.addEventListener("form-leave", () => setDrag(false));
   window.addEventListener("form-drop", event => {
     setDrag(false);

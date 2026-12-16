@@ -1763,6 +1763,47 @@ test("failed drops keep the text and prior attachments and release the busy stat
   assert.deepEqual(actions.at(-1), { kind: "submit", text: "Which pages?" });
 });
 
+test("only file-enabled fields appear in the grid, independently of capture controls", async () => {
+  const { actions, byId, settle, window } = await inputFormFixture([
+    { modality: "document", label: "Report", methods: ["file"], required: true },
+    { modality: "image", label: "Picture", methods: ["screenshot"], required: false },
+    { modality: "audio", label: "Voice", methods: ["microphone"], required: false },
+  ], { document: "report.pdf" }, action => {
+    if (action.kind === "drop" || action.kind === "file") throw "workflowFormFileType";
+  });
+  assert.equal(byId("form-types").textContent, "Document");
+  assert.ok(byId("form-tools").children.some(node => node.id === "form-capture"));
+  assert.ok(byId("form-tools").children.some(node => node.className === "audio-recorder"));
+  window.dispatchEvent(Object.assign(new Event("form-enter"), { detail: false }));
+  assert.match(byId("drop-label").textContent, /Unsupported/);
+  assert.deepEqual(actions, []);
+  window.dispatchEvent(new Event("form-leave"));
+  assert.match(byId("drop-label").textContent, /Release/);
+  window.dispatchEvent(Object.assign(new Event("form-drop"), { detail: "blocked" }));
+  await settle();
+  assert.match(byId("form-status").textContent, /Unsupported.*Document/);
+  assert.equal(byId("files").children.length, 1);
+  byId("more").dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(byId("form-status").textContent, /Unsupported.*Document/);
+  assert.equal(byId("files").children[0].children[1].textContent, "report.pdf");
+  assert.equal(byId("form-submit").disabled, false);
+});
+
+test("file-only media do not enable capture or accept clipboard images", async () => {
+  const { byId, actions, document } = await inputFormFixture([
+    { modality: "audio", label: "Voice", methods: ["file"], required: false },
+    { modality: "image", label: "Image", methods: ["file"], required: false },
+  ]);
+  assert.equal(byId("form-types").textContent, "Audio · Image");
+  assert.equal(byId("form-editor").children.length, 0);
+  assert.equal(byId("form-tools").children.length, 0);
+  document.dispatchEvent(Object.assign(new Event("paste"), {
+    clipboardData: { items: [{ type: "image/png" }] },
+  }));
+  assert.deepEqual(actions, []);
+});
+
 test("text-only forms omit the grid and ignore file drops and composing shortcuts", async () => {
   const { actions, byId, window, document } = await inputFormFixture([
     { modality: "text", label: "Draft", methods: ["typing"], required: true },

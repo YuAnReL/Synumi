@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdatomic.h>
 
 static void onMain(dispatch_block_t block) {
@@ -178,12 +179,25 @@ intptr_t wr_pasteboard_write(const uint8_t *bytes, size_t length) {
     return result;
 }
 
-int wr_choose_input_files(bool multiple, WRBytes *paths) {
+int wr_choose_input_files(bool multiple, const char *extensions, WRBytes *paths) {
     __block int result = 1;
     onMain(^{ @autoreleasepool {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseDirectories = NO;
         panel.allowsMultipleSelection = multiple;
+        if (extensions[0]) {
+            NSMutableArray<UTType *> *types = [NSMutableArray array];
+            NSString *list = [NSString stringWithUTF8String:extensions];
+            for (NSString *ext in [list componentsSeparatedByString:@","]) {
+                UTType *type = [UTType typeWithFilenameExtension:ext];
+                if (type && ![types containsObject:type]) [types addObject:type];
+            }
+            if (!types.count) {
+                result = 2;
+                return;
+            }
+            panel.allowedContentTypes = types;
+        }
         if ([panel runModal] == NSModalResponseOK) {
             NSMutableData *selected = [NSMutableData data];
             for (NSURL *url in panel.URLs) {

@@ -713,16 +713,18 @@ impl InputEntries {
 
 pub(super) async fn choose_file(app: &AppHandle) -> Result<Value, &'static str> {
     let window = app.get_webview_window(settings::WINDOW).ok_or("workflowInputFilePicker")?;
-    Ok(json!(choose_files_for(&window, false).await?.into_iter().next()))
+    Ok(json!(choose_files_for(&window, false, Vec::new()).await?.into_iter().next()))
 }
 
 pub(crate) async fn choose_files_for(
-    window: &tauri::WebviewWindow, multiple: bool,
+    window: &tauri::WebviewWindow,
+    multiple: bool,
+    extensions: Vec<&'static str>,
 ) -> Result<Vec<PathBuf>, &'static str> {
     let parent = desktop::review_focus(window).ok_or("workflowInputFilePicker")?;
     let (send, receive) = tokio::sync::oneshot::channel();
     window.run_on_main_thread(move || {
-        let _ = send.send(native_file_dialog(parent, multiple));
+        let _ = send.send(native_file_dialog(parent, multiple, &extensions));
     })
     .map_err(|_| "workflowInputFilePicker")?;
     receive
@@ -732,20 +734,25 @@ pub(crate) async fn choose_files_for(
 }
 
 #[cfg(target_os = "macos")]
-fn native_file_dialog(_: isize, multiple: bool) -> Result<Vec<PathBuf>, ()> {
-    crate::platform_input::system::choose_input_files(multiple)
+fn native_file_dialog(_: isize, multiple: bool, extensions: &[&str]) -> Result<Vec<PathBuf>, ()> {
+    crate::platform_input::system::choose_input_files(multiple, extensions)
 }
 
 #[cfg(windows)]
-fn native_file_dialog(parent: isize, multiple: bool) -> Result<Vec<PathBuf>, ()> {
+fn native_file_dialog(parent: isize, multiple: bool, extensions: &[&str]) -> Result<Vec<PathBuf>, ()> {
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER,
         OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
+    let patterns = extensions.iter().map(|ext| format!("*.{ext}")).collect::<Vec<_>>().join(";");
+    // OPENFILENAME expects pairs of NUL-terminated display names and glob lists.
+    let filter = format!("{patterns}\0{patterns}\0\0").encode_utf16().collect::<Vec<_>>();
     let mut path = vec![0u16; 32768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: parent as _,
+        lpstrFilter: if extensions.is_empty() { std::ptr::null() } else { filter.as_ptr() },
+        nFilterIndex: 1,
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
         Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR

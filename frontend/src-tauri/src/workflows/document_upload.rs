@@ -109,7 +109,7 @@ pub(super) fn excerpt(doc: &workflow::ParsedDocument) -> String {
     output
 }
 
-fn upload_error(code: &'static str) -> &'static str {
+pub(crate) fn upload_error(code: &'static str) -> &'static str {
     match code {
         "document_unsupported" => "documentUploadUnsupported",
         "document_limit" => "documentUploadLimit",

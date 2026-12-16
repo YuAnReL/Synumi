@@ -17,6 +17,34 @@ pub(super) const MAX_HEIGHT: f64 = 520.0;
 const CAPACITY: usize = 8;
 const LIMIT: &str = "workflowFormCapacity";
 const INVALID: &str = "workflowInputFormInvalid";
+const FILE_TYPE: &str = "workflowFormFileType";
+
+// Use the same extension list for native dialogs and the drag target. UTF-8
+// documents may also use other extensions, which the reader checks on drop.
+const FORMATS: &[(Modality, &[&str])] = &[
+    (
+        Modality::Document,
+        &[
+            "pdf", "docx", "xlsx", "txt", "md", "csv", "tsv", "json", "xml", "html", "yaml", "yml",
+            "log",
+        ],
+    ),
+    (Modality::Image, &["png", "jpg", "jpeg", "webp", "gif"]),
+    (Modality::Audio, &["mp3", "wav"]),
+    (Modality::Video, &["mp4", "webm"]),
+];
+
+pub(super) fn extensions(allowed: &[Modality]) -> Vec<&'static str> {
+    // A legacy raw-file field has no finite set of non-media extensions.
+    if allowed.contains(&Modality::File) {
+        return Vec::new();
+    }
+    FORMATS
+        .iter()
+        .filter(|(kind, _)| allowed.contains(kind))
+        .flat_map(|(_, types)| types.iter().copied())
+        .collect()
+}
 
 impl Session {
     pub(super) fn file_modalities(&self, requested: Option<Modality>) -> Vec<Modality> {
@@ -55,7 +83,27 @@ pub(super) fn drag(window: &WebviewWindow, id: u64, event: &DragDropEvent) {
     // WebviewWindow receives drag events as WindowEvent. Never interpolate a path
     // or a file name into a script, nor grant the WebView filesystem permissions.
     let script = match event {
-        DragDropEvent::Enter { .. } => "window.dispatchEvent(new Event('form-enter'))".into(),
+        DragDropEvent::Enter { paths, .. } => {
+            let host = window.state::<Host>();
+            let mut active = host.form.0.lock().unwrap();
+            let Ok(session) = check(&host, &mut active, id) else {
+                return;
+            };
+            let allowed = session.file_modalities(None);
+            if allowed.is_empty() || session.busy {
+                return;
+            }
+            // Give early feedback without reading any file before release.
+            if paths
+                .iter()
+                .take(CAPACITY)
+                .any(|p| route(p, &allowed).is_err())
+            {
+                "window.dispatchEvent(new CustomEvent('form-enter',{detail:false}))".into()
+            } else {
+                "window.dispatchEvent(new Event('form-enter'))".into()
+            }
+        }
         DragDropEvent::Leave => "window.dispatchEvent(new Event('form-leave'))".into(),
         DragDropEvent::Drop { paths, .. } => {
             let host = window.state::<Host>();
@@ -127,9 +175,12 @@ pub(super) async fn add_files(
     };
     // Commit the entire batch together. An invalid last file must not mutate
     // an earlier selection or leave invisible attachments behind.
+    let kinds = paths
+        .iter()
+        .map(|path| route(path, &allowed))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut batch = Vec::new();
-    for path in paths {
-        let kind = route(&path, &allowed)?;
+    for (path, kind) in paths.into_iter().zip(kinds) {
         batch.push(prepare(activity, path, kind).await?);
     }
     install(activity, batch, replace)
@@ -142,22 +193,32 @@ fn route(path: &Path, allowed: &[Modality]) -> Result<Modality, &'static str> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let preferred = match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" => Image,
-        "mp3" | "wav" => Audio,
-        "mp4" | "webm" => Video,
-        _ => Document,
-    };
-    // This is only routing. Each reader still validates the selected content.
-    if allowed.contains(&preferred) {
-        Ok(preferred)
-    } else if allowed.contains(&File) {
-        Ok(File)
-    } else if let [only] = allowed {
-        Ok(*only)
-    } else {
-        Err("workflowInputModalities")
+    if let Some(&(kind, _)) = FORMATS
+        .iter()
+        .find(|(_, types)| types.contains(&ext.as_str()))
+    {
+        if allowed.contains(&kind) {
+            return Ok(kind);
+        }
+        if kind != Document {
+            return Err(FILE_TYPE);
+        }
     }
+    // Never let an unsupported media extension fall through to a raw file,
+    // a UTF-8 document, or the only field in the form.
+    const OTHER_MEDIA: &[&str] = &[
+        "svg", "svgz", "bmp", "ico", "tif", "tiff", "avif", "heif", "heic", "jpe", "jfif", "apng",
+        "psd", "jxl", "dng", "cr2", "nef", "arw", "m4a", "m4b", "aac", "aiff", "aif", "flac",
+        "ogg", "oga", "opus", "wma", "amr", "mid", "midi", "weba", "wave", "caf", "mov", "mkv",
+        "avi", "m4v", "wmv", "mpg", "mpeg", "3gp", "flv", "ogv",
+    ];
+    if OTHER_MEDIA.contains(&ext.as_str()) {
+        return Err(FILE_TYPE);
+    }
+    [Document, File]
+        .into_iter()
+        .find(|kind| allowed.contains(kind))
+        .ok_or(FILE_TYPE)
 }
 
 async fn prepare(
@@ -172,7 +233,11 @@ async fn prepare(
         .ok_or("workflowInvalidMedia")?
         .to_owned();
     if matches!(kind, Modality::File | Modality::Document) {
-        let data = document_upload::select_input(path, kind).await?;
+        let data =
+            tauri::async_runtime::spawn_blocking(move || workflow::read_form_upload(&path, kind))
+                .await
+                .map_err(|_| "document_invalid")?
+                .map_err(document_upload::upload_error)?;
         return stage(activity, kind, FormMethod::File, name, move |_| {
             Ok(InputRead::Found(data))
         })
@@ -289,9 +354,37 @@ mod tests {
     }
 
     #[test]
+    fn picker_and_drop_reject_media_outside_the_selected_file_fields() {
+        for (kind, ext) in [(Image, "jpg"), (Audio, "wav"), (Video, "mp4")] {
+            let path = PathBuf::from(format!("sample.{ext}"));
+            assert!(extensions(&[kind]).contains(&ext));
+            assert_eq!(route(&path, &[kind, Document]), Ok(kind));
+            for allowed in [vec![Document], vec![File], vec![Image, Audio, Video, File]] {
+                let others = allowed
+                    .into_iter()
+                    .filter(|&k| k != kind)
+                    .collect::<Vec<_>>();
+                assert!(!extensions(&others).contains(&ext));
+                assert_eq!(route(&path, &others), Err(FILE_TYPE));
+            }
+        }
+        for ext in ["M4A", "mov", "svg", "HEIC", "flac"] {
+            assert_eq!(
+                route(Path::new(&format!("x.{ext}")), &[File]),
+                Err(FILE_TYPE)
+            );
+        }
+        assert_eq!(route(Path::new("notes.md"), &[Document]), Ok(Document));
+        assert_eq!(route(Path::new("data.csv"), &[File]), Ok(File));
+        assert_eq!(route(Path::new("x.bin"), &[File]), Ok(File));
+        assert_eq!(route(Path::new("x.wav"), &[Image]), Err(FILE_TYPE));
+        assert_eq!(extensions(&[Audio]), ["mp3", "wav"]);
+    }
+
+    #[test]
     fn uses_declared_file_routes_and_never_overwrites_a_slot_on_submit() {
         assert_eq!(route(Path::new("x.PNG"), &[Image, File]), Ok(Image));
-        assert_eq!(route(Path::new("x.png"), &[File]), Ok(File));
+        assert_eq!(route(Path::new("x.png"), &[File]), Err(FILE_TYPE));
         assert_eq!(route(Path::new("x.XLSX"), &[Audio, Document]), Ok(Document));
         assert!(route(Path::new("x.pdf"), &[Image, Audio]).is_err());
         assert!(route(Path::new("x.png"), &[]).is_err());

@@ -650,6 +650,46 @@ fn document_upload_rejects_bad_inputs_without_a_text_fallback() {
 }
 
 #[test]
+fn form_files_cannot_smuggle_media_through_a_document_or_raw_file_field() {
+    let dir = Workspace::new();
+    let path = dir.0.join("notes.txt");
+    for bytes in [
+        b"\x89PNG\r\n\x1a\n".as_slice(),
+        b"GIF89a",
+        b"RIFF1234WAVE",
+        b"ID3\x04\0",
+        b"1234ftypM4A ",
+        b"OggS\0",
+        b"fLaC\0",
+        b"1234ftypisom",
+        br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>"#,
+    ] {
+        fs::write(&path, bytes).unwrap();
+        for kind in [Modality::File, Modality::Document] {
+            assert_eq!(
+                read_form_upload(&path, kind).unwrap_err(),
+                "workflowFormFileType"
+            );
+        }
+    }
+    fs::write(&path, "Ordinary notes").unwrap();
+    assert!(read_form_upload(&path, Modality::Document)
+        .unwrap()
+        .document
+        .is_some());
+    assert!(read_form_upload(&path, Modality::File)
+        .unwrap()
+        .file
+        .is_some());
+    let binary = dir.0.join("data.bin");
+    fs::write(&binary, [0xff, 0, 7]).unwrap();
+    assert!(read_form_upload(&binary, Modality::File)
+        .unwrap()
+        .file
+        .is_some());
+}
+
+#[test]
 fn upload_reads_visible_sheets_including_empty_sheets_and_preserves_positions() {
     let dir = Workspace::new();
     let path = dir.0.join("workbook.xlsx");

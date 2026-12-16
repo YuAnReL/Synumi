@@ -359,16 +359,17 @@ pub(super) async fn input_form_action(
             Ok(info)
         }
         FormAction::File { modality, replace } => {
-            let multiple = {
+            let kinds = {
                 let mut active = host.form.0.lock().unwrap();
                 let session = check(&host, &mut active, id)?;
                 let kinds = session.file_modalities(modality);
                 if kinds.is_empty() {
                     return Err("workflowInputFormInvalid");
                 }
-                replace.is_none() && kinds.contains(&Modality::Document)
+                kinds
             };
-            let paths = acquisition::choose_files_for(&window, multiple).await?;
+            let multiple = replace.is_none() && kinds.contains(&Modality::Document);
+            let paths = acquisition::choose_files_for(&window, multiple, workspace::extensions(&kinds)).await?;
             if paths.is_empty() {
                 return Ok(Value::Null);
             }
