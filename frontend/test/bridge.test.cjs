@@ -1676,7 +1676,7 @@ test("the input form accepts unnamed pasted media and requires data even when ev
 });
 
 
-test("a native file drop consumes only its token, keeps duplicates and blocks ambiguous submissions", async () => {
+test("a native drop preserves separate documents and their warnings alongside an image", async () => {
   const { actions, byId, settle, window } = await inputFormFixture([
     { modality: "document", label: "Report", methods: ["file"], required: true },
     { modality: "image", label: "Chart", methods: ["file"], required: false },
@@ -1692,11 +1692,13 @@ test("a native file drop consumes only its token, keeps duplicates and blocks am
   assert.deepEqual(actions, [{ kind: "drop", token: "native-token" }]);
   assert.equal(byId("files").children.length, 3);
   assert.equal(byId("files").children[0].children[1].textContent, "<report>.docx");
-  assert.match(byId("form-warnings").textContent, /XLSX/);
-  assert.match(byId("form-requirements").textContent, /one attachment/);
+  assert.match(byId("form-warnings").textContent, /budget.xlsx.*XLSX/);
+  assert.equal(byId("form-requirements").textContent, "");
+  assert.equal(byId("form-submit").disabled, false);
   const submit = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
   submit();
-  assert.equal(actions.length, 1);
+  await settle();
+  assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
   byId("files").children[1].children.at(-1).dispatchEvent(new Event("click"));
   await settle();
   assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document", id: "second" });
@@ -1706,6 +1708,37 @@ test("a native file drop consumes only its token, keeps duplicates and blocks am
   submit();
   await settle();
   assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
+});
+
+test("multiple documents from the picker coexist with one audio and one visual input", async () => {
+  for (const [first, second] of [["audio", "audio"], ["video", "video"], ["image", "video"]]) {
+    const fields = ["audio", "video", "image", "document"].map(modality => ({
+      modality, label: modality, methods: ["file"], required: modality === "document",
+    }));
+    const { actions, byId, settle } = await inputFormFixture(fields, {}, action =>
+      action.kind === "file" ? { items: [
+        { id: "doc1", modality: "document", name: "one.pdf" },
+        { id: "doc2", modality: "document", name: "two.docx" },
+        { id: "a", modality: first, name: "first" },
+        { id: "b", modality: second, name: "second" },
+      ] } : null);
+    byId("choose").dispatchEvent(new Event("click"));
+    await settle();
+    assert.deepEqual(actions, [{ kind: "file" }]);
+    assert.equal(byId("files").children.length, 4);
+    assert.match(byId("form-requirements").textContent, /one attachment/);
+    const submit = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+    submit();
+    assert.equal(actions.length, 1);
+    byId("files").children[3].children.at(-1).dispatchEvent(new Event("click"));
+    await settle();
+    assert.deepEqual(actions.at(-1), { kind: "remove", modality: second, id: "b" });
+    assert.equal(byId("files").children.length, 3);
+    assert.equal(byId("form-submit").disabled, false);
+    submit();
+    await settle();
+    assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
+  }
 });
 
 test("failed drops keep the text and prior attachments and release the busy state", async () => {

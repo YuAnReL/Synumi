@@ -1,6 +1,7 @@
 //! Native input-window geometry and attachment staging. Paths never come from the renderer.
 use super::{
-    authorize_method, check, document_upload, stage, Activity, Attachment, Host, STALE, WIDTH,
+    authorize_method, check, document_upload, stage, Activity, Attachment, Host, Session, STALE,
+    WIDTH,
 };
 use serde_json::{json, Value};
 use std::{
@@ -16,6 +17,19 @@ pub(super) const MAX_HEIGHT: f64 = 520.0;
 const CAPACITY: usize = 8;
 const LIMIT: &str = "workflowFormCapacity";
 const INVALID: &str = "workflowInputFormInvalid";
+
+impl Session {
+    pub(super) fn file_modalities(&self, requested: Option<Modality>) -> Vec<Modality> {
+        self.fields
+            .iter()
+            .filter(|field| {
+                field.methods.contains(&FormMethod::File)
+                    && requested.is_none_or(|kind| field.modality == kind)
+            })
+            .map(|field| field.modality)
+            .collect()
+    }
+}
 
 pub(super) struct PendingDrop {
     token: String,
@@ -53,10 +67,7 @@ pub(super) fn drag(window: &WebviewWindow, id: u64, event: &DragDropEvent) {
             session.pending = None;
             if !session.busy
                 && !host.recorder.active(window.label())
-                && session
-                    .fields
-                    .iter()
-                    .any(|f| f.methods.contains(&FormMethod::File))
+                && !session.file_modalities(None).is_empty()
             {
                 session.pending = Some(PendingDrop {
                     token: token.clone(),
@@ -86,12 +97,6 @@ pub(super) async fn consume_drop(
         if session.busy || host.recorder.active(window.label()) {
             return Err("workflowFormBusy");
         }
-        if paths.is_empty() {
-            return Err(INVALID);
-        }
-        if paths.len() + session.attachments.len() > CAPACITY {
-            return Err(LIMIT);
-        }
         session.busy = true;
         paths
     };
@@ -99,13 +104,35 @@ pub(super) async fn consume_drop(
         app: window.app_handle().clone(),
         id,
     };
+    add_files(&activity, paths, None, None).await
+}
+
+pub(super) async fn add_files(
+    activity: &Activity,
+    paths: Vec<PathBuf>,
+    requested: Option<Modality>,
+    replace: Option<&str>,
+) -> Result<Value, &'static str> {
+    if paths.is_empty() || (replace.is_some() && paths.len() != 1) {
+        return Err(INVALID);
+    }
+    let allowed = {
+        let host = activity.app.state::<Host>();
+        let mut active = host.form.0.lock().unwrap();
+        let session = check(&host, &mut active, activity.id)?;
+        if replace.is_none() && paths.len() + session.attachments.len() > CAPACITY {
+            return Err(LIMIT);
+        }
+        session.file_modalities(requested)
+    };
     // Commit the entire batch together. An invalid last file must not mutate
     // an earlier selection or leave invisible attachments behind.
     let mut batch = Vec::new();
     for path in paths {
-        batch.push(prepare(&activity, path, None).await?);
+        let kind = route(&path, &allowed)?;
+        batch.push(prepare(activity, path, kind).await?);
     }
-    install(&activity, batch, None)
+    install(activity, batch, replace)
 }
 
 fn route(path: &Path, allowed: &[Modality]) -> Result<Modality, &'static str> {
@@ -133,26 +160,11 @@ fn route(path: &Path, allowed: &[Modality]) -> Result<Modality, &'static str> {
     }
 }
 
-pub(super) async fn prepare(
+async fn prepare(
     activity: &Activity,
     path: PathBuf,
-    requested: Option<Modality>,
+    kind: Modality,
 ) -> Result<Arc<Attachment>, &'static str> {
-    let kind = match requested {
-        Some(kind) => kind,
-        None => {
-            let host = activity.app.state::<Host>();
-            let mut active = host.form.0.lock().unwrap();
-            let session = check(&host, &mut active, activity.id)?;
-            let allowed = session
-                .fields
-                .iter()
-                .filter(|f| f.methods.contains(&FormMethod::File))
-                .map(|field| field.modality)
-                .collect::<Vec<_>>();
-            route(&path, &allowed)?
-        }
-    };
     authorize_method(activity, kind, FormMethod::File)?;
     let name = path
         .file_name()
@@ -218,7 +230,7 @@ pub(super) fn install(
 pub(super) fn check_slots(kinds: impl Iterator<Item = Modality>) -> Result<(), &'static str> {
     let mut seen = HashSet::new();
     for kind in kinds {
-        if !seen.insert(kind.field()) {
+        if kind != Modality::Document && !seen.insert(kind.field()) {
             return Err("workflowFormConflict");
         }
     }
@@ -284,7 +296,10 @@ mod tests {
         assert!(route(Path::new("x.pdf"), &[Image, Audio]).is_err());
         assert!(route(Path::new("x.png"), &[]).is_err());
         assert!(check_slots([Document, Audio, Image].into_iter()).is_ok());
-        assert!(check_slots([Document, Document].into_iter()).is_err());
+        assert!(check_slots([Document, Audio, Document, Video].into_iter()).is_ok());
+        assert!(check_slots([Document, Audio, Audio].into_iter()).is_err());
+        assert!(check_slots([Video, Document, Video].into_iter()).is_err());
+        assert!(check_slots([File, File].into_iter()).is_err());
         assert!(check_slots([Image, Video].into_iter()).is_err());
     }
 }

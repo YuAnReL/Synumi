@@ -195,6 +195,7 @@ textarea::placeholder { color: var(--muted); opacity: .85; }
 .form-field legend { color: var(--ink); font-weight: 600; padding: 7px 0 0; }
 .form-field p { margin: 3px 0; }
 .form-field p:empty { display: none; }
+.form-attachment { white-space: pre-line; }
 .form-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .form-actions button { background: var(--quiet); padding: 4px 8px; }
 .form-actions button:hover:enabled { color: var(--focus); }

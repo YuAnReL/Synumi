@@ -713,14 +713,16 @@ impl InputEntries {
 
 pub(super) async fn choose_file(app: &AppHandle) -> Result<Value, &'static str> {
     let window = app.get_webview_window(settings::WINDOW).ok_or("workflowInputFilePicker")?;
-    Ok(json!(choose_file_for(&window).await?))
+    Ok(json!(choose_files_for(&window, false).await?.into_iter().next()))
 }
 
-pub(crate) async fn choose_file_for(window: &tauri::WebviewWindow) -> Result<Option<String>, &'static str> {
+pub(crate) async fn choose_files_for(
+    window: &tauri::WebviewWindow, multiple: bool,
+) -> Result<Vec<PathBuf>, &'static str> {
     let parent = desktop::review_focus(window).ok_or("workflowInputFilePicker")?;
     let (send, receive) = tokio::sync::oneshot::channel();
     window.run_on_main_thread(move || {
-        let _ = send.send(native_file_dialog(parent));
+        let _ = send.send(native_file_dialog(parent, multiple));
     })
     .map_err(|_| "workflowInputFilePicker")?;
     receive
@@ -730,39 +732,74 @@ pub(crate) async fn choose_file_for(window: &tauri::WebviewWindow) -> Result<Opt
 }
 
 #[cfg(target_os = "macos")]
-fn native_file_dialog(_: isize) -> Result<Option<String>, ()> {
-    crate::platform_input::system::choose_input_file()
+fn native_file_dialog(_: isize, multiple: bool) -> Result<Vec<PathBuf>, ()> {
+    crate::platform_input::system::choose_input_files(multiple)
 }
 
 #[cfg(windows)]
-fn native_file_dialog(parent: isize) -> Result<Option<String>, ()> {
+fn native_file_dialog(parent: isize, multiple: bool) -> Result<Vec<PathBuf>, ()> {
     use windows_sys::Win32::UI::Controls::Dialogs::{
-        CommDlgExtendedError, GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
-        OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        CommDlgExtendedError, GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER,
+        OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
-    let mut path = vec![0u16; 4096];
+    let mut path = vec![0u16; 32768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: parent as _,
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
-        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+            | if multiple { OFN_EXPLORER | OFN_ALLOWMULTISELECT } else { 0 },
         ..Default::default()
     };
     if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
         return if unsafe { CommDlgExtendedError() } == 0 {
-            Ok(None)
+            Ok(Vec::new())
         } else {
             Err(())
         };
     }
-    let end = path.iter().position(|unit| *unit == 0).ok_or(())?;
-    String::from_utf16(&path[..end]).map(Some).map_err(|_| ())
+    selected_paths(&path, multiple)
+}
+
+#[cfg(windows)]
+fn selected_paths(buffer: &[u16], multiple: bool) -> Result<Vec<PathBuf>, ()> {
+    // Explorer returns either one full path or a directory followed by basenames.
+    let mut parts = buffer.split(|&unit| unit == 0);
+    let first = PathBuf::from(String::from_utf16(parts.next().ok_or(())?).map_err(|_| ())?);
+    if !first.is_absolute() {
+        return Err(());
+    }
+    let mut paths = Vec::new();
+    if multiple {
+        for part in parts.take_while(|part| !part.is_empty()) {
+            let name = String::from_utf16(part).map_err(|_| ())?;
+            if Path::new(&name).file_name() != Some(name.as_ref()) {
+                return Err(());
+            }
+            paths.push(first.join(name));
+        }
+    }
+    if paths.is_empty() {
+        paths.push(first);
+    }
+    Ok(paths)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn picker_preserves_selection_order_and_rejects_non_basename_entries() {
+        let read = |s: &str| selected_paths(&s.encode_utf16().collect::<Vec<_>>(), true);
+        assert_eq!(read("D:\\Test Files\\a.txt\0\0").unwrap(), [PathBuf::from(r"D:\Test Files\a.txt")]);
+        assert_eq!(read("D:\\Test Files\0二.docx\0one file.xlsx\0\0").unwrap(), [
+            PathBuf::from(r"D:\Test Files\二.docx"), PathBuf::from(r"D:\Test Files\one file.xlsx")
+        ]);
+        assert!(read("D:\\Test\0..\\other.txt\0\0").is_err());
+    }
 
     #[test]
     fn shortcut_diagnostics_keep_the_latest_revision_in_memory() {

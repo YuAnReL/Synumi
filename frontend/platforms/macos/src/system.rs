@@ -65,7 +65,7 @@ extern "C" {
     fn wr_pasteboard_read(version: isize, limit: usize, text: *mut Bytes) -> i32;
     fn wr_pasteboard_read_image(version: isize, limit: usize, image: *mut Bytes) -> i32;
     fn wr_pasteboard_write(bytes: *const u8, length: usize) -> isize;
-    fn wr_choose_input_file(path: *mut Bytes) -> i32;
+    fn wr_choose_input_files(multiple: bool, paths: *mut Bytes) -> i32;
     fn wr_startup(request: i32) -> i32;
     fn wr_open_login_items();
     fn wr_secret_read(account: *const std::ffi::c_char, limit: usize, value: *mut Bytes) -> i32;
@@ -166,11 +166,15 @@ pub fn pasteboard_write(text: &str) -> Option<isize> {
     (version >= 0).then_some(version)
 }
 
-pub fn choose_input_file() -> Result<Option<String>, ()> {
-    let mut path = Bytes::default();
-    match unsafe { wr_choose_input_file(&mut path) } {
-        0 => String::from_utf8(path.to_vec()).map(Some).map_err(|_| ()),
-        1 => Ok(None),
+pub fn choose_input_files(multiple: bool) -> Result<Vec<std::path::PathBuf>, ()> {
+    let mut paths = Bytes::default();
+    match unsafe { wr_choose_input_files(multiple, &mut paths) } {
+        0 => Ok(String::from_utf8(paths.to_vec())
+            .map_err(|_| ())?
+            .split_terminator('\0')
+            .map(std::path::PathBuf::from)
+            .collect()),
+        1 => Ok(Vec::new()),
         _ => Err(()),
     }
 }

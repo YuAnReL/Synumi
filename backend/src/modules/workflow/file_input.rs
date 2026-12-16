@@ -99,16 +99,29 @@ impl Data {
 /// A workflow document contains no path, original bytes or file capability.
 /// Only the summary survives serialization to reports and traces. A summary
 /// read back from disk cannot satisfy the Input contract.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(transparent)]
+pub struct Document(DocumentParts);
+
+// One selection keeps the original v8 object shape. Multiple selections are
+// ordered, never nested, and cross the Input boundary as a single capability.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+enum DocumentParts {
+    One(DocumentPart),
+    Many(Vec<DocumentPart>),
+}
+
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Document {
+struct DocumentPart {
     format: String,
     status: String,
     #[serde(skip)]
     content: Option<Arc<super::ParsedDocument>>,
 }
 
-impl std::fmt::Debug for Document {
+impl std::fmt::Debug for DocumentPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Document")
             .field("format", &self.format)
@@ -118,25 +131,73 @@ impl std::fmt::Debug for Document {
 }
 
 impl Document {
+    /// Combine independently parsed selections without reading the originals again.
+    pub fn combine(documents: Vec<Self>) -> Option<Self> {
+        let mut parts = Vec::with_capacity(documents.len());
+        for document in documents {
+            let DocumentParts::One(part) = document.0 else {
+                return None;
+            };
+            part.content.as_ref()?;
+            parts.push(part);
+        }
+        match parts.len() {
+            0 => None,
+            1 => Some(Self(DocumentParts::One(parts.pop()?))),
+            _ => Some(Self(DocumentParts::Many(parts))),
+        }
+    }
+
+    /// Single-file previews must never silently show just the first document.
     pub fn parsed(&self) -> Option<&super::ParsedDocument> {
-        self.content.as_deref()
+        match &self.0 {
+            DocumentParts::One(part) => part.content.as_deref(),
+            DocumentParts::Many(_) => None,
+        }
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        match &self.0 {
+            DocumentParts::One(part) => part.content.is_some(),
+            DocumentParts::Many(parts) => {
+                parts.len() >= 2 && parts.iter().all(|p| p.content.is_some())
+            }
+        }
+    }
+
+    pub(super) fn input_value(&self) -> Option<serde_json::Value> {
+        match &self.0 {
+            DocumentParts::One(part) => Some(serde_json::json!(part.content.as_deref()?)),
+            DocumentParts::Many(parts) if parts.len() >= 2 => parts
+                .iter()
+                .map(|part| Some(serde_json::json!(part.content.as_deref()?)))
+                .collect::<Option<Vec<_>>>()
+                .map(serde_json::Value::Array),
+            _ => None,
+        }
     }
 
     pub(super) fn summary(&self) -> Self {
-        Self {
-            content: None,
-            ..self.clone()
+        let mut summary = self.clone();
+        match &mut summary.0 {
+            DocumentParts::One(part) => part.content = None,
+            DocumentParts::Many(parts) => {
+                for part in parts {
+                    part.content = None;
+                }
+            }
         }
+        summary
     }
 }
 
 impl From<super::ParsedDocument> for Document {
     fn from(doc: super::ParsedDocument) -> Self {
-        Self {
+        Self(DocumentParts::One(DocumentPart {
             format: doc.format.into(),
             status: doc.status.into(),
             content: Some(Arc::new(doc)),
-        }
+        }))
     }
 }
 

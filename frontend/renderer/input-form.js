@@ -14,7 +14,8 @@
   const action = (kind, args = {}) => core.invoke("input_form_action", { action: { kind, ...args } });
   const local = label => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
   const modeName = mode => text("workflow" + mode[0].toUpperCase() + mode.slice(1));
-  const slot = mode => ["image", "video"].includes(mode) ? "vision" : mode;
+  const slot = item => item.modality === "document" ? item.id
+    : ["image", "video"].includes(item.modality) ? "vision" : item.modality;
 
   function element(tag, value) {
     const node = document.createElement(tag);
@@ -88,7 +89,7 @@
     const present = new Set([...attachments.values()].map(item => item.modality));
     if (typed?.value.trim()) present.add("text");
     const missing = inputFields.filter(field => field.required && !present.has(field.modality));
-    const conflict = new Set([...attachments.values()].map(item => slot(item.modality))).size < attachments.size;
+    const conflict = new Set([...attachments.values()].map(slot)).size < attachments.size;
     submit.disabled = busy || conflict || missing.length > 0 || !present.size;
     const message = conflict ? text("workflowFormConflict") : missing.length
       ? text("workflowLauncherMissing").replace("{modalities}", missing.map(field => local(field.label)).join(", "))
@@ -210,7 +211,7 @@
       tile.title = local(details.get(modality).field.label) + " · " + summary;
       const caption = element("span", label);
       caption.className = "filename";
-      const warning = ["partial", "unavailable"].includes(data.document?.status) ? parsed : "";
+      const warning = ["partial", "unavailable"].includes(data.document?.status) ? label + " · " + parsed : "";
       const item = { id, modality, tile, summary, warning };
       const remove = item.remove = button("workflowFormRemove", () => void removeFile(item));
       remove.className = "remove";
@@ -229,11 +230,11 @@
   function syncFiles() {
     const items = [...attachments.values()];
     for (const item of items) {
-      item.tile.classList.toggle("conflict", items.some(other => other !== item && slot(other.modality) === slot(item.modality)));
+      item.tile.classList.toggle("conflict", items.some(other => other !== item && slot(other) === slot(item)));
     }
     for (const [mode, detail] of details) {
       const attached = items.filter(item => item.modality === mode);
-      detail.label.textContent = attached.map(item => item.summary).join(" · ");
+      detail.label.textContent = attached.map(item => item.summary).join("\n");
       detail.remove.hidden = attached.length !== 1;
       if (detail.choose) detail.choose.textContent = text(attached.length === 1 ? "workflowFileReplace" : "workflowInputChooseFile");
     }
@@ -304,7 +305,7 @@
       group.append(element("legend", local(field.label) + " · " + text(field.required ? "workflowFormRequired" : "workflowFormOptional")));
       if (field.hint) group.append(element("p", local(field.hint)));
       if (field.modality === "document" || field.modality === "file") {
-        group.append(element("p", text(field.modality === "document" ? "workflowDocumentNotice" : "workflowFileNotice")));
+        group.append(element("p", text(field.modality === "document" ? "workflowFormDocuments" : "workflowFileNotice")));
       }
       if (field.modality === "text") addText(field);
       else addMedia(field, group);

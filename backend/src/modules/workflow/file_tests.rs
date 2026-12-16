@@ -143,6 +143,98 @@ async fn document_input_keeps_the_complete_parsed_source_and_question_separate()
 }
 
 #[tokio::test]
+async fn form_documents_are_ordered_immutable_and_preserve_the_question_and_source() {
+    let dir = Workspace::new();
+    let path = dir.0.join("private.txt");
+    let word = dir.0.join("private.docx");
+    fs::write(&path, "private-first").unwrap();
+    fs::write(
+        &word,
+        office(&[(
+            "word/document.xml",
+            r#"<w:document xmlns:w="urn:test">
+        <w:body><w:p><w:r><w:drawing/><w:t>private-second</w:t></w:r></w:p></w:body>
+    </w:document>"#,
+        )]),
+    )
+    .unwrap();
+    let parts = [&path, &word]
+        .into_iter()
+        .map(|file| Document::from(read_document_upload(file).unwrap().document))
+        .collect();
+    fs::write(&path, "changed").unwrap();
+    let mut submitted = Data::text("Compare".into());
+    submitted.document = Some(Document::combine(parts).unwrap());
+    assert!(submitted.validate());
+    assert!(Document::combine(vec![]).is_none());
+    let mut workflow = document_graph();
+    let script = r#"async function run(input) {
+        const read = await input.read("orders", "document");
+        const {document} = read.data;
+        if (read.source !== "$form" || !Array.isArray(document) || document.length !== 2 ||
+            !Object.isFrozen(document) || !Object.isFrozen(document[1].blocks[0]) ||
+            document[0].blocks[0].text !== "private-first" ||
+            document[1].blocks[0].text !== "private-second" ||
+            document[0].format !== "text" || document[0].status !== "complete" || document[0].warnings.length ||
+            document[1].format !== "docx" || document[1].status !== "partial" ||
+            document[1].warnings[0].code !== "image" || !Object.isFrozen(document[1].warnings[0]) ||
+            document.some(d => "path" in d || "name" in d)) throw Error();
+        const note = await input.read("$form", "text");
+        return {status:"ready",data:{...note.data, document}};
+    }"#;
+    workflow
+        .scripts
+        .insert("scripts/read.js".into(), script.into());
+    let outcome = submit_form_input(&workflow, &dir.0, submitted.clone()).await;
+    let InputOutcome::Ready {
+        data,
+        original_source: None,
+    } = outcome
+    else {
+        panic!("{:?}", outcome.diagnostic());
+    };
+    assert_eq!(data, submitted);
+    let summary = json!(data);
+    assert_eq!(
+        summary["document"],
+        json!([
+            {"format":"text","status":"complete"}, {"format":"docx","status":"partial"}
+        ])
+    );
+    assert!(!serde_json::from_value::<Data>(summary).unwrap().validate());
+    let history = Workspace::new();
+    let trace = RunTrace::start(&dir.0, &history.0, &workflow, &data).unwrap();
+    let run = execute_recorded(&workflow, data, &dir.0, None, false, None, Some(&trace)).await;
+    assert_eq!(run.report.error, None);
+    assert!(!json!(run.report).to_string().contains("private-"));
+    assert!(!fs::read_to_string(history.0.join("input.json"))
+        .unwrap()
+        .contains("private-"));
+    assert!(trace_sample(&history.0).is_err());
+    for expr in [
+        "document[0]",
+        "[...document]",
+        "document.slice().reverse()",
+        "document, toJSON(){return {document:[document[1], document[0]]}}",
+    ] {
+        workflow.scripts.insert(
+            "scripts/read.js".into(),
+            script.replace(
+                "...note.data, document",
+                &format!("...note.data, document:{expr}"),
+            ),
+        );
+        assert!(
+            matches!(
+                submit_form_input(&workflow, &dir.0, submitted.clone()).await,
+                InputOutcome::Error(InputFault::InvalidResult)
+            ),
+            "{expr}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn document_input_rejects_raw_reads_forgery_and_invalid_bindings() {
     let dir = Workspace::new();
     let path = dir.0.join("source.txt");

@@ -8,7 +8,7 @@ use crate::workflows::document_upload;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{atomic::Ordering, Arc, Mutex},
     time::Duration,
 };
@@ -359,18 +359,20 @@ pub(super) async fn input_form_action(
             Ok(info)
         }
         FormAction::File { modality, replace } => {
-            if let Some(kind) = modality {
-                authorize_method(&activity, kind, FormMethod::File)?;
-            } else if !check(&host, &mut host.form.0.lock().unwrap(), id)?
-                .fields.iter().any(|field| field.methods.contains(&FormMethod::File))
-            {
-                return Err("workflowInputFormInvalid");
-            }
-            let Some(path) = acquisition::choose_file_for(&window).await? else {
-                return Ok(Value::Null);
+            let multiple = {
+                let mut active = host.form.0.lock().unwrap();
+                let session = check(&host, &mut active, id)?;
+                let kinds = session.file_modalities(modality);
+                if kinds.is_empty() {
+                    return Err("workflowInputFormInvalid");
+                }
+                replace.is_none() && kinds.contains(&Modality::Document)
             };
-            let file = workspace::prepare(&activity, PathBuf::from(path), modality).await?;
-            workspace::install(&activity, vec![file], replace.as_deref())
+            let paths = acquisition::choose_files_for(&window, multiple).await?;
+            if paths.is_empty() {
+                return Ok(Value::Null);
+            }
+            workspace::add_files(&activity, paths, modality, replace.as_deref()).await
         }
         FormAction::PasteImage => {
             authorize_method(&activity, Modality::Image, FormMethod::Paste)?;
@@ -522,13 +524,22 @@ async fn submit(
             text,
             ..Data::default()
         };
+        let mut documents = Vec::new();
         for attachment in attachments {
             let copied = acquisition::copy_collected_data(
                 &attachment.data,
                 attachment.workspace.path(),
                 staged.path(),
             )?;
-            data.assign(attachment.modality.field(), &copied);
+            if attachment.modality == Modality::Document {
+                documents.push(copied.document.ok_or(workflow::InputFault::InvalidResult)?);
+            } else {
+                data.assign(attachment.modality.field(), &copied);
+            }
+        }
+        if !documents.is_empty() {
+            data.document = Some(workflow::Document::combine(documents)
+                .ok_or(workflow::InputFault::InvalidResult)?);
         }
         Ok::<Data, workflow::InputFault>(data)
     })

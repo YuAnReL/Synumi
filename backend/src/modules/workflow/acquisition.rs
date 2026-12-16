@@ -216,7 +216,7 @@ fn validate_selected_input(
 pub fn input_data_modalities(workspace: &Path, data: &Data) -> Result<Vec<Modality>, InputFault> {
     let mut present = Vec::new();
     if let Some(doc) = &data.document {
-        if doc.parsed().is_none() { return Err(InputFault::InvalidResult); }
+        if !doc.valid() { return Err(InputFault::InvalidResult); }
         present.push(Modality::Document);
     }
     if let Some(file) = &data.file {
@@ -512,7 +512,7 @@ where
             let mut value: Value = serde_json::from_str(&encoded).map_err(|_| InputFault::InvalidResult)?;
             let body = value.get_mut("data").and_then(Value::as_object_mut)
                 .and_then(|data| data.remove("document")).ok_or(InputFault::InvalidResult)?;
-            if body != json!(original.parsed().ok_or(InputFault::InvalidResult)?) {
+            if body != original.input_value().ok_or(InputFault::InvalidResult)? {
                 return Err(InputFault::InvalidResult);
             }
             let mut result = serde_json::from_value(value).map_err(|_| InputFault::InvalidResult)?;
@@ -599,10 +599,13 @@ where
                 let value = match result {
                     Ok(InputRead::Found(data)) => {
                         let mut value = data.script_value();
-                        if let Some(parsed) = data.document.as_ref().and_then(super::Document::parsed) {
-                            value["document"] = json!(parsed);
+                        if let Some(doc) = &data.document {
+                            value["document"] = doc.input_value().ok_or_else(||
+                                rquickjs::Error::new_from_js("document", "parsed input"))?;
                         }
-                        json!({"status":"ok","data":value,"source":source})
+                        let mut reply = json!({"status":"ok","source":source});
+                        reply["data"] = value;
+                        reply
                     }
                     Ok(InputRead::Unavailable(code)) => {
                         json!({"status":"unavailable","code":code,"reason":code.reason()})

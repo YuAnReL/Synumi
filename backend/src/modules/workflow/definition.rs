@@ -81,7 +81,7 @@ impl Data {
 
     pub fn validate(&self) -> bool {
         self.file.as_ref().is_none_or(super::FileSnapshot::valid)
-            && self.document.as_ref().is_none_or(|doc| doc.parsed().is_some() && self.file.is_none())
+            && self.document.as_ref().is_none_or(|doc| doc.valid() && self.file.is_none())
             && self.text.as_ref().is_none_or(|value| value.len() <= MAX_TEXT && !value.contains('\0'))
             && [&self.audio, &self.vision]
                 .into_iter()

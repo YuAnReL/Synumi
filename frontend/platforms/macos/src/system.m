@@ -178,14 +178,25 @@ intptr_t wr_pasteboard_write(const uint8_t *bytes, size_t length) {
     return result;
 }
 
-int wr_choose_input_file(WRBytes *path) {
+int wr_choose_input_files(bool multiple, WRBytes *paths) {
     __block int result = 1;
     onMain(^{ @autoreleasepool {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseDirectories = NO;
-        panel.allowsMultipleSelection = NO;
+        panel.allowsMultipleSelection = multiple;
         if ([panel runModal] == NSModalResponseOK) {
-            result = wr_bytes([panel.URL.path dataUsingEncoding:NSUTF8StringEncoding], 4096, path) ? 0 : 2;
+            NSMutableData *selected = [NSMutableData data];
+            for (NSURL *url in panel.URLs) {
+                NSData *path = [url.path dataUsingEncoding:NSUTF8StringEncoding];
+                if (!url.isFileURL || !path.length || path.length > 4096 ||
+                    selected.length + path.length + 1 > 65536) {
+                    result = 2;
+                    return;
+                }
+                [selected appendData:path];
+                [selected appendBytes:"" length:1];
+            }
+            result = wr_bytes(selected, 65536, paths) ? 0 : 2;
         }
     }});
     return result;
