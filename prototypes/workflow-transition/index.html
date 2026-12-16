@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synumi · 工作流演示</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="samples.js"></script>
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="ink" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#00b6f0"/><stop offset=".52" stop-color="#5356ef"/><stop offset="1" stop-color="#ac47f4"/></linearGradient>
+      <linearGradient id="doc" x2=".6" y2="1"><stop stop-color="#7acfff"/><stop offset=".48" stop-color="#177ff6"/><stop offset="1" stop-color="#1245cf"/></linearGradient>
+      <linearGradient id="book" x2=".6" y2="1"><stop stop-color="#66e5a5"/><stop offset=".53" stop-color="#13b36c"/><stop offset="1" stop-color="#047344"/></linearGradient>
+      <linearGradient id="wordFace" x2="1" y2="1"><stop stop-color="#247bfa"/><stop offset="1" stop-color="#1135a6"/></linearGradient>
+      <linearGradient id="excelFace" x2="1" y2="1"><stop stop-color="#1baf61"/><stop offset="1" stop-color="#006536"/></linearGradient>
+      <symbol id="kite" viewBox="0 0 32 32"><path d="M5 8.5 19 3l8 9-16 12ZM19 3l-8 21M5 8.5Q17 7 27 12M11 24c3 5-6-1-8 5" stroke="url(#ink)" stroke-width="2.1"/></symbol>
+      <symbol id="word" viewBox="0 0 60 60">
+        <path d="M19 3h23l13 13v36q0 5-5 5H19q-5 0-5-5V8q0-5 5-5" fill="url(#doc)"/>
+        <path d="M42 3v10q0 4 4 4h9" fill="#d5f4ff"/><path d="M14 23h41v10H14zM14 43h41v9q0 5-5 5H19q-5 0-5-5Z" fill="#082cc2" opacity=".24"/>
+        <rect x="4" y="21" width="31" height="31" rx="4" fill="#17336b" opacity=".22"/>
+        <rect x="3" y="19" width="31" height="31" rx="4" fill="url(#wordFace)"/>
+        <path d="M8 26h4l3 12 2.5-12h3L23 38l2.5-12h4L25 43h-4l-2.5-11-2.4 11h-4Z" fill="white"/>
+      </symbol>
+      <symbol id="excel" viewBox="0 0 60 60">
+        <path d="M19 3h23l13 13v36q0 5-5 5H19q-5 0-5-5V8q0-5 5-5" fill="url(#book)"/>
+        <path d="M42 3v10q0 4 4 4h9" fill="#dcffeb"/><path d="M14 23h41v10H14zM14 43h41v9q0 5-5 5H19q-5 0-5-5Z" fill="#004e32" opacity=".24"/>
+        <path d="M34 23h21v10H34zM34 43h21v9q0 5-5 5H34Z" fill="#004329" opacity=".22"/>
+        <rect x="4" y="21" width="31" height="31" rx="4" fill="#123d32" opacity=".22"/>
+        <rect x="3" y="19" width="31" height="31" rx="4" fill="url(#excelFace)"/>
+        <path d="M10 26h5l4 6 3.4-6h5l-6 8.4 6 8.6h-5l-4-6-3.5 6H10l6-8.6Z" fill="white"/>
+      </symbol>
+      <symbol id="file" viewBox="0 0 60 60">
+        <path d="M15 3h21l13 13v36q0 5-5 5H15q-5 0-5-5V8q0-5 5-5Z" fill="#fff" stroke="#bbc5db"/>
+        <path d="M36 3v11q0 3 3 3h10" fill="#dce4f6"/><path d="M18 25h23m-23 7h23m-23 7h17" stroke="#7d8ca7" stroke-width="3" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="mic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4"/></symbol>
+      <symbol id="capture" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+      <symbol id="saveIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></symbol>
+      <symbol id="copy" viewBox="0 0 24 24"><rect x="4" y="6" width="13" height="16" rx="2.5"/><path d="M8 6V4a2 2 0 0 1 2-2h6l5 5v9a2 2 0 0 1-2 2h-2"/></symbol>
+      <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="repeat" viewBox="0 0 24 24"><path d="M3 5v6h6M3.3 11a8.6 8.6 0 1 1 2.4 7"/></symbol>
+      <symbol id="pencil" viewBox="0 0 24 24"><path d="m4 15 12-12q1-1 2 0l3 3q1 1 0 2L9 20l-6 1Zm10-10 5 5"/></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    </defs>
+  </svg>
+
+  <header>
+    <div class="brand"><svg class="icon"><use href="#kite"/></svg>Synumi<span>工作流演示</span></div>
+    <div class="settings">
+      <button id="slow" aria-pressed="false" title="以半速播放过渡"><svg class="icon"><use href="#clock"/></svg>慢放</button>
+      <button id="reset" title="还原示例"><svg class="icon"><use href="#repeat"/></svg>重置</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="workspace" aria-label="会议整理" data-phase="input">
+      <div id="origin" class="fold" inert>
+        <div>
+          <button id="recall" aria-controls="source" aria-expanded="false">
+            <svg class="icon"><use href="#down"/></svg><strong id="originTitle">原始输入</strong>
+            <span id="minis"></span><span id="summary"></span><span id="restore">查看</span>
+          </button>
+        </div>
+      </div>
+      <div id="source" class="fold open">
+        <div>
+          <div class="grid shelf" id="shelf">
+            <input id="picker" type="file" hidden multiple>
+            <div id="files" class="files"></div>
+            <button id="add" title="添加文件" aria-label="添加文件"><svg class="icon"><use href="#plus"/></svg><span>拖入文件，或点击选择</span></button>
+            <div id="drop">松开即可添加文件</div>
+          </div>
+          <div class="rim composer">
+            <div class="entry">
+              <textarea id="draft" rows="2" aria-label="输入文本" placeholder="输入或粘贴文本…">结合这些资料，帮我整理一份会议纪要和任务清单。</textarea>
+              <div class="tools">
+                <button id="shot" title="添加模拟截图"><svg class="icon"><use href="#capture"/></svg>截图</button>
+                <button id="record" aria-pressed="false" title="模拟录音"><svg class="icon"><use href="#mic"/></svg><span>录音</span></button>
+                <button id="revert" hidden>还原输入</button>
+              </div>
+            </div>
+            <button class="primary" id="run" title="运行工作流 (Ctrl / ⌘ + Enter)"><svg class="icon"><use href="#kite"/></svg><span>运行</span></button>
+          </div>
+        </div>
+      </div>
+      <div id="progress" class="fold" inert>
+        <div>
+          <div class="rim processing">
+            <div class="process">
+              <div><i class="pulse"></i><strong id="step" role="status"></strong><small id="count"></small></div>
+              <div class="track"><div id="bar"></div></div>
+            </div>
+            <button id="stop" class="primary"><i></i>停止</button>
+          </div>
+        </div>
+      </div>
+      <div id="result" class="fold" inert>
+        <div>
+          <article class="rim" aria-label="输出结果">
+            <div class="grid outputShelf">
+              <div class="files" id="exports"></div>
+              <button id="save"><svg class="icon"><use href="#saveIcon"/></svg>全部保存</button>
+            </div>
+            <div class="reading">
+              <div class="entry">
+                <div id="content" tabindex="0"></div>
+                <textarea id="editText" aria-label="编辑输出" hidden></textarea>
+                <div class="tools">
+                  <button id="edit"><svg class="icon"><use href="#pencil"/></svg><span>编辑</span></button>
+                  <button id="zoom"><svg class="icon"><use href="#expand"/></svg><span>展开</span></button>
+                  <button id="rerun"><svg class="icon"><use href="#repeat"/></svg>重新运行</button>
+                  <button id="back" aria-label="返回输入" title="返回输入"><svg class="icon"><use href="#close"/></svg></button>
+                </div>
+              </div>
+              <button class="primary" id="copyText"><svg class="icon"><use href="#copy"/></svg><span>复制文本</span></button>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div id="hint" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer>
+    <nav aria-label="预览状态">
+      <button data-view="input" aria-current="step"><b>1</b>输入</button><i></i>
+      <button data-view="running"><b>2</b>运行中</button><i></i>
+      <button data-view="output"><b>3</b>输出</button><i></i>
+      <button data-view="compare"><b>4</b>对照</button>
+    </nav>
+    <p>本地交互演示 · 使用示例结果，不读取或上传文件</p>
+  </footer>
+</body>
+</html>
