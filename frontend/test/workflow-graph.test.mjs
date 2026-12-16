@@ -3,6 +3,18 @@ import test from "node:test";
 import { buildGraph, positionInspector, runPath, topologyKey } from "../workflow-graph/model.mjs";
 import fixture from "./workflow-graph-fixture.cjs";
 
+test("document wires are visible across steps and alongside text", () => {
+  const { edges } = buildGraph({
+    nodes: ["source", "first", "second"].map(id => ({ id })),
+    routes: [{ from: "source", to: "first" }, { from: "first", to: "second" }],
+    wires: [{ from: "source", to: "first", field: "document" },
+      { from: "source", to: "first", field: "text" },
+      { from: "source", to: "second", field: "document" }],
+  });
+  assert.deepEqual(edges.find(e => e.target === "first").modalities, ["text", "document"]);
+  assert.equal(edges.find(e => !e.carriesExecution).targetHandle, "document");
+});
+
 test("the node inspector flips horizontally and stays within the canvas", () => {
   const canvas = { width: 650, height: 330 };
   const right = positionInspector({ left: 18, right: 200, top: 242, bottom: 305 }, canvas, 298);

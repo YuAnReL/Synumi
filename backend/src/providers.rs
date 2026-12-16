@@ -704,7 +704,7 @@ async fn read_event_stream(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         io::{BufRead, BufReader, ErrorKind, Read, Write},
@@ -737,7 +737,7 @@ mod tests {
             .await
     }
 
-    fn accept_mock_peer(listener: &TcpListener) -> TcpStream {
+    pub(crate) fn accept_mock_peer(listener: &TcpListener) -> TcpStream {
         let deadline = Instant::now() + Duration::from_secs(3);
         let stream = loop {
             match listener.accept() {
@@ -760,7 +760,7 @@ mod tests {
         stream
     }
 
-    fn mock_server(
+    pub(crate) fn mock_server(
         serve: impl FnOnce(TcpListener, TcpStream) + Send + 'static,
     ) -> (String, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -773,7 +773,7 @@ mod tests {
         (format!("http://{address}"), worker)
     }
 
-    fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+    pub(crate) fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
         let mut reader = BufReader::new(stream);
         let mut headers = String::new();
         loop {
@@ -796,10 +796,14 @@ mod tests {
         (headers, body)
     }
 
-    fn compatible_settings(base: &str, timeout: u64) -> Settings {
+    pub(crate) fn compatible_settings(base: &str, timeout: u64) -> Settings {
         Settings::parse(&json!({"provider":"openai_compatible", "model":"synthetic",
             "base_url":format!("{base}/v1"), "timeout_seconds":timeout}))
         .unwrap()
+    }
+
+    pub(crate) fn loopback_client() -> Client {
+        Client(Client::builder().no_proxy().build().unwrap())
     }
 
     fn response_item(text: &str) -> Value {

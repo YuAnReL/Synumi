@@ -269,7 +269,7 @@ pub(crate) fn for_model(
     requested: &[Modality],
     supported: &[Modality],
 ) -> Result<(Option<String>, Vec<MediaPart>), &'static str> {
-    if requested.iter().any(|kind| !supported.contains(kind)) {
+    if requested.iter().any(|kind| !supported.contains(&kind.model_capability())) {
         return Err("workflowModelModality");
     }
     let text = if requested.contains(&Modality::Text) {

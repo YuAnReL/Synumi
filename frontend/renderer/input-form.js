@@ -240,7 +240,8 @@
     }
     for (const [mode, detail] of details) {
       const attached = items.filter(item => item.modality === mode);
-      detail.label.textContent = attached.map(item => item.summary).join("\n");
+      detail.label.textContent = attached.map((item, index) =>
+        mode === "document" ? `#${index + 1} · ${item.summary}` : item.summary).join("\n");
       detail.remove.hidden = attached.length !== 1;
       if (detail.choose) detail.choose.textContent = text(attached.length === 1 ? "workflowFileReplace" : "workflowInputChooseFile");
     }
@@ -329,7 +330,8 @@
     }
     const has = mode => details.has(mode);
     const notices = [has("file") && text("workflowFormNetwork"), recorder && text("workflowFormAudio"),
-      state.uses_model && !!details.size && text("workflowFormModel")].filter(Boolean);
+      state.sends_documents ? text("workflowDocumentSend")
+        : state.uses_model && !!details.size && text("workflowFormModel")].filter(Boolean);
     if (notices.length) byId("form-feedback").append(element("div", notices.join(" ")));
     if (state.attachments.length) attach({ items: state.attachments });
     else syncFiles();

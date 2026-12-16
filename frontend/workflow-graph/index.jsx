@@ -9,7 +9,7 @@ import { inspectorId, NodeInspector } from "./inspector.jsx";
 import "@xyflow/react/dist/style.css";
 import "./style.css";
 
-const colors = { execution: "#748397", text: "#816cc8", audio: "#df803b", vision: "#447db7", file: "#188779" };
+const colors = { execution: "#748397", text: "#816cc8", audio: "#df803b", vision: "#447db7", file: "#188779", document: "#188779" };
 const canvasPadding = 16;
 const minCanvasHeight = 128;
 const maxCanvasHeight = 224;

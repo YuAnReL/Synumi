@@ -1,6 +1,6 @@
 # 多文档接入 LLM 的开发方案与验收用例
 
-[产品设计稿](2026-12-15-document-llm-design.md) · 基线 `b09fbfa` · 待开发。以下接口名、错误码和预算是建议值。本文的测试清单用于后续实现验收。
+[产品设计稿](2026-12-15-document-llm-design.md) · 基线 `b09fbfa` · [实现与验证记录](2026-12-15-document-llm-implementation.md)。本文保留开发前的方案与验收清单。
 
 ## 1. 图协议
 

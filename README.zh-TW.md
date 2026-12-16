@@ -82,7 +82,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 在 **資料入口 → 文件 → 選擇檔案** 選取文件後，Synumi 會立即在本機解析，顯示格式、解析狀態和最多 1,000 個字元的預覽。支援 PDF 逐頁文字、DOCX 本文段落與表格、XLSX 所有可見工作表和 UTF-8 文字。目前不辨識圖片或掃描件，請留意內容缺漏提示。此操作不會執行工作流程或呼叫模型。
 
-[第 8 版工作流程的 Input](skills/synumi-workflow/references/scripted-input.md#document-input-version-8) 將 `file` 作為取得方式，直接輸出結構化的 `document`。使用者的問題獨立保留在 `text` 中。單份文件仍是一個物件，多份文件則依輸入視窗中的排列順序組成陣列。讀取文件內容的指令碼需支援兩種形式。固定檔案綁定仍為單份。暫不支援將文件連到下游節點。
+[第 8 版工作流程的 Input](skills/synumi-workflow/references/scripted-input.md#document-input-version-8) 將 `file` 作為取得方式，直接輸出結構化的 `document`。使用者的問題獨立保留在 `text` 中。單份文件仍是一個物件，多份文件則依輸入視窗中的排列順序組成陣列。讀取文件內容的指令碼需支援兩種形式。固定檔案綁定仍為單份。可將 `document` 從 Input 直接連到需要資料的 LLM 節點。執行或完整試跑時，每個接收文件的節點會把所有解析內容一次傳送給所選供應商。以編號區分文件，省略檔名和路徑。請留意解析不完整的警告。合併後的 JSON 輸入上限為 1 MiB，超限會報錯，不會截斷。歷程中的生成文字可能包含原文。[工作流程範例](skills/synumi-workflow/assets/document-llm/workflow.json)需要支援文件推理的用戶端，舊版無法匯入含此類連線的套件。
 
 既有的第 7 版檔案工作流程使用表單可在每次執行時選擇一個檔案，也可以在比對模式下綁定固定的本機檔案。使用 **選擇檔案並試跑** 測試新檔案不會改變原有綁定。[範例工作流程](skills/synumi-workflow/assets/document/workflow.json) · [檔案指令碼指南](skills/synumi-workflow/references/workflow-format.md#whole-files-version-7)
 

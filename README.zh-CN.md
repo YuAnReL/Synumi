@@ -82,7 +82,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 在 **数据入口 → 文档 → 选择文件** 选定文档后，Synumi 会立即在本机解析，显示格式、解析状态和最多 1,000 个字符的预览。支持 PDF 逐页文字、DOCX 正文段落与表格、XLSX 全部可见工作表及 UTF-8 文本。暂不识别图片或扫描件，请留意内容缺失提示。此操作不会运行工作流或调用模型。
 
-[第 8 版工作流的 Input](skills/synumi-workflow/references/scripted-input.md#document-input-version-8) 将 `file` 作为获取方式，直接输出结构化的 `document`。用户问题单独保留在 `text` 中。单份文档仍是一个对象，多份文档则按输入窗口中的排列顺序组成数组。读取文档正文的脚本需兼容两种形式。固定文件绑定仍为单份。暂不支持将文档连到下游节点。
+[第 8 版工作流的 Input](skills/synumi-workflow/references/scripted-input.md#document-input-version-8) 将 `file` 作为获取方式，直接输出结构化的 `document`。用户问题单独保留在 `text` 中。单份文档仍是一个对象，多份文档则按输入窗口中的排列顺序组成数组。读取文档正文的脚本需兼容两种形式。固定文件绑定仍为单份。可将 `document` 从 Input 直接连到需要资料的 LLM 节点。运行或完整试跑时，每个接收文档的节点会把全部解析内容一次发给所选提供方。使用编号区分文档，省略文件名和路径。请留意解析不完整的警告。合并后的 JSON 输入上限为 1 MiB，超限会报错，不会截断。历史中的生成文本可能包含原文。[工作流示例](skills/synumi-workflow/assets/document-llm/workflow.json)需要支持文档推理的客户端，旧版无法导入含此类连线的包。
 
 已有的第 7 版文件工作流选择 **随时打开，打开后输入** 后，可在每次运行时选择一份文件，也可以在匹配模式下绑定固定的本地文件。用 **选择文件并试跑** 测试新文件不会改变原绑定。[示例工作流](skills/synumi-workflow/assets/document/workflow.json) · [文件脚本指南](skills/synumi-workflow/references/workflow-format.md#whole-files-version-7)
 

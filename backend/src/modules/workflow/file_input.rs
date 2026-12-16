@@ -131,6 +131,15 @@ impl std::fmt::Debug for DocumentPart {
 }
 
 impl Document {
+    /// Borrow every live part in submission order. A history summary has no body.
+    pub(super) fn contents(&self) -> impl Iterator<Item = Option<&super::ParsedDocument>> {
+        let parts = match &self.0 {
+            DocumentParts::One(part) => std::slice::from_ref(part),
+            DocumentParts::Many(parts) => parts.as_slice(),
+        };
+        parts.iter().map(|part| part.content.as_deref())
+    }
+
     /// Combine independently parsed selections without reading the originals again.
     pub fn combine(documents: Vec<Self>) -> Option<Self> {
         let mut parts = Vec::with_capacity(documents.len());

@@ -53,6 +53,9 @@
   function attachmentMode() {
     return scriptedInput()?.modalities.find((kind) => kind === "document" || kind === "file");
   }
+  function sendsDocuments() {
+    return draft?.nodes.some(node => node.type === "llm" && node.modalities.includes("document"));
+  }
   function checked(prefix) {
     return Object.keys(modes).filter((kind) => ui(prefix + "-" + kind)?.checked);
   }
@@ -172,7 +175,8 @@
     ui("debug").hidden = Boolean(files && scriptedInput().requires.includes(files));
     ui("file-note").hidden = !files;
     if (files) ui("file-note").textContent = say(files === "document" ? "workflowDocumentNotice" : "workflowFileNotice") +
-      (draft.nodes.some((node) => node.type === "llm") ? " " + say("workflowFileModel") : "");
+      (sendsDocuments() ? " " + say("workflowDocumentSend")
+        : draft.nodes.some((node) => node.type === "llm") ? " " + say("workflowFileModel") : "");
     ui("attach-trial").disabled = busy || !trial;
     ui("attach-trial").setAttribute("aria-pressed", String(attachTrial));
     ui("source-label").hidden = ui("source-type").value !== "file";
@@ -393,10 +397,13 @@
     }
     if (node.type === "llm") {
       facts.push([say("workflowNodeModalities"), modeNames(node.modalities)]);
+      if (node.modalities.includes("document")) {
+        facts.push([modeName("document"), say("workflowDocumentBatch")]);
+      }
       if (!reportView) {
         const caps = profiles.profiles.find((item) => item.id === ui("profile").value)?.capabilities ?? profiles.default;
         if (caps.length) facts.push([say("workflowModelCapabilities"), modeNames(caps)]);
-        if (node.modalities.some((kind) => !caps.includes(kind))) warning = say("workflowModelModality");
+        if (node.modalities.some(kind => !caps.includes(kind === "document" ? "text" : kind))) warning = say("workflowModelModality");
       }
       source = { label: say("workflowNodePrompt"), text: node.instructions };
     }
@@ -534,6 +541,7 @@
     }));
     ui("input-required").textContent = node.requires.length
       ? say("workflowInputNeeds") + " · " + node.requires.map(modeName).join(", ") : "";
+    if (sendsDocuments()) ui("entry-bindings").append(elem("p", say("workflowDocumentSend")));
     ui("input-script").textContent = draft.scripts?.[node.script] ?? "";
     showLatestInput();
   }

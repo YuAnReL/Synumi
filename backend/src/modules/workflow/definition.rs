@@ -39,6 +39,11 @@ pub enum Modality {
 }
 
 impl Modality {
+    /// Documents are rendered locally and travel on the provider's text channel.
+    pub fn model_capability(self) -> Self {
+        if self == Self::Document { Self::Text } else { self }
+    }
+
     pub fn field(self) -> Field {
         match self {
             Self::Text => Field::Text,
@@ -797,7 +802,9 @@ impl Workflow {
                     instructions,
                     modalities,
                 } => {
-                    if !valid_text(instructions, 8192) || !valid_modalities(modalities) || modalities.iter().any(|m| matches!(m, Modality::File | Modality::Document)) {
+                    if !valid_text(instructions, 8192) || !valid_modalities(modalities)
+                        || modalities.contains(&Modality::File)
+                        || (!documents && modalities.contains(&Modality::Document)) {
                         return Err("workflowInvalidInstructions");
                     }
                 }
@@ -882,6 +889,10 @@ impl Workflow {
             return Err("workflowInvalidRoute");
         }
         for node in &self.nodes {
+            if node.kind.model_modalities().is_some_and(|m| m.contains(&Modality::Document))
+                && !self.wires.iter().any(|w| w.to == node.id && w.field == Field::Document) {
+                return Err("workflowInvalidWire");
+            }
             if let NodeKind::Branch { cases, .. } = &node.kind {
                 if cases.iter().any(|case| case.when.uses_file()) && (!files ||
                     !self.wires.iter().any(|w| w.to == node.id && w.field == Field::File)) {
@@ -891,8 +902,10 @@ impl Workflow {
         }
         let mut wires = HashSet::new();
         for wire in &self.wires {
-            // Document is an Input output only until consumers define their contracts.
-            if wire.field == Field::Document {
+            // There is one Input. The duplicate-wire check below guarantees one batch per consumer.
+            if wire.field == Field::Document && (!documents || wire.from != start.id
+                || !nodes.get(wire.to.as_str()).and_then(|n| n.kind.model_modalities())
+                    .is_some_and(|m| m.contains(&Modality::Document))) {
                 return Err("workflowInvalidWire");
             }
             if wire.field == Field::File && (!files

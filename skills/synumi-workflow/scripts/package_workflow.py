@@ -27,6 +27,17 @@ FORM_METHODS = {
 }
 
 
+def check_document_conditions(value):
+    if isinstance(value, dict):
+        if value.get("op") == "present" and value.get("field") == "document":
+            raise ValueError("Branch conditions cannot inspect document")
+        for child in value.values():
+            check_document_conditions(child)
+    elif isinstance(value, list):
+        for child in value:
+            check_document_conditions(child)
+
+
 def input_script(node: dict, version: int = 5) -> str:
     allowed_fields = {"id", "name", "description", "type", "script", "sources", "modalities", "requires"}
     if node.keys() - allowed_fields:
@@ -139,23 +150,55 @@ def create_package(draft: Path) -> bytes:
     if any(not isinstance(node.get("id"), str) for node in nodes):
         raise ValueError("Each node needs an id")
     kinds = {node["id"]: node.get("type") for node in nodes}
+    if len(kinds) != len(nodes):
+        raise ValueError("Node ids must be unique")
+    document_targets = set()
     for node in nodes:
+        if node.get("type") == "branch":
+            check_document_conditions(node.get("cases"))
         if not isinstance(node.get("modalities", []), list):
             raise ValueError("Node modalities must be an array")
         if "file" in node.get("modalities", []) and (version != 7 or node.get("type") != "input"):
             raise ValueError("Only a version 7 Input can declare file")
-        if "document" in node.get("modalities", []) and (version != 8 or node.get("type") != "input"):
-            raise ValueError("Only a version 8 Input can declare document")
+        if "document" in node.get("modalities", []):
+            if version != 8 or node.get("type") not in ("input", "llm"):
+                raise ValueError("Only version 8 Input and LLM nodes can declare document")
+            if node["type"] == "llm":
+                modes = node["modalities"]
+                if any(mode not in MODALITIES + ("document",) for mode in modes) or len(set(modes)) != len(modes):
+                    raise ValueError("Invalid or duplicate document LLM modality")
+                document_targets.add(node["id"])
+    if document_targets:
+        outgoing = {node_id: [] for node_id in kinds}
+        for route in document["routes"]:
+            if not isinstance(route, dict) or not all(
+                isinstance(route.get(k), str) and route[k] in kinds for k in ("from", "to")
+            ):
+                raise ValueError("Invalid workflow route")
+            outgoing[route["from"]].append(route["to"])
+        pending = [node["id"] for node in inputs]
+        reachable = set()
+        while pending:
+            node_id = pending.pop()
+            if node_id not in reachable:
+                reachable.add(node_id)
+                pending.extend(outgoing[node_id])
+        if not document_targets <= reachable:
+            raise ValueError("Document LLM is unreachable from Input")
     for wire in document["wires"]:
         if not isinstance(wire, dict) or not all(isinstance(wire.get(key), str) for key in ("from", "to", "field")):
             raise ValueError("Invalid workflow wire")
         if wire.get("field") == "document":
-            raise ValueError("Document is currently an Input output only")
+            if kinds.get(wire["from"]) != "input" or wire["to"] not in document_targets:
+                raise ValueError("Document must flow once from Input to a document LLM")
+            document_targets.remove(wire["to"])
         if wire.get("field") == "file" and (
             version != 7 or kinds.get(wire.get("from")) not in ("input", "branch")
             or kinds.get(wire.get("to")) not in ("program", "branch")
         ):
             raise ValueError("Files must flow from Input or Branch to Program or Branch")
+    if document_targets:
+        raise ValueError("Missing document wire to LLM")
     scripts = programs.copy()
     if version in (5, 6, 7, 8):
         if len(inputs) != 1:

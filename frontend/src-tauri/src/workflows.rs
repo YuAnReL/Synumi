@@ -799,7 +799,7 @@ impl Workflows {
             let modalities = freeze.workflow.nodes.iter().filter_map(|node| node.kind.model_modalities());
             if freeze.profile.is_some() || modalities.clone().next().is_some() {
                 let capabilities = host.workflow_capabilities(freeze.profile.as_deref())?;
-                if modalities.flatten().any(|kind| !capabilities.contains(kind)) {
+                if modalities.flatten().any(|kind| !capabilities.contains(&kind.model_capability())) {
                     return Err("workflowModelModality");
                 }
             }

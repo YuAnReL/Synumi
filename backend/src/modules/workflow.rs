@@ -5,6 +5,7 @@ mod dependencies;
 mod executor;
 mod file_input;
 mod documents;
+mod document_prompt;
 pub use documents::{file_error_key, ParsedDocument};
 pub use file_input::{acquire_document, acquire_raw_file, read_attachment, read_document_upload, read_form_upload, Document, DocumentUpload, FileSnapshot, MAX_FILE};
 mod media;

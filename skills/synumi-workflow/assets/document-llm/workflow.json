@@ -1,0 +1,30 @@
+{
+  "version": 8,
+  "name": "提取各份材料的金额",
+  "nodes": [
+    {
+      "id": "source", "name": "材料", "type": "input",
+      "description": "读取本次提交的材料。",
+      "script": "scripts/input.js", "sources": {"materials": "file"},
+      "modalities": ["document"], "requires": ["document"]
+    },
+    {
+      "id": "extract", "name": "提取金额", "type": "llm",
+      "description": "一次读取全部文档，按编号提取总金额。",
+      "modalities": ["document"],
+      "instructions": "按文档顺序返回 JSON 数组，每份一项，包含 id、amount、currency、source。缺失值用 null。"
+    },
+    {
+      "id": "result", "name": "查看结果", "type": "output",
+      "description": "展示提取结果。", "action": "show"
+    }
+  ],
+  "routes": [
+    {"from": "source", "to": "extract"},
+    {"from": "extract", "to": "result"}
+  ],
+  "wires": [
+    {"from": "source", "to": "extract", "field": "document"},
+    {"from": "extract", "to": "result", "field": "text"}
+  ]
+}

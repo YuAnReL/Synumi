@@ -294,6 +294,8 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
     Ok(json!({
         "name": session.item.workflow.name,
         "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
+        "sends_documents": session.item.workflow.nodes.iter().any(|node|
+            node.kind.model_modalities().is_some_and(|m| m.contains(&Modality::Document))),
         "language": window.state::<Settings>().ui_language(),
         "fields": session.fields,
         "attachments": session.attachments.iter().map(|item| item.summary()).collect::<Vec<_>>(),

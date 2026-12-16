@@ -158,7 +158,11 @@ impl Review {
             Notice::Hidden => json!({"phase":"paused"}),
             Notice::Welcome { .. } => json!({"phase":"welcome", "shortcut":shortcut}),
             Notice::Problem(error) | Notice::DraftProblem { error, .. } => {
-                json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()})
+                let mut view = json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()});
+                if let Failure::WorkflowInput { document: Some(number), .. } = error {
+                    view["document_number"] = json!(number);
+                }
+                view
             }
             Notice::LauncherShortcutUnavailable => {
                 json!({"phase":"setup-error", "message_key":"workflowLauncherShortcutUnavailable",
@@ -842,8 +846,8 @@ async fn run_workflow_input(
     };
     let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
     let failure = result.report.nodes.iter().filter(|step| step.status == "failed")
-        .filter_map(|step| step.detail.as_deref().or(step.error))
-        .find_map(workflow::file_error_key).map(Failure::File).unwrap_or(Failure::Model);
+        .find_map(|step| Failure::workflow_step(step.error?, step.detail.as_deref()))
+        .unwrap_or(Failure::Model);
     record.mark(result.report);
     let proposal = result.data.and_then(|data| data.text).ok_or(failure)?;
     if let Some(snapshot) = draft.input() {
@@ -1597,6 +1601,23 @@ mod tests {
         let verify = draft_after_capture(Err(Failure::Verify), 1, unexpected_read()).await;
         assert!(matches!(verify, Err(Failure::Verify)));
         assert!(draft_after_capture(Ok(None), 1, unexpected_read()).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn document_notices_show_only_the_input_number_and_localized_failure_key() {
+        let mut review = Review::new();
+        for (error, detail, number) in [
+            ("workflowDocumentInvalid", "#2", json!(2)),
+            ("workflowDocumentTooLarge", "private-text", Value::Null),
+            ("workflowModelContextLimit", "private-text", Value::Null),
+        ] {
+            review.notice = Notice::Problem(Failure::workflow_step(error, Some(detail)).unwrap());
+            let view = review.view("Ctrl+Alt+R");
+            assert_eq!(view["message_key"], error);
+            assert_eq!(view["document_number"], number);
+            assert!(!view.to_string().contains("private-text"));
+        }
+        assert!(Failure::workflow_step("workflowProgramFailed", Some("private-text")).is_none());
     }
 
     #[test]

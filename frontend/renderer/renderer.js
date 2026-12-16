@@ -152,6 +152,7 @@ function render(value) {
   const status = byId("review-status");
   status.hidden = showText;
   status.textContent = showText ? "" : text(state.message_key ?? phaseMessages[state.phase]) || state.message || "";
+  if (!showText && state.document_number) status.textContent = `#${state.document_number} · ${status.textContent}`;
   updateEditor();
   if (canDecide(state.phase)) editor.focus({ preventScroll: true });
 }

@@ -740,6 +740,12 @@ fn upload_reads_visible_sheets_including_empty_sheets_and_preserves_positions() 
         doc.warnings[0],
         json!({"sheet":"Last","cell":"E5","code":"formula_uncached"})
     );
+    let payload = document_prompt::input(&doc.into(), None, &Default::default(), &mut None).unwrap();
+    let request: Value = serde_json::from_str(&payload).unwrap();
+    let xml = request["document"].as_str().unwrap();
+    assert!(xml.contains("<sheet name=\"Empty\" empty=\"true\"/>"));
+    assert!(xml.contains("| 5 | 收入 |  | 3 |  |"));
+    assert!(xml.contains("code=\"formula_uncached\" sheet=\"Last\" cell=\"E5\""));
     assert_eq!(
         documents::extract(&bytes, "{}", || true).unwrap()["blocks"]
             .as_array()
@@ -778,6 +784,9 @@ fn upload_preserves_word_body_order_and_reports_omitted_images() {
     assert_eq!(doc.blocks[1]["rows"], json!([["amount", ""]]));
     assert_eq!(doc.blocks[2]["text"], "End");
     assert_eq!(doc.warnings[0]["code"], "image");
+    let payload = document_prompt::input(&doc.into(), None, &Default::default(), &mut None).unwrap();
+    let request: Value = serde_json::from_str(&payload).unwrap();
+    assert!(request["document"].as_str().unwrap().contains("Intro\n\n| C1 | C2 |\n| --- | --- |\n| amount |  |\n\nEnd"));
 }
 
 fn office(parts: &[(&str, &str)]) -> Vec<u8> {
@@ -891,6 +900,11 @@ fn pdf_reports_missing_text_by_page_and_checks_range() {
     assert_eq!(parsed.blocks[0]["page"], 1);
     assert_eq!(parsed.blocks[0]["text"].as_str().unwrap().trim(), "Hello");
     assert_eq!(parsed.warnings[0], json!({"code":"no_text_layer","page":2}));
+    let payload = document_prompt::input(&parsed.into(), None, &Default::default(), &mut None).unwrap();
+    let request: Value = serde_json::from_str(&payload).unwrap();
+    let xml = request["document"].as_str().unwrap();
+    assert!(xml.contains("<page number=\"1\">"));
+    assert!(xml.contains("<warning code=\"no_text_layer\" page=\"2\"/>"));
     let result = documents::extract(&bytes, r#"{"pages":[1]}"#, || true).unwrap();
     assert_eq!(
         result["blocks"][0]["text"].as_str().unwrap().trim(),

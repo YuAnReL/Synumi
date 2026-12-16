@@ -187,6 +187,8 @@ test("the guide selects the localized recording on entry and unloads it when lea
   render({ phase: "setup-error", message_key: "verifyFailed", ui_language: "zh-TW" });
   assert.equal(document.documentElement.lang, "zh-TW");
   assert.equal(nodes.get("review-status").textContent, window.synumiMessages["zh-TW"].verifyFailed);
+  render({ phase: "setup-error", message_key: "workflowDocumentInvalid", document_number: 2, ui_language: "zh-TW" });
+  assert.equal(nodes.get("review-status").textContent, "#2 · " + window.synumiMessages["zh-TW"].workflowDocumentInvalid);
 });
 
 function reviewFixture({ copy } = {}) {
@@ -1442,7 +1444,7 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   assert.deepEqual(actions, [{ action: "run", workflowId: "form" }]);
 });
 
-async function inputFormFixture(fields, attachments = {}, reply = () => null) {
+async function inputFormFixture(fields, attachments = {}, reply = () => null, sendsDocuments = false) {
   const document = new EventTarget();
   const elements = new Map();
   const actions = [];
@@ -1471,7 +1473,7 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null) {
   let nextId = 0;
   const initial = Object.entries(attachments).map(([modality, name]) => ({ id: String(++nextId), modality, name }));
   const window = Object.assign(new EventTarget(), { __TAURI__: { core: { async invoke(command, args) {
-    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments: initial };
+    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments: initial, sends_documents: sendsDocuments };
     actions.push({ ...args.action });
     const result = await reply(args.action);
     if (result?.name !== undefined) {
@@ -1684,7 +1686,8 @@ test("a native drop preserves separate documents and their warnings alongside an
     { id: "first", modality: "document", name: "<report>.docx" },
     { id: "second", modality: "document", name: "budget.xlsx", document: { status: "partial", format: "xlsx", count: 1 } },
     { id: "third", modality: "image", name: "chart.png" },
-  ] } : null);
+  ] } : null, true);
+  assert.match(byId("form-feedback").children.at(-1).textContent, /all parsed documents together/);
   const event = () => Object.assign(new Event("form-drop"), { detail: "native-token" });
   window.dispatchEvent(event());
   window.dispatchEvent(event());
@@ -1692,6 +1695,8 @@ test("a native drop preserves separate documents and their warnings alongside an
   assert.deepEqual(actions, [{ kind: "drop", token: "native-token" }]);
   assert.equal(byId("files").children.length, 3);
   assert.equal(byId("files").children[0].children[1].textContent, "<report>.docx");
+  const summaries = byId("form-fields").children[0].children.find(c => c.className === "form-attachment");
+  assert.match(summaries.textContent, /^#1 · <report>.docx\n#2 · budget.xlsx/);
   assert.match(byId("form-warnings").textContent, /budget.xlsx.*XLSX/);
   assert.equal(byId("form-requirements").textContent, "");
   assert.equal(byId("form-submit").disabled, false);
@@ -1702,6 +1707,7 @@ test("a native drop preserves separate documents and their warnings alongside an
   byId("files").children[1].children.at(-1).dispatchEvent(new Event("click"));
   await settle();
   assert.deepEqual(actions.at(-1), { kind: "remove", modality: "document", id: "second" });
+  assert.equal(summaries.textContent, "#1 · <report>.docx");
   assert.equal(byId("files").children.length, 2);
   assert.equal(byId("form-warnings").textContent, "");
   assert.equal(byId("form-submit").disabled, false);

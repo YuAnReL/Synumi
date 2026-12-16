@@ -27,7 +27,9 @@ Supported conditions are `{"op":"present","field":"text|audio|vision|file"}` usi
 
 ## Document input (version 8)
 
-Use a `file` source to acquire a `document`. The Input result contains the parsed document and may also contain an independent question in `text`. See [the document Input example](scripted-input.md#document-input-version-8). Version 8 supports acquisition and validation only for this field. Do not wire `document` or `file` to other nodes, use document conditions or request writeback. A complete workflow still needs a text output from an independent field or step.
+Use a `file` source to acquire a `document`. The Input result contains the parsed document and may also contain an independent question in `text`. See [the document Input example](scripted-input.md#document-input-version-8). On clients supporting document inference, wire `document` directly from Input to each LLM declaring `document`, exactly once per consumer. A wire can skip intermediate steps. Each such LLM requires a live batch, uses the model's text capability and emits only `text`. No independent text input is needed unless declared. Never wire documents to Program, Branch or Output, use document conditions, send raw files or request writeback.
+
+Each connected LLM receives the complete batch in one request. The JSON input's `document` string has a `documents` XML root containing `document` elements with one-based `id`, `format` and `status`. Use these IDs for attribution. There are no filenames. Text and DOCX use `body`, PDF preserves `page` numbers, XLSX preserves `sheet` names and cell coordinates in Markdown tables. Check `partial` status and warnings before drawing conclusions. Require complete documents in the Input script when omissions are unacceptable. `text` and `parameters` stay separate. The encoded JSON input is limited to 1 MiB. Never split the batch or insert raw material into the prompt. See [the document LLM example](../assets/document-llm/workflow.json).
 
 ## Whole files (version 7)
 

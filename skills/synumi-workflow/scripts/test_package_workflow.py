@@ -80,7 +80,7 @@ class ScriptedInputPackageTest(unittest.TestCase):
         self.definition["wires"][0]["field"] = "text"
         self.assertIn("scripts/input.js", self.package())
         self.definition["wires"][0]["field"] = "document"
-        with self.assertRaisesRegex(ValueError, "Input output only"):
+        with self.assertRaisesRegex(ValueError, "from Input to a document LLM"):
             self.package()
         self.definition["wires"][0]["field"] = "text"
         source["sources"]["source"] = "clipboard"
@@ -89,6 +89,32 @@ class ScriptedInputPackageTest(unittest.TestCase):
         source["sources"]["source"] = "file"
         source.update(modalities=["file"], requires=["file"])
         with self.assertRaisesRegex(ValueError, "version 7 Input"):
+            self.package()
+
+    def test_document_llm_package_and_invalid_document_routes(self):
+        example = Path(__file__).resolve().parents[1] / "assets" / "document-llm"
+        with zipfile.ZipFile(io.BytesIO(create_package(example))) as archive:
+            self.definition = json.loads(archive.read("workflow.json"))
+            self.assertEqual(set(archive.namelist()), {"workflow.json", "scripts/input.js"})
+        (self.root / "scripts/format.js").unlink()
+        wire = self.definition["wires"].pop(0)
+        with self.assertRaisesRegex(ValueError, "Missing document wire"):
+            self.package()
+        self.definition["wires"].extend([wire, wire])
+        with self.assertRaisesRegex(ValueError, "flow once"):
+            self.package()
+        self.definition["wires"].pop()
+        self.definition["routes"].pop(0)
+        with self.assertRaisesRegex(ValueError, "unreachable"):
+            self.package()
+
+    def test_branch_cannot_use_document_inside_a_condition(self):
+        self.definition["nodes"].append({
+            "id": "check", "type": "branch", "cases": [
+                {"when": {"op": "not", "condition": {"op": "present", "field": "document"}}}
+            ]
+        })
+        with self.assertRaisesRegex(ValueError, "cannot inspect document"):
             self.package()
 
     def test_interactive_package_keeps_fields_and_optional_check(self):
