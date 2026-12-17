@@ -90,7 +90,7 @@ For existing version 7 file workflows, choose **Always open, then enter input** 
 
 A file can be up to 16 MiB. Legacy version 7 scripts can read bytes, decode UTF-8 (up to 1 MiB) or extract PDF text by page, DOCX paragraphs and tables, and XLSX cell ranges locally. The version 7 script API keeps its first-visible-sheet default and stops on incomplete extraction by default. Scripts may use the network, and model steps send their inputs to the selected provider. History can contain derived text and generated files. Choose the original again for a new test.
 
-Choose **Data entries → Image → Take screenshot** to capture an area of the display. Crop or annotate the image, then select **Copy image** or **Save PNG**. An interactive form that offers **Take screenshot** also lets you select **Use this image**, review the preview, and select **Run**.
+Choose **Data entries → Image → Take screenshot** and drag to select an area. Release to see the toolbar beside the selection. Crop or annotate in place, then choose **Copy image** or **Save PNG**. If you started from a workflow form, double-click inside the selection or choose **Use this image** to return it to the form. Review the preview before selecting **Run**. Press Esc to cancel the screenshot.
 
 Ask the Agent to use selected text for a selection-only workflow. For a fixed file, choose **Attach input file** in the workflow conversation and describe when to use it. The Agent binds it to the draft for acquisition testing and freezing.
 

@@ -5,12 +5,12 @@
   const { text, use } = window.synumiLocale;
   const byId = (id) => document.getElementById(id);
   const view = byId("capture-view"), region = byId("capture-region"), outline = byId("capture-outline");
-  const confirm = byId("capture-confirm"), captureStatus = byId("capture-status");
-  const editor = byId("capture-editor"), canvas = byId("editor-canvas"), editorStatus = byId("editor-status");
-  const tools = byId("editor-tools"), delivery = byId("editor-delivery"), undo = byId("editor-undo");
-  const permissions = byId("editor-permissions");
+  const prompt = byId("capture-controls"), canvas = byId("editor-canvas");
+  const tools = byId("editor-tools"), undo = byId("editor-undo");
+  const notice = byId("editor-notice"), status = byId("editor-status"), permissions = byId("editor-permissions");
   const ctx = canvas.getContext("2d");
-  let state, selection, picking, bitmap, viewport, drawing, tool = "pen", busy = false;
+  let state, selection, picking, bitmap, original, viewport, drawing, tool;
+  let busy = false, pendingDelivery = null;
   const commands = [];
   const invoke = (kind, fields = {}) => core.invoke("screenshot_action", { action: { kind, ...fields } });
   const clamp = (value, limit) => Math.min(limit, Math.max(0, value));
@@ -22,24 +22,41 @@
 
   function displaySelector() {
     bitmap?.close();
-    bitmap = null;
-    selection = picking = drawing = null;
+    bitmap = selection = picking = drawing = viewport = null;
     commands.length = 0;
-    captureStatus.textContent = "";
-    outline.hidden = true;
-    confirm.disabled = true;
-    view.hidden = false;
-    editor.hidden = true;
+    setTool(null);
+    canvas.width = canvas.height = 0;
+    outline.hidden = canvas.hidden = tools.hidden = notice.hidden = true;
+    permissions.hidden = byId("editor-retry").hidden = byId("editor-dismiss").hidden = true;
+    prompt.hidden = false;
   }
-  function displayEditor(error, allowPermissions) {
-    view.hidden = true;
-    editor.hidden = false;
-    const editable = Boolean(bitmap && !error);
-    tools.hidden = canvas.hidden = delivery.hidden = !editable;
+  function failed(error, allowPermissions) {
+    outline.hidden = tools.hidden = prompt.hidden = true;
     permissions.hidden = !allowPermissions;
-    byId("editor-use").hidden = !state?.use_in_form;
-    editorStatus.textContent = error ? message(error) : "";
-    if (editable) drawEditor();
+    notice.hidden = byId("editor-retry").hidden = byId("editor-dismiss").hidden = false;
+    status.textContent = message(error);
+  }
+  function placeTools() {
+    if (tools.hidden) return;
+    const { right, top, bottom } = outline.getBoundingClientRect();
+    const { width, height } = tools.getBoundingClientRect();
+    const gap = 8;
+    const x = Math.max(gap, Math.min(right - width, window.innerWidth - width - gap));
+    const below = bottom + gap, above = top - height - gap;
+    const limit = window.innerHeight - height - gap;
+    const y = below <= limit ? below : above >= gap ? above : Math.max(gap, limit);
+    tools.style.left = x + "px";
+    tools.style.top = y + "px";
+  }
+  window.addEventListener("resize", placeTools);
+  new ResizeObserver(placeTools).observe(tools);
+  function showRegion({ x, y, width, height }) {
+    outline.style.left = 100 * x + "%";
+    outline.style.top = 100 * y + "%";
+    outline.style.width = 100 * width + "%";
+    outline.style.height = 100 * height + "%";
+    outline.hidden = false;
+    placeTools();
   }
   function regionPoint(event) {
     const box = region.getBoundingClientRect();
@@ -47,13 +64,11 @@
   }
   function drawSelection(point) {
     selection = rect(picking.start, point);
-    for (const [style, value] of [["left", selection.x], ["top", selection.y],
-      ["width", selection.width], ["height", selection.height]]) outline.style[style] = 100 * value + "%";
-    outline.hidden = false;
-    confirm.disabled = !selection.width || !selection.height;
+    showRegion(selection);
   }
   region.addEventListener("pointerdown", (event) => {
-    if (busy || !event.isPrimary || event.button !== 0) return;
+    if (busy || picking || prompt.hidden || !event.isPrimary || event.button !== 0) return;
+    prompt.hidden = true;
     picking = { pointer: event.pointerId, start: regionPoint(event) };
     region.setPointerCapture(event.pointerId);
     drawSelection(picking.start);
@@ -65,32 +80,38 @@
     if (picking?.pointer !== event.pointerId) return;
     drawSelection(regionPoint(event));
     picking = null;
-    if (!confirm.disabled) confirm.focus();
+    if (selection.width && selection.height) void capture();
+    else displaySelector();
   });
-  region.addEventListener("pointercancel", () => {
-    picking = selection = null;
-    outline.hidden = confirm.disabled = true;
+  region.addEventListener("pointercancel", (event) => {
+    if (picking?.pointer === event.pointerId) displaySelector();
   });
 
   async function capture() {
-    if (busy || !selection?.width || !selection.height || picking) return;
-    busy = confirm.disabled = true;
-    captureStatus.textContent = "";
+    busy = true;
+    tools.hidden = canvas.hidden = false;
+    byId("editor-reselect").disabled = undo.disabled = true;
+    placeTools();
     const { x, y, width, height } = selection;
     try {
       const result = await invoke("capture", { region: [x, y, Math.min(1, x + width), Math.min(1, y + height)] });
-      if (result.image) {
-        const bytes = Uint8Array.from(atob(result.image), (char) => char.charCodeAt(0));
-        bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      if (result.error) {
+        failed(result.error, result.permissions);
+        return;
       }
-      displayEditor(result.error, result.permissions);
+      const bytes = Uint8Array.from(atob(result.image), char => char.charCodeAt(0));
+      bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      original = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+      drawEditor();
     } catch (error) {
-      if (editor.hidden) captureStatus.textContent = message(error);
-      else editorStatus.textContent = message(error);
-      confirm.disabled = false;
-    } finally { busy = false; }
+      failed(error, false);
+    } finally {
+      busy = false;
+      byId("editor-reselect").disabled = false;
+      if (pendingDelivery && bitmap && !tools.hidden) void deliver(pendingDelivery);
+      pendingDelivery = null;
+    }
   }
-  confirm.addEventListener("click", () => void capture());
 
   function editorPoint(event) {
     const box = canvas.getBoundingClientRect();
@@ -101,15 +122,10 @@
   }
   function stroke(mark) {
     const first = mark.points[0], last = mark.points.at(-1);
-    ctx.strokeStyle = ctx.fillStyle = mark.color;
+    ctx.strokeStyle = mark.color;
     ctx.lineWidth = mark.size;
     ctx.lineJoin = ctx.lineCap = "round";
     ctx.beginPath();
-    if (mark.tool === "pen" && mark.points.length === 1) {
-      ctx.arc(first.x, first.y, mark.size / 2, 0, Math.PI * 2);
-      ctx.fill();
-      return;
-    }
     if (mark.tool === "rectangle") {
       ctx.rect(first.x, first.y, last.x - first.x, last.y - first.y);
     } else {
@@ -129,8 +145,17 @@
   }
   function drawEditor() {
     if (!bitmap) return;
-    viewport = commands.slice().reverse().find((command) => command.tool === "crop")?.region ??
-      { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+    const next = commands.findLast(command => command.tool === "crop")?.region ?? original;
+    if (viewport !== next) {
+      viewport = next;
+      // Keep the crop in its original screen position, including on scaled displays.
+      showRegion({
+        x: selection.x + selection.width * viewport.x / bitmap.width,
+        y: selection.y + selection.height * viewport.y / bitmap.height,
+        width: selection.width * viewport.width / bitmap.width,
+        height: selection.height * viewport.height / bitmap.height,
+      });
+    }
     if (canvas.width !== viewport.width) canvas.width = viewport.width;
     if (canvas.height !== viewport.height) canvas.height = viewport.height;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -149,16 +174,18 @@
     undo.disabled = !commands.length || busy;
   }
   canvas.addEventListener("pointerdown", (event) => {
-    if (busy || !bitmap || !event.isPrimary || event.button !== 0) return;
+    if (busy || !bitmap || !tool || !event.isPrimary || event.button !== 0) return;
     canvas.setPointerCapture(event.pointerId);
     drawing = {
-      pointer: event.pointerId, tool, points: [editorPoint(event)], color: byId("editor-color").value,
+      pointer: event.pointerId, tool, startX: event.clientX, startY: event.clientY,
+      points: [editorPoint(event)], color: byId("editor-color").value,
       size: Math.max(2, Math.round(viewport.width / 280)),
     };
-    drawEditor();
   });
   function updateDrawing(event) {
     if (drawing?.pointer !== event.pointerId) return false;
+    // A double-click can arrive with slight pointer jitter. Only drags draw.
+    if (drawing.points.length === 1 && Math.hypot(event.clientX - drawing.startX, event.clientY - drawing.startY) < 2) return false;
     const point = editorPoint(event);
     if (drawing.tool === "pen") {
       if (drawing.points.length < 8192) drawing.points.push(point);
@@ -167,7 +194,8 @@
   }
   canvas.addEventListener("pointermove", (event) => { if (updateDrawing(event)) drawEditor(); });
   canvas.addEventListener("pointerup", (event) => {
-    if (!updateDrawing(event)) return;
+    if (drawing?.pointer !== event.pointerId) return;
+    if (!updateDrawing(event)) { drawing = null; return; }
     if (drawing.tool === "crop") {
       const selection = rect(drawing.points[0], drawing.points.at(-1));
       if (selection.width >= 4 && selection.height >= 4) {
@@ -181,11 +209,14 @@
     drawEditor();
   });
   canvas.addEventListener("pointercancel", () => { drawing = null; drawEditor(); });
-  for (const button of tools.querySelectorAll("[data-tool]")) {
-    button.addEventListener("click", () => {
-      tool = button.dataset.tool;
-      for (const other of tools.querySelectorAll("[data-tool]")) other.setAttribute("aria-pressed", String(other === button));
-    });
+  const toolButtons = tools.querySelectorAll("[data-tool]");
+  function setTool(next) {
+    tool = next;
+    canvas.classList.toggle("drawing", Boolean(tool));
+    for (const button of toolButtons) button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
+  }
+  for (const button of toolButtons) {
+    button.addEventListener("click", () => setTool(tool === button.dataset.tool ? null : button.dataset.tool));
   }
   function undoMark() {
     if (!bitmap || busy) return;
@@ -195,9 +226,15 @@
   }
   undo.addEventListener("click", undoMark);
   async function deliver(kind) {
-    if (!bitmap || busy || drawing) return;
+    if (tools.hidden || drawing || (kind === "use_image" && !state?.use_in_form)) return;
+    // The toolbar is visible while the native frame is still being decoded.
+    if (!bitmap) {
+      pendingDelivery ??= kind;
+      return;
+    }
+    if (busy) return;
     busy = true;
-    editorStatus.textContent = "";
+    notice.hidden = true;
     try {
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw "workflowScreenshotFailed";
@@ -208,26 +245,36 @@
         raw += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
       }
       const reply = await invoke(kind, { image: btoa(raw) });
-      if (reply) editorStatus.textContent = message(reply);
-    } catch (error) { editorStatus.textContent = message(error); }
+      if (reply) showStatus(reply);
+    } catch (error) { showStatus(error); }
     finally { busy = false; }
   }
+  function showStatus(key) {
+    status.textContent = message(key);
+    notice.hidden = false;
+  }
+  const useImage = () => void deliver("use_image");
+  canvas.addEventListener("dblclick", useImage);
   byId("editor-save").addEventListener("click", () => void deliver("save"));
   byId("editor-copy").addEventListener("click", () => void deliver("copy"));
-  byId("editor-use").addEventListener("click", () => void deliver("use_image"));
-  byId("editor-reselect").addEventListener("click", async () => {
+  byId("editor-use").addEventListener("click", useImage);
+  async function reselect() {
     if (busy) return;
     busy = true;
     try {
       await invoke("reselect");
-      await initialize();
-    } catch (error) { editorStatus.textContent = message(error); }
+      displaySelector();
+    } catch (error) { showStatus(error); }
     finally { busy = false; }
-  });
-  permissions.addEventListener("click", () => void invoke("open_permissions").catch((error) => { editorStatus.textContent = message(error); }));
-  const cancel = () => void invoke("cancel").catch(() => {});
-  byId("capture-cancel").addEventListener("click", cancel);
-  byId("editor-close").addEventListener("click", cancel);
+  }
+  byId("editor-reselect").addEventListener("click", reselect);
+  byId("editor-retry").addEventListener("click", reselect);
+  permissions.addEventListener("click", () => void invoke("open_permissions").catch(showStatus));
+  function cancel() {
+    pendingDelivery = null;
+    void invoke("cancel").catch(() => {});
+  }
+  for (const id of ["capture-cancel", "editor-close", "editor-dismiss"]) byId(id).addEventListener("click", cancel);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); cancel(); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && bitmap) {
@@ -239,9 +286,10 @@
   async function initialize() {
     state = await core.invoke("screenshot_state");
     use(state.language);
-    if (state.error) displayEditor(state.error, state.permissions);
+    byId("editor-use").hidden = byId("capture-hint").hidden = !state.use_in_form;
+    if (state.error) failed(state.error, state.permissions);
     else displaySelector();
   }
   use("system");
-  void initialize().catch((error) => displayEditor(error, false));
+  void initialize().catch(error => failed(error, false)).finally(() => { view.hidden = false; });
 })();

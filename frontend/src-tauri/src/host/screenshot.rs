@@ -1,5 +1,3 @@
-#[cfg(windows)]
-use super::fit_panel;
 use super::{app_page, launcher, Host, Settings};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
@@ -7,20 +5,18 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{io::Cursor, path::PathBuf, sync::Mutex, time::Duration};
 use synumi_refinement::modules::workflow::MAX_SAMPLE_MEDIA;
+#[cfg(windows)]
+use tauri::Monitor;
 use tauri::{
     webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
-#[cfg(windows)]
-use tauri::{Monitor, PhysicalPosition};
 use tokio::sync::oneshot;
 
 const PREFIX: &str = "workflow-screenshot-";
 const FAILED: &str = "workflowScreenshotFailed";
 const DENIED: &str = "workflowScreenshotPermission";
 const STALE: &str = "workflowScreenshotStale";
-const EDITOR_WIDTH: f64 = 780.0;
-const EDITOR_HEIGHT: f64 = 610.0;
 const PIXEL_LIMIT: u64 = 34_000_000;
 
 #[derive(Default)]
@@ -146,6 +142,14 @@ async fn selected_display(parent: &WebviewWindow) -> Result<Display, &'static st
 }
 
 async fn open_window(app: &AppHandle, label: &str) -> Result<(), &'static str> {
+    // Resolve the initial permission state before the renderer asks for it.
+    #[cfg(target_os = "macos")]
+    if !crate::platform_input::screenshot::permission() {
+        let host = app.state::<Host>();
+        let mut active = host.screenshots.0.lock().unwrap();
+        let session = active.as_mut().filter(|s| s.label == label).ok_or(STALE)?;
+        session.phase = Phase::Failed(DENIED);
+    }
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("screenshot.html".into()))
         .title("Synumi")
         .theme(app.state::<Settings>().window_theme())
@@ -155,6 +159,7 @@ async fn open_window(app: &AppHandle, label: &str) -> Result<(), &'static str> {
         .maximizable(false)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .on_navigation(|url| app_page(url) && url.path() == "/screenshot.html")
@@ -186,16 +191,12 @@ fn select_region(window: &WebviewWindow) -> Result<(), &'static str> {
     let (parent, display) = {
         let mut active = host.screenshots.0.lock().unwrap();
         let session = session_for(&mut active, window)?;
-        session.phase = Phase::Selecting;
         (session.parent.clone(), session.display.clone())
     };
-    #[cfg(target_os = "macos")]
-    if !crate::platform_input::screenshot::permission() {
-        session_for(&mut host.screenshots.0.lock().unwrap(), window)?.phase = Phase::Failed(DENIED);
-        return show_editor(window, &display);
-    }
     place_selector(window, &display)?;
     parent.hide().map_err(|_| FAILED)?;
+    #[cfg(windows)]
+    let _ = window.set_content_protected(true);
     let _ = window.set_zoom(1.0);
     show_focused(window)
 }
@@ -235,40 +236,20 @@ fn desktop_window(window: &WebviewWindow) -> Option<isize> {
     super::desktop::review_focus(window)
 }
 
+// Keep the full-screen selector visible and focused while Windows captures
+// the underlying display. Fall back to hiding it if exclusion isn't supported.
 #[cfg(windows)]
-fn show_editor(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
-    let monitor = &display.monitor;
-    let work = monitor.work_area();
-    let size = fit_panel(
-        window,
-        EDITOR_WIDTH,
-        EDITOR_HEIGHT,
-        work.size,
-        monitor.scale_factor(),
-    );
-    window.set_size(size).map_err(|_| FAILED)?;
-    window
-        .set_position(PhysicalPosition::new(
-            work.position.x + (work.size.width.saturating_sub(size.width) / 2) as i32,
-            work.position.y + (work.size.height.saturating_sub(size.height) / 2) as i32,
-        ))
-        .map_err(|_| FAILED)?;
-    show_focused(window)
-}
-
-#[cfg(target_os = "macos")]
-fn show_editor(window: &WebviewWindow, display: &Display) -> Result<(), &'static str> {
-    let native = window.ns_window().map_err(|_| FAILED)?;
-    let zoom = unsafe {
-        crate::platform_input::screenshot::place_on_display(
-            native,
-            display.id,
-            Some((EDITOR_WIDTH, EDITOR_HEIGHT)),
-        )
+fn selector_excluded(window: &WebviewWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let mut affinity = 0;
+    unsafe {
+        GetWindowDisplayAffinity(hwnd.0, &mut affinity) != 0 && affinity == WDA_EXCLUDEFROMCAPTURE
     }
-    .ok_or(FAILED)?;
-    let _ = window.set_zoom(zoom);
-    show_focused(window)
 }
 
 fn release(app: &AppHandle, label: &str, result: Option<Vec<u8>>, focus_parent: bool) {
@@ -338,20 +319,27 @@ pub(super) async fn screenshot_action(
         Action::Capture { region } => capture(&window, region).await,
         Action::Reselect => {
             let host = window.state::<Host>();
-            if !matches!(
-                session_for(&mut host.screenshots.0.lock().unwrap(), &window)?.phase,
-                Phase::Editing { .. } | Phase::Failed(_)
-            ) {
+            let mut active = host.screenshots.0.lock().unwrap();
+            let session = session_for(&mut active, &window)?;
+            if !matches!(session.phase, Phase::Editing { .. } | Phase::Failed(_)) {
                 return Err("workflowScreenshotBusy");
             }
-            let (reply, result) = oneshot::channel();
-            window
-                .clone()
-                .run_on_main_thread(move || {
-                    let _ = reply.send(select_region(&window));
-                })
-                .map_err(|_| FAILED)?;
-            result.await.map_err(|_| FAILED)??;
+            #[cfg(target_os = "macos")]
+            if matches!(session.phase, Phase::Failed(DENIED)) {
+                // Permission checks dispatch to AppKit. Never hold the session lock there.
+                drop(active);
+                if !crate::platform_input::screenshot::permission() {
+                    return Err(DENIED);
+                }
+                let mut active = host.screenshots.0.lock().unwrap();
+                let session = session_for(&mut active, &window)?;
+                if !matches!(session.phase, Phase::Failed(DENIED)) {
+                    return Err(STALE);
+                }
+                session.phase = Phase::Selecting;
+                return Ok(Value::Null);
+            }
+            session.phase = Phase::Selecting;
             Ok(Value::Null)
         }
         Action::Copy { image } => deliver(&window, Delivery::Copy, image).await,
@@ -399,11 +387,16 @@ async fn capture(window: &WebviewWindow, region: [f64; 4]) -> Result<Value, &'st
         session.display.clone()
     };
     let display_id = display.id;
+    #[cfg(windows)]
+    let hide_selector = !selector_excluded(window);
     let result = async {
         #[cfg(windows)]
         {
-            window.hide().map_err(|_| FAILED)?;
-            // Windows captures the composed display, so wait for the selector to disappear.
+            if hide_selector {
+                window.hide().map_err(|_| FAILED)?;
+            }
+            // Let DWM composite the desktop without the parent or selector,
+            // including when the pointer is released just after opening.
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         // ScreenCaptureKit excludes Synumi, so the selector can keep focus on macOS.
@@ -425,14 +418,10 @@ async fn capture(window: &WebviewWindow, region: [f64; 4]) -> Result<Value, &'st
             json!({ "error": error, "permissions": cfg!(target_os = "macos") && error == DENIED })
         }
     };
-    let (reply, shown) = oneshot::channel();
-    let moved = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let _ = reply.send(show_editor(&moved, &display));
-        })
-        .map_err(|_| FAILED)?;
-    shown.await.map_err(|_| FAILED)??;
+    #[cfg(windows)]
+    if hide_selector {
+        show_focused(window)?;
+    }
     Ok(out)
 }
 
