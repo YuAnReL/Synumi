@@ -116,40 +116,51 @@ textarea::placeholder { color: #9299ac }
 .primary svg { width: 37px; height: 37px; transition: transform .24s }
 #run svg { width: 43px; height: 43px }
 #run:hover:not(:disabled) svg { transform: translate(3px,-4px) rotate(7deg) }
-#recall { display: flex; width: calc(100% - 32px); margin: 0 16px -1px; border-radius: 18px 18px 0 0; background: #f9fbffe8; border: 1px solid #c6cfe3; padding: 0 19px; height: 53px; color: #5c6986; justify-content: flex-start; font-size: 14px; gap: 10px }
+#recall { display: flex; width: calc(100% - 32px); margin: 0 16px -1px; border-radius: 18px 18px 0 0; background: #f9fbffe8; border: 1px solid #c6cfe3; padding: 0 19px; height: calc(var(--tab) + 1px); color: #5c6986; justify-content: flex-start; font-size: 14px; gap: 10px }
 #recall strong { font-weight: 550; color: #313e60 }
 #recall:hover { background: #fff }
 #recall:active { transform: none }
 #recall .icon { width: 16px; transform: rotate(-90deg); transition: transform .3s }
-#recall[aria-expanded=true] .icon { transform: none }
 #minis { display: flex; align-items: center; gap: 3px }
 #minis svg { width: 23px; height: 23px }
 #summary { text-overflow: ellipsis; overflow: hidden }
 #restore { margin-left: auto; color: var(--blue) }
 /* The origin tab and the full input occupy the same slot in the deck. */
 #workspace {
+  --tab: 52px;
   --tilt: 4.5deg;
   --reveal: clamp(56px, 8vw, 78px);
   --offset: clamp(13px, 85px - 8vw, 22px);
 }
-#workspace[data-phase=compare] { padding-bottom: var(--reveal) }
+/* Both cards share the output slot, including its height when the draft is short. */
+#workspace[data-phase=compare]:not(.dealing) {
+  display: grid; grid-template-columns: minmax(0, 1fr); padding-top: var(--tab);
+}
+#workspace[data-phase=compare] :is(#inputCard, #result) { grid-area: 1 / 1; min-width: 0 }
+#workspace[data-phase=compare] #hint { top: calc(100% + var(--reveal) + 18px) }
+#workspace:is([data-phase=compare], .dealing) #source { height: 100% }
+#workspace:is([data-phase=compare], .dealing) #source > div { display: flex; flex-direction: column }
+#workspace:is([data-phase=compare], .dealing) .composer { flex: 1 0 auto }
+#workspace:is([data-phase=compare], .dealing) .entry:has(#draft) {
+  display: flex; flex-direction: column; justify-content: space-between;
+}
 #workspace:is([data-phase=compare], .dealing) .fold,
 #workspace:is([data-phase=compare], .dealing) .fold > div { transition: none }
 #workspace:is([data-phase=compare], .dealing) .shelf { margin-right: 0; border-radius: var(--r) var(--r) 0 0; transition: none }
 #workspace:is([data-phase=compare], .dealing) .composer, .dragging .composer { border-top-right-radius: 0 }
 #workspace:is([data-phase=compare], .dealing) .composer::before { right: 0 }
-#workspace[data-phase=compare] #source, .dealing #source {
+#workspace[data-phase=compare] #inputCard, .dealing #inputCard {
   position: relative; z-index: 2; border-radius: var(--r);
   box-shadow: 0 4px 9px #202f5612, 0 14px 32px -8px #2b3d713b;
 }
 #result { transform-origin: bottom left }
 #result > div { position: relative }
 #workspace[data-phase=compare]:not(.dealing) #result {
-  position: absolute; inset: 20px 2.5% calc(var(--reveal) - var(--offset)) 1%;
-  transform: rotate(var(--tilt));
+  position: relative; top: var(--offset);
+  transform: translateX(1%) rotate(var(--tilt)) scaleX(.965);
 }
 #workspace[data-phase=compare] #result > div, .dealing #result > div { border-radius: var(--r) }
-#workspace[data-phase=compare] article, .dealing article { height: 100% }
+#workspace[data-phase=compare] article, .dealing article { min-height: 100% }
 #corner {
   position: absolute; inset: 0; border-radius: inherit; align-items: flex-end; justify-content: flex-end;
   padding: 0 23px 15px; color: #4352b7; background: linear-gradient(160deg, #e1e9fa, #f8faff 84%);
@@ -164,14 +175,21 @@ textarea::placeholder { color: #9299ac }
 #corner:is(:hover, :focus-visible) span { color: #3545e6 }
 #corner:focus-visible { outline-offset: -3px }
 #workspace[data-phase=compare]:not(.dealing) #result { transition: translate .24s var(--ease) }
-#workspace[data-phase=compare] #result:has(#corner:is(:hover,:focus-visible)) { translate: 0 5px }
-/* Keep both faces mounted while the cards pass one another. */
-#workspace.dealing .fold:not(#progress) {
+#workspace[data-phase=compare]:not(.dealing) #result:has(#corner:is(:hover,:focus-visible)) { translate: 0 5px }
+/* Only the summary fades. The opaque input and its rounded edge travel together. */
+#workspace.dealing :is(#inputCard, #result, #origin) {
   position: absolute; inset: 0 0 auto; grid-template-rows: 1fr; opacity: 1; transition: none;
 }
+#workspace.dealing #inputCard { overflow: hidden; background: white }
+#workspace.dealing #source { grid-template-rows: 1fr; opacity: 1 }
 #workspace.dealing #source > div { transform: none }
 #workspace.dealing #result { z-index: 1 }
-#workspace.dealing #origin { z-index: 1 }
+#workspace.dealing #origin {
+  z-index: 1; bottom: 0; background: #f9fbff; pointer-events: none;
+  border-radius: inherit; box-shadow: inset 0 0 0 1px #c6cfe3;
+}
+#workspace.dealing #origin > div { overflow: visible }
+#workspace.dealing #recall { width: 100%; margin: 0; border-color: transparent; background: transparent }
 .process { padding: 35px 30px }
 .process > div:first-child { display: flex; gap: 15px; align-items: center; font-size: 18px }
 #step { font-weight: 500 }
@@ -246,7 +264,7 @@ header, main, footer { transition: padding var(--duration) var(--ease) }
   #recall { padding: 0 10px; gap: 5px; font-size: 13px }
   #hint { font-size: 12px; top: calc(100% + 18px) }
   #workspace { --tilt: 4deg; --offset: 35px; --reveal: 72px }
-  #workspace[data-phase=compare]:not(.dealing) #result { right: 5% }
+  #workspace[data-phase=compare]:not(.dealing) #result { transform: translateX(1%) rotate(var(--tilt)) scaleX(.94) }
   #corner { padding: 0 15px 7px }
   #corner span { font-size: 13px; gap: 5px }
   nav { gap: 2px }

@@ -35,6 +35,40 @@ test("workflow transition demo", async t => {
   }
   await open();
 
+  await t.test("the tab travels with the input and both directions pull back into the same slot", async () => {
+    await page.click('[data-view="output"]');
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)));
+    const slot = await page.locator("article").boundingBox();
+    const tab = await page.locator("#recall").boundingBox();
+    for (const id of ["recall", "corner"]) {
+      // Seek the real browser animation so slow machines sample the same frame.
+      const { strip, widths } = await page.evaluate(id => {
+        document.getElementById(id).click();
+        const animations = document.getElementById("workspace").getAnimations({ subtree: true })
+          .filter(a => a.effect.getTiming().iterations === 1);
+        const seek = fraction => {
+          for (const animation of animations) {
+            animation.pause();
+            animation.currentTime = fraction * animation.effect.getTiming().duration;
+          }
+        };
+        const rect = id => document.getElementById(id).getBoundingClientRect();
+        seek(id === "recall" ? 0 : 1);
+        const strip = rect("inputCard").toJSON();
+        seek(.5);
+        const widths = [rect("source").width, rect("result").width];
+        for (const animation of animations) animation.finish();
+        return { strip, widths };
+      }, id);
+      for (const key of ["x", "y", "width"]) assert.ok(Math.abs(strip[key] - tab[key]) < 1, key);
+      assert.ok(widths.every(width => width > 0 && width < slot.width * .9));
+      await settle();
+      const card = await page.locator(id === "recall" ? "#source" : "article").boundingBox();
+      for (const key of ["x", "y", "width", "height"]) assert.ok(Math.abs(card[key] - slot[key]) < 1, key);
+    }
+    await open();
+  });
+
   await t.test("the input folds, stop preserves the draft and the same files", async () => {
     await draft.fill("本次评审的行动项");
     await page.setInputFiles("#picker", { name: "test.txt", mimeType: "text/plain", buffer: Buffer.from("sample") });

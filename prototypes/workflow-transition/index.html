@@ -62,32 +62,34 @@
 
   <main>
     <section id="workspace" aria-label="会议整理" data-phase="input">
-      <div id="origin" class="fold" inert>
-        <div>
-          <button id="recall" aria-controls="source" aria-expanded="false">
-            <svg class="icon"><use href="#down"/></svg><strong id="originTitle">原始输入</strong>
-            <span id="minis"></span><span id="summary"></span><span id="restore">查看</span>
-          </button>
-        </div>
-      </div>
-      <div id="source" class="fold open" role="group" aria-label="原始输入">
-        <div>
-          <div class="grid shelf" id="shelf">
-            <input id="picker" type="file" hidden multiple>
-            <div id="files" class="files"></div>
-            <button id="add" title="添加文件" aria-label="添加文件"><svg class="icon"><use href="#plus"/></svg><span>拖入文件，或点击选择</span></button>
-            <div id="drop">松开即可添加文件</div>
+      <div id="inputCard">
+        <div id="origin" class="fold" inert>
+          <div>
+            <button id="recall" aria-controls="source" aria-expanded="false">
+              <svg class="icon"><use href="#down"/></svg><strong id="originTitle">原始输入</strong>
+              <span id="minis"></span><span id="summary"></span><span id="restore">查看</span>
+            </button>
           </div>
-          <div class="rim composer">
-            <div class="entry">
-              <textarea id="draft" rows="2" aria-label="输入文本" placeholder="输入或粘贴文本…">结合这些资料，帮我整理一份会议纪要和任务清单。</textarea>
-              <div class="tools">
-                <button id="shot" title="添加模拟截图"><svg class="icon"><use href="#capture"/></svg>截图</button>
-                <button id="record" aria-pressed="false" title="模拟录音"><svg class="icon"><use href="#mic"/></svg><span>录音</span></button>
-                <button id="revert" hidden>还原输入</button>
-              </div>
+        </div>
+        <div id="source" class="fold open" role="group" aria-label="原始输入">
+          <div>
+            <div class="grid shelf" id="shelf">
+              <input id="picker" type="file" hidden multiple>
+              <div id="files" class="files"></div>
+              <button id="add" title="添加文件" aria-label="添加文件"><svg class="icon"><use href="#plus"/></svg><span>拖入文件，或点击选择</span></button>
+              <div id="drop">松开即可添加文件</div>
             </div>
-            <button class="primary" id="run" title="运行工作流 (Ctrl / ⌘ + Enter)"><svg class="icon"><use href="#kite"/></svg><span>运行</span></button>
+            <div class="rim composer">
+              <div class="entry">
+                <textarea id="draft" rows="2" aria-label="输入文本" placeholder="输入或粘贴文本…">结合这些资料，帮我整理一份会议纪要和任务清单。</textarea>
+                <div class="tools">
+                  <button id="shot" title="添加模拟截图"><svg class="icon"><use href="#capture"/></svg>截图</button>
+                  <button id="record" aria-pressed="false" title="模拟录音"><svg class="icon"><use href="#mic"/></svg><span>录音</span></button>
+                  <button id="revert" hidden>还原输入</button>
+                </div>
+              </div>
+              <button class="primary" id="run" title="运行工作流 (Ctrl / ⌘ + Enter)"><svg class="icon"><use href="#kite"/></svg><span>运行</span></button>
+            </div>
           </div>
         </div>
       </div>

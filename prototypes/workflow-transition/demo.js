@@ -119,21 +119,28 @@ function fold(id, show, interactive = show) {
   $(id).inert = !interactive;
 }
 function settleDeck() {
-  if (deal.length) deal[0].onfinish = null;
-  for (const motion of deal) motion.cancel();
+  for (const motion of deal) {
+    motion.onfinish = null;
+    motion.cancel();
+  }
   deal = [];
-  workspace.classList.remove("dealing");
+  // Commit the resting geometry before re-enabling the ordinary fold transition.
+  workspace.classList.replace("dealing", "snap");
   workspace.style.height = "";
+  $("inputCard").style.height = "";
   $("corner").hidden = phase !== "compare";
+  void workspace.offsetHeight;
+  workspace.classList.remove("snap");
 }
 
 function cardLayout() {
   const result = $("result");
+  const input = $("inputCard");
   return {
-    top: workspace.getBoundingClientRect().top,
-    height: workspace.offsetHeight,
-    left: result.offsetLeft, y: result.offsetTop,
-    width: result.offsetWidth, resultHeight: result.offsetHeight,
+    top: workspace.getBoundingClientRect().top, height: workspace.offsetHeight,
+    tab: $("recall").offsetWidth, width: workspace.offsetWidth,
+    inputY: input.offsetTop, inputHeight: input.offsetHeight,
+    resultY: result.offsetTop, resultHeight: result.offsetHeight,
     tilt: getComputedStyle(result).transform
   };
 }
@@ -150,40 +157,76 @@ function swapCards(next) {
   workspace.style.height = after.height + "px";
   workspace.classList.add("dealing");
   $("corner").hidden = false;
-  const timing = { duration: slow ? 1280 : 640, direction: drawing ? "normal" : "reverse", fill: "both" };
-  const animate = (element, frames) => deal.push(element.animate(frames, timing));
-  const pull = "cubic-bezier(.36,0,.4,1)";
-  const land = "cubic-bezier(.2,.82,.22,1)";
-  // The input clears the upper edge first. Swap the stacking order in the gap.
-  const gap = Math.min(140, window.innerHeight * .18);
-  const rise = Math.min(gap, Math.max(12, back.top - 14));
+  $("run").querySelector("span").textContent = "重新运行";
+  const timing = { duration: slow ? 1680 : 840, direction: drawing ? "normal" : "reverse", fill: "both" };
+  const animate = (element, frames) => {
+    const motion = element.animate(frames, timing);
+    deal.push(motion);
+    return motion;
+  };
+  const fade = (element, from, to, start, end) => animate(element, [
+    { opacity: from }, { opacity: from, offset: start }, { opacity: to, offset: end }, { opacity: to }
+  ]);
+
+  // Pull the whole deck away, leaving enough room to exchange the two cards.
+  const ease = "cubic-bezier(.42,0,.24,1)";
+  const land = "cubic-bezier(.32,0,.25,1)";
+  const spread = back.inputHeight + front.resultHeight + 24;
+  const scale = Math.max(.5, Math.min(.81, (window.innerHeight - 100) / spread));
+  const lift = (after.height - spread) / 2;
+  const lower = lift + back.inputHeight + 24;
   const start = front.top - after.top, end = back.top - after.top;
-  const lift = end - rise;
-  const lower = lift + $("source").offsetHeight + 20;
-  animate($("origin"), [
-    { transform: `translateY(${start}px)`, opacity: 1 },
-    { transform: `translateY(${lift * .23}px)`, opacity: 0, offset: .1 },
-    { opacity: 0 }
+  // Measure both sets of icons in the same card before applying any transforms.
+  // Move matching icons along one path while the two faces cross-fade.
+  const tiles = $("files").querySelectorAll(".art");
+  const tray = $("files").getBoundingClientRect();
+  $("minis").querySelectorAll("svg").forEach((mini, index) => {
+    const tile = tiles[index];
+    const a = mini.getBoundingClientRect(), b = tile.getBoundingClientRect();
+    if (b.left < tray.left || b.right > tray.right) return;
+    const dx = b.left - a.left + (b.width - a.width) / 2;
+    const dy = b.top - a.top + (b.height - a.height) / 2;
+    const move = (x, y, ratio) => `translate(${x}px,${y}px) scale(${ratio})`;
+    for (const [icon, from, to] of [
+      [mini, "none", move(dx, dy, b.width / a.width)],
+      [tile, move(-dx, -dy, a.width / b.width), "none"]
+    ]) {
+      animate(icon, [{ transform: from }, { transform: from, offset: .08, easing: ease },
+        { transform: to, offset: .36 }, { transform: to }]);
+    }
+  });
+  const pullback = animate(workspace, [
+    { transform: "scale(1)", easing: ease },
+    { transform: `scale(${scale})`, offset: .48, easing: land },
+    { transform: "scale(1)" }
   ]);
-  animate($("source"), [
-    { transform: `translateY(${start}px) scale(.96)`, opacity: 0, zIndex: 0, easing: pull },
-    { opacity: 1, offset: .22 },
-    { transform: `translateY(${lift}px) rotate(-1.3deg)`, zIndex: 0, offset: .43, easing: land },
-    { zIndex: 2, offset: .44 },
-    { transform: `translateY(${end}px)`, opacity: 1, zIndex: 2 }
+
+  // A single, opaque card starts at the tab's actual bounds. Its lower edge
+  // is concealed by the result until the two surfaces have cleared each other.
+  const inset = (front.width - front.tab) / 2;
+  animate($("inputCard"), [
+    { transform: `translate(${inset}px,${start}px)`, width: front.tab + "px",
+      borderRadius: "18px", zIndex: 0, easing: ease },
+    { transform: `translate(0,${lift}px) rotate(-1deg)`, width: back.width + "px",
+      borderRadius: "var(--r)", zIndex: 0, offset: .48, easing: land },
+    { zIndex: 2, offset: .49 },
+    { transform: `translate(0,${end + back.inputY}px)`, zIndex: 2 }
   ]);
+  $("inputCard").style.height = back.inputHeight + "px";
+  for (const label of $("recall").children) {
+    if (label !== $("minis")) fade(label, 1, 0, .06, .17);
+  }
+  fade($("origin"), 1, 0, .11, .33);
   animate($("result"), [
-    { transform: `translateY(${start + front.y}px)`, height: front.resultHeight + "px", width: front.width + "px", easing: pull },
-    { transform: `translateY(${lower}px) rotate(1.5deg)`, offset: .43, easing: land },
-    { height: front.resultHeight + "px", offset: .64, easing: land },
-    { transform: `translate(${back.left}px,${end + back.y}px) ${back.tilt}`, height: back.resultHeight + "px", width: back.width + "px" }
+    { transform: `translateY(${start + front.resultY}px)`, height: front.resultHeight + "px", easing: ease },
+    { transform: `translateY(${lower}px) rotate(1.2deg)`, height: front.resultHeight + "px", offset: .48, easing: land },
+    { transform: `translateY(${end + back.resultY}px) ${back.tilt}`, height: back.resultHeight + "px" }
   ]);
-  // Hide the old copy controls before lettering appears on the exposed corner.
-  animate($("corner"), [{ opacity: 0 }, { opacity: 0, offset: .45 }, { opacity: 1, offset: .65 }, { opacity: 1 }]);
-  animate($("corner").querySelector("span"), [{ opacity: 0 }, { opacity: 0, offset: .65 }, { opacity: 1 }]);
-  deal.push($("hint").animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }],
+  fade($("corner"), 0, 1, .53, .78);
+  fade($("corner").querySelector("span"), 0, 1, .78, .96);
+  deal.push($("hint").animate([{ opacity: 0 }, { opacity: 0, offset: .82 }, { opacity: 1 }],
     { ...timing, direction: "normal" }));
-  deal[0].onfinish = settleDeck;
+  pullback.onfinish = settleDeck;
 }
 function show(next) {
   if (deal.length) settleDeck();
