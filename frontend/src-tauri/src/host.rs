@@ -818,6 +818,14 @@ async fn run_shortcut(
     run_workflow_input(app, id, original, item, record, draft, input).await
 }
 
+fn workflow_text(record: &mut FormalRun<'_>, result: Run) -> Result<String, Failure> {
+    let failure = result.report.nodes.iter().filter(|step| step.status == "failed")
+        .find_map(|step| Failure::workflow_step(step.error?, step.detail.as_deref()))
+        .unwrap_or(Failure::Model);
+    record.mark(result.report);
+    result.data.and_then(|data| data.text).ok_or(failure)
+}
+
 async fn run_workflow_input(
     app: &AppHandle,
     id: u64,
@@ -845,11 +853,7 @@ async fn run_workflow_input(
         }
     };
     let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
-    let failure = result.report.nodes.iter().filter(|step| step.status == "failed")
-        .find_map(|step| Failure::workflow_step(step.error?, step.detail.as_deref()))
-        .unwrap_or(Failure::Model);
-    record.mark(result.report);
-    let proposal = result.data.and_then(|data| data.text).ok_or(failure)?;
+    let proposal = workflow_text(record, result)?;
     if let Some(snapshot) = draft.input() {
         let Some(verified) =
             while_live(app, id, original, text_input.verify(snapshot, companion(app))).await

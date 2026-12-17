@@ -132,6 +132,8 @@ window.createRecorder = function (container, invoke, { onBusy, onRecorded, start
   }
   draw();
   return {
+    cancelTake() { if (!take) return false; if (!take.stopping) discard(); return true; },
+    restore(saved) { silence(); clip = saved; draw(); },
     disable(value) { disabled = value; if (value) silence(); draw(); },
     clear() { silence(); clip = null; message.textContent = ""; draw(); },
     reset() { discard(); this.clear(); },

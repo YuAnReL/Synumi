@@ -5,6 +5,8 @@
   const { text, use, documentSummary } = window.synumiLocale;
   const byId = id => document.getElementById(id);
   const form = byId("form-content"), info = byId("form-info"), fields = byId("form-fields");
+  const deck = byId("input-form");
+  let cards;
   const status = byId("form-status"), submit = byId("form-submit"), requirements = byId("form-requirements");
   const files = byId("files"), tools = byId("form-tools"), shelf = byId("shelf");
   const attachments = new Map(), details = new Map();
@@ -51,9 +53,9 @@
   // Grow the native window before the shelf animates up. Shrink only after the
   // transition so the bottom of the composer remains anchored throughout.
   let resizeTimer, lastHeight, resizing = false;
-  const formHeight = () => Math.ceil(form.getBoundingClientRect().height);
+  const formHeight = () => Math.ceil(deck.getBoundingClientRect().height);
   async function fit() {
-    if (resizing || !window.ResizeObserver) return;
+    if (resizing || cards?.moving || !window.ResizeObserver) return;
     const height = formHeight();
     if (!height || lastHeight === height) return;
     resizing = true;
@@ -65,6 +67,14 @@
       return;
     } finally { resizing = false; }
     if (lastHeight !== formHeight()) void fit();
+  }
+  async function reserve(height) {
+    while (resizing) await new Promise(requestAnimationFrame);
+    if (!cards?.moving || !window.ResizeObserver) return;
+    lastHeight = undefined;
+    await action("resize", { height });
+    await new Promise(requestAnimationFrame);
+    if (!cards?.moving) void fit();
   }
   function animate() {
     if (!window.ResizeObserver) return;
@@ -97,6 +107,7 @@
     const missing = inputFields.filter(field => field.required && !present.has(field.modality));
     const conflict = new Set([...attachments.values()].map(slot)).size < attachments.size;
     submit.disabled = busy || conflict || missing.length > 0 || !present.size;
+    cards?.refresh();
     const message = conflict ? text("workflowFormConflict") : missing.length
       ? text("workflowLauncherMissing").replace("{modalities}", missing.map(field => local(field.label)).join(", "))
       : !present.size ? text("workflowFormProvideInput") : "";
@@ -122,7 +133,8 @@
     finally {
       recorder?.disable(false);
       setBusy(false);
-      if (document.activeElement === document.body) {
+      if (cards && !cards.acceptsInput) cards.focus();
+      else if (document.activeElement === document.body) {
         const previous = focus?.isConnected && focus !== document.body && !focus.closest("[hidden]") ? focus : null;
         (previous ?? typed ?? info).focus();
       }
@@ -218,7 +230,7 @@
       const caption = element("span", label);
       caption.className = "filename";
       const warning = ["partial", "unavailable"].includes(data.document?.status) ? label + " · " + parsed : "";
-      const item = { id, modality, tile, summary, warning };
+      const item = { id, modality, tile, summary, warning, data, name: label };
       const remove = item.remove = button("workflowFormRemove", () => void removeFile(item));
       remove.className = "remove";
       remove.setAttribute("aria-label", text("workflowFormRemove") + " · " + label);
@@ -335,11 +347,34 @@
     if (notices.length) byId("form-feedback").append(element("div", notices.join(" ")));
     if (state.attachments.length) attach({ items: state.attachments });
     else syncFiles();
-    // The shelf grows into the form's top padding without changing its content box.
+    if (state.inline_result) {
+      cards = window.createWorkflowCards({
+        action, attachments, typed, icon, reserve, fit, perform, run, dismiss,
+        busy: () => busy,
+        focusInput() {
+          (typed ?? (canPick ? byId(attachments.size ? "more" : "choose") : tools.querySelector("button")) ?? info)
+            .focus({ preventScroll: true });
+        },
+        restore({ text, items }) {
+          if (typed) {
+            typed.value = text;
+            typed.dispatchEvent(new Event("input"));
+          }
+          for (const item of attachments.values()) forget(item);
+          attach({ items });
+          const take = items.find(item => item.audio);
+          if (take) {
+            recordingId = take.id;
+            recorder?.restore(take);
+          }
+        },
+      });
+    }
+    // Measure the entire deck, including the space reserved for the tilted card.
     if (window.ResizeObserver) {
-      new ResizeObserver(fit).observe(form, { box: "border-box" });
+      new ResizeObserver(fit).observe(deck, { box: "border-box" });
       window.addEventListener("resize", () => {
-        if (!resizing && Math.abs(window.innerHeight - formHeight()) > 1) {
+        if (!resizing && !cards?.moving && Math.abs(window.innerHeight - formHeight()) > 1) {
           lastHeight = undefined;
           void fit();
         }
@@ -349,10 +384,11 @@
   }
 
   const dismiss = () => {
+    cards?.dispose();
     recorder?.dispose();
     void action("cancel").catch(() => {});
   };
-  window.addEventListener("pagehide", () => recorder?.dispose());
+  window.addEventListener("pagehide", () => { cards?.dispose(); recorder?.dispose(); });
   byId("form-close").addEventListener("click", dismiss);
   info.addEventListener("click", () => {
     fields.hidden = !fields.hidden;
@@ -362,15 +398,21 @@
   byId("choose").addEventListener("click", pick);
   byId("more").addEventListener("click", pick);
   window.addEventListener("form-enter", event => {
-    if (canPick && !busy) setDrag(true, event.detail === false);
+    if (canPick && !busy && (!cards || cards.acceptsInput)) setDrag(true, event.detail === false);
   });
   window.addEventListener("form-leave", () => setDrag(false));
   window.addEventListener("form-drop", event => {
     setDrag(false);
-    if (canPick && !busy) void perform(async () => attach(await action("drop", { token: event.detail })));
+    if (canPick && !busy && (!cards || cards.acceptsInput)) void perform(async () => attach(await action("drop", { token: event.detail })));
   });
   document.addEventListener("keydown", event => {
     if (event.isComposing) return;
+    if (event.repeat && ["Escape", "Enter"].includes(event.key)) { event.preventDefault(); return; }
+    if (event.key === "Escape" && (recorder?.cancelTake() || cards?.escape())) {
+      event.preventDefault();
+      return;
+    }
+    if (cards && !cards.acceptsInput) return;
     if (event.key === "Escape") { event.preventDefault(); dismiss(); }
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
@@ -379,6 +421,7 @@
     if (event.key === "Delete" && event.target.className === "remove") event.target.click();
   });
   document.addEventListener("paste", event => {
+    if (cards && !cards.acceptsInput) return;
     if (pasteImage && [...(event.clipboardData?.items ?? [])].some(item => item.type.startsWith("image/"))) {
       event.preventDefault();
       pasteImage();
@@ -386,13 +429,17 @@
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
+    if (!cards || cards.acceptsInput) run();
+  });
+  function run() {
     updateSubmit();
     if (submit.disabled) return;
     void perform(async () => {
-      const reply = await action("submit", { text: typed?.value ?? null });
+      const send = () => action("submit", { text: typed?.value ?? null });
+      const reply = await (cards ? cards.submit(send) : send());
       if (reply?.diagnostic) diagnostic(reply.diagnostic);
     });
-  });
+  }
   use("system");
   core.invoke("input_form_state").then(render).catch(error);
 })();

@@ -28,6 +28,8 @@
       "../renderer/input-form.js",
       "../renderer/recording.js",
       "../renderer/input-form.css",
+      "../renderer/workflow-cards.js",
+      "../renderer/workflow-cards.css",
       "../renderer/screenshot.html",
       "../renderer/screenshot.js",
       "../renderer/screenshot.css",

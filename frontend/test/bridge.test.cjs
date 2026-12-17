@@ -1444,7 +1444,7 @@ test("the launcher keeps focus by workflow ID when checks reorder the list and g
   assert.deepEqual(actions, [{ action: "run", workflowId: "form" }]);
 });
 
-async function inputFormFixture(fields, attachments = {}, reply = () => null, sendsDocuments = false) {
+async function inputFormFixture(fields, attachments = {}, reply = () => null, sendsDocuments = false, inline = false) {
   const document = new EventTarget();
   const elements = new Map();
   const actions = [];
@@ -1455,12 +1455,14 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null, se
     style = {};
     classList = { toggle() {} };
     querySelector(tag) { return this.children.find(child => child.tag === tag); }
+    dataset = {};
+    replaceChildren(...children) { this.children = []; this.append(...children); }
     remove() {
       if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
     }
-    append(...children) { children.forEach(child => { child.parent = this; }); this.children.push(...children); }
+    append(...children) { children.forEach(child => { if (typeof child !== "string") child.parent = this; }); this.children.push(...children); }
     setAttribute() {}
-    focus() {}
+    focus() { document.activeElement = this; }
   }
   document.getElementById = (id) => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -1473,7 +1475,7 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null, se
   let nextId = 0;
   const initial = Object.entries(attachments).map(([modality, name]) => ({ id: String(++nextId), modality, name }));
   const window = Object.assign(new EventTarget(), { __TAURI__: { core: { async invoke(command, args) {
-    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments: initial, sends_documents: sendsDocuments };
+    if (command === "input_form_state") return { language: "en", name: "Notes", fields, attachments: initial, sends_documents: sendsDocuments, inline_result: inline };
     actions.push({ ...args.action });
     const result = await reply(args.action);
     if (result?.name !== undefined) {
@@ -1484,11 +1486,99 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null, se
   loadLocale(window, document);
   document.hasFocus = () => true;
   vm.runInNewContext(rendererSource("recording.js"), { window, document, setInterval() {}, clearInterval() {} });
-  vm.runInNewContext(rendererSource("input-form.js"), { window, document });
+  if (inline) {
+    window.matchMedia = () => Object.assign(new EventTarget(), { matches: true });
+    for (const id of ["copy-result", "edit-result", "expand-result"]) {
+      document.getElementById(id).append(document.createElement("span"));
+    }
+    vm.runInNewContext(rendererSource("workflow-cards.js"), { window, document, clearTimeout, setTimeout, Event });
+  }
+  vm.runInNewContext(rendererSource("input-form.js"), { window, document, Event });
   const settle = () => new Promise(setImmediate);
   await settle();
   return { actions, byId: document.getElementById, settle, window, document };
 }
+
+test("display-only results preserve both drafts, restore ordered files and gate hidden actions", async () => {
+  const { actions, byId, settle, window, document } = await inputFormFixture([
+    { modality: "text", label: "Text", methods: ["typing"], required: true },
+    { modality: "document", label: "Files", methods: ["file"] },
+  ], { document: "same.docx" }, action => {
+    if (action.kind === "submit") return { result: { id: "a", text: "literal <b>result</b>" } };
+    if (action.kind === "file") return { items: [{ id: "2", name: "same.docx", modality: "document" }] };
+  }, false, true);
+  const click = async id => { byId(id).dispatchEvent(new Event("click")); await settle(); };
+  const draft = byId("form-editor").children[0];
+  draft.value = "original";
+  await click("more");
+  byId("form-content").dispatchEvent(new Event("submit"));
+  await settle();
+  assert.equal(document.activeElement, byId("recall"));
+  assert.equal(byId("form-content").inert, true);
+  assert.equal(byId("deliveries").hidden, true);
+  assert.equal(byId("result-text").value, "literal <b>result</b>");
+  window.dispatchEvent(Object.assign(new Event("form-drop"), { detail: "ignored" }));
+  byId("form-content").dispatchEvent(new Event("submit"));
+  assert.deepEqual(actions.map(a => a.kind), ["file", "submit"]);
+  await click("edit-result");
+  byId("result-text").value = "local revision";
+  await click("recall");
+  assert.equal(document.activeElement, draft);
+  assert.equal(byId("result-face").inert, true);
+  draft.value = "new input";
+  byId("files").children[0].children[2].dispatchEvent(new Event("click"));
+  await settle();
+  await click("corner");
+  assert.equal(byId("previous").hidden, false);
+  await click("copy-result");
+  assert.deepEqual(actions.at(-1), { kind: "copy_result", id: "a", text: "local revision" });
+  await click("recall");
+  await click("restore-input");
+  assert.equal(draft.value, "original");
+  await click("corner");
+  assert.deepEqual(byId("minis").children.map(icon => icon.dataset.id), ["1", "2"]);
+  assert.equal(byId("previous").hidden, true);
+  assert.equal(byId("result-text").value, "local revision");
+  assert.equal(actions.filter(a => a.kind === "submit").length, 1);
+  window.dispatchEvent(new Event("pagehide"));
+});
+
+test("stopping, failing and closing a form run cannot replace a successful result", async () => {
+  let finish, count = 0;
+  const { actions, byId, settle, window, document } = await inputFormFixture([
+    { modality: "text", label: "Text", methods: ["typing"], required: true },
+  ], {}, action => {
+    if (action.kind === "stop") finish({ stopped: true });
+    if (action.kind !== "submit") return;
+    window.dispatchEvent(Object.assign(new Event("form-running"), { detail: String(++count) }));
+    if (count === 2) return { result: { id: "2", text: "previous" } };
+    if (count === 4) throw "workflowOperationFailed";
+    return new Promise(resolve => { finish = resolve; });
+  }, false, true);
+  const draft = byId("form-editor").children[0];
+  draft.value = "body";
+  const send = async () => { byId("form-content").dispatchEvent(new Event("submit")); await settle(); };
+  const click = async id => { byId(id).dispatchEvent(new Event("click")); await settle(); };
+  await send();
+  assert.equal(document.activeElement, byId("stop-run"));
+  document.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  await settle();
+  assert.equal(byId("form-content").inert, false);
+  await send();
+  await click("rerun");
+  await click("stop-run");
+  assert.deepEqual(actions.filter(a => a.kind === "stop").map(a => a.id), ["1", "3"]);
+  assert.equal(byId("result-text").value, "previous");
+  await click("rerun");
+  assert.match(byId("result-status").textContent, /Could not finish/);
+  assert.equal(byId("result-text").value, "previous");
+  await click("rerun");
+  window.dispatchEvent(new Event("blur"));
+  finish({ result: { id: "5", text: "too late" } });
+  await settle();
+  assert.equal(actions.at(-1).kind, "cancel");
+  assert.equal(byId("result-text").value, "previous");
+});
 
 test("audio recording gates Run, preserves the last take on cancellation and submits no audio over the form bridge", async () => {
   const { actions, byId, settle } = await inputFormFixture([

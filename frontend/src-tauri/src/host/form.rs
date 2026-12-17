@@ -21,6 +21,7 @@ use tauri::{
 };
 use tokio::sync::{oneshot, watch};
 
+mod cards;
 mod workspace;
 
 const WINDOW_PREFIX: &str = "workflow-form-";
@@ -39,6 +40,7 @@ struct Session {
     fields: Vec<FormField>,
     attachments: Vec<Arc<Attachment>>,
     pending: Option<workspace::PendingDrop>,
+    cards: cards::Cards,
     busy: bool,
     _cancel_on_close: watch::Sender<()>,
 }
@@ -63,6 +65,10 @@ pub(super) enum FormAction {
     Recording { command: recording::Command },
     Remove { modality: Modality, id: String },
     Submit { text: Option<String> },
+    Stop { id: String },
+    Restore { id: String },
+    DiscardResult { id: String },
+    CopyResult { id: String, text: String },
     Cancel,
 }
 
@@ -77,6 +83,7 @@ impl Drop for Activity {
         let mut active = host.form.0.lock().unwrap();
         if let Some(session) = active.as_mut().filter(|session| session.id == self.id) {
             session.busy = false;
+            session.cards.running = None;
         }
     }
 }
@@ -140,7 +147,7 @@ fn check<'a>(
 ) -> Result<&'a mut Session, &'static str> {
     active
         .as_mut()
-        .filter(|session| session.id == id && current(host, session))
+        .filter(|session| session.id == id && current(host, session) && !session.cards.expired())
         .ok_or(STALE)
 }
 
@@ -171,6 +178,7 @@ pub(super) async fn open(
 ) -> Result<(), &'static str> {
     let host = app.state::<Host>();
     let (release, mut closed) = watch::channel(());
+    let watch_result = cards::supported(&item);
     let session = Session {
         id,
         origin,
@@ -178,6 +186,7 @@ pub(super) async fn open(
         item,
         attachments: Vec::new(),
         pending: None,
+        cards: cards::Cards::default(),
         busy: false,
         _cancel_on_close: release,
     };
@@ -198,10 +207,21 @@ pub(super) async fn open(
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::select! {
-            _ = closed.changed() => {},
-            _ = tokio::time::sleep(LIFETIME) => close(&app, id),
+        let deadline = tokio::time::sleep(LIFETIME);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                _ = closed.changed() => return,
+                _ = &mut deadline => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)), if watch_result => {
+                    let host = app.state::<Host>();
+                    if check(&host, &mut host.form.0.lock().unwrap(), id).is_err() {
+                        break;
+                    }
+                }
+            }
         }
+        close(&app, id);
     });
     Ok(())
 }
@@ -293,6 +313,7 @@ pub(super) fn input_form_state(window: WebviewWindow) -> Result<Value, &'static 
     let session = check(&host, &mut active, id)?;
     Ok(json!({
         "name": session.item.workflow.name,
+        "inline_result": cards::supported(&session.item),
         "uses_model": session.item.workflow.nodes.iter().any(|node| node.kind.model_modalities().is_some()),
         "sends_documents": session.item.workflow.nodes.iter().any(|node|
             node.kind.model_modalities().is_some_and(|m| m.contains(&Modality::Document))),
@@ -313,6 +334,11 @@ pub(super) async fn input_form_action(
         return Ok(Value::Null);
     }
     let host = window.state::<Host>();
+    if let FormAction::Stop { id: run } = action {
+        let mut active = host.form.0.lock().unwrap();
+        check(&host, &mut active, id)?.cards.stop(&run)?;
+        return Ok(Value::Null);
+    }
     if let FormAction::Resize { height } = action {
         check(&host, &mut host.form.0.lock().unwrap(), id)?;
         workspace::resize(&window, height)?;
@@ -421,6 +447,20 @@ pub(super) async fn input_form_action(
             Ok(Value::Null)
         }
         FormAction::Submit { text } => submit(&activity, &window, text).await,
+        FormAction::Restore { id: result } => {
+            let mut active = host.form.0.lock().unwrap();
+            let session = check(&host, &mut active, id)?;
+            session.attachments = session.cards.snapshot(&result)?.clone();
+            session.pending = None;
+            Ok(Value::Null)
+        }
+        FormAction::CopyResult { id: result, text } => cards::copy(window, id, result, text).await,
+        FormAction::DiscardResult { id: result } => {
+            let mut active = host.form.0.lock().unwrap();
+            check(&host, &mut active, id)?.cards.discard(&result)?;
+            Ok(Value::Null)
+        }
+        FormAction::Stop { .. } => unreachable!(),
         FormAction::Cancel | FormAction::Resize { .. } | FormAction::Drop { .. } => unreachable!(),
     }
 }
@@ -553,6 +593,9 @@ async fn submit(
     let InputOutcome::Ready { data, .. } = outcome else {
         return Ok(json!({"diagnostic": outcome.diagnostic()}));
     };
+    if cards::supported(&item) {
+        return cards::run(activity, window, &item, workspace.path(), data).await;
+    }
     restore_origin(activity, window, origin).await?;
     let epoch = desktop::focus_epoch();
     check(&host, &mut host.form.0.lock().unwrap(), activity.id)?;
