@@ -51,7 +51,6 @@ main { display: grid; grid-template-columns: minmax(0,1fr); align-items: center;
 #source > div { transform-origin: 50% 0; transition: transform var(--duration) var(--ease) }
 #source:not(.open) > div { transform: scale(.96) }
 #source.open { transition-delay: 0s }
-#workspace[data-phase=compare] #source > div { padding-bottom: 10px }
 .grid {
   display: flex; align-items: center; gap: 12px; min-width: 0;
   background: linear-gradient(90deg,#67779822 1px,transparent 1px) center / 11px 11px,
@@ -127,9 +126,52 @@ textarea::placeholder { color: #9299ac }
 #minis svg { width: 23px; height: 23px }
 #summary { text-overflow: ellipsis; overflow: hidden }
 #restore { margin-left: auto; color: var(--blue) }
-#workspace[data-phase=compare] .shelf { margin-right: 0; border-radius: var(--r) var(--r) 0 0 }
-#workspace[data-phase=compare] .composer, .dragging .composer { border-top-right-radius: 0 }
-#workspace[data-phase=compare] .composer::before { right: 0 }
+/* The origin tab and the full input occupy the same slot in the deck. */
+#workspace {
+  --tilt: 4.5deg;
+  --reveal: clamp(56px, 8vw, 78px);
+  --offset: clamp(13px, 85px - 8vw, 22px);
+}
+#workspace[data-phase=compare] { padding-bottom: var(--reveal) }
+#workspace:is([data-phase=compare], .dealing) .fold,
+#workspace:is([data-phase=compare], .dealing) .fold > div { transition: none }
+#workspace:is([data-phase=compare], .dealing) .shelf { margin-right: 0; border-radius: var(--r) var(--r) 0 0; transition: none }
+#workspace:is([data-phase=compare], .dealing) .composer, .dragging .composer { border-top-right-radius: 0 }
+#workspace:is([data-phase=compare], .dealing) .composer::before { right: 0 }
+#workspace[data-phase=compare] #source, .dealing #source {
+  position: relative; z-index: 2; border-radius: var(--r);
+  box-shadow: 0 4px 9px #202f5612, 0 14px 32px -8px #2b3d713b;
+}
+#result { transform-origin: bottom left }
+#result > div { position: relative }
+#workspace[data-phase=compare]:not(.dealing) #result {
+  position: absolute; inset: 20px 2.5% calc(var(--reveal) - var(--offset)) 1%;
+  transform: rotate(var(--tilt));
+}
+#workspace[data-phase=compare] #result > div, .dealing #result > div { border-radius: var(--r) }
+#workspace[data-phase=compare] article, .dealing article { height: 100% }
+#corner {
+  position: absolute; inset: 0; border-radius: inherit; align-items: flex-end; justify-content: flex-end;
+  padding: 0 23px 15px; color: #4352b7; background: linear-gradient(160deg, #e1e9fa, #f8faff 84%);
+}
+#corner::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px #96a7e4;
+}
+#corner span { display: flex; align-items: center; gap: 8px; height: 34px; font-size: 15px; font-weight: 550 }
+#corner .icon:last-child { transform: rotate(180deg); width: 16px }
+#corner:active { transform: none }
+#corner:is(:hover, :focus-visible) span { color: #3545e6 }
+#corner:focus-visible { outline-offset: -3px }
+#workspace[data-phase=compare]:not(.dealing) #result { transition: translate .24s var(--ease) }
+#workspace[data-phase=compare] #result:has(#corner:is(:hover,:focus-visible)) { translate: 0 5px }
+/* Keep both faces mounted while the cards pass one another. */
+#workspace.dealing .fold:not(#progress) {
+  position: absolute; inset: 0 0 auto; grid-template-rows: 1fr; opacity: 1; transition: none;
+}
+#workspace.dealing #source > div { transform: none }
+#workspace.dealing #result { z-index: 1 }
+#workspace.dealing #origin { z-index: 1 }
 .process { padding: 35px 30px }
 .process > div:first-child { display: flex; gap: 15px; align-items: center; font-size: 18px }
 #step { font-weight: 500 }
@@ -166,18 +208,8 @@ nav b { display: inline-grid; place-items: center; font: 500 13px "Segoe UI",san
 nav [aria-current] { color: var(--blue); font-weight: 550 }
 nav [aria-current] b { background: var(--blue); border-color: transparent; color: white; box-shadow: 0 2px 7px #4748f533 }
 footer p { font-size: 12px; color: #77839b; margin: 14px 0 0 }
-@media (max-height: 900px) and (min-width: 651px) {
-  body:has(#workspace[data-phase=compare]) header { padding-block: 14px }
-  body:has(#workspace[data-phase=compare]) main { padding-block: 6px 43px }
-  body:has(#workspace[data-phase=compare]) footer { padding-block: 6px 14px }
-  #workspace[data-phase=compare] .entry { padding-block: 14px 10px }
-  #workspace[data-phase=compare] #draft { height: 36px }
-  #workspace[data-phase=compare] .grid { padding-block: 5px; min-height: 84px }
-  #workspace[data-phase=compare] .file svg.art { width: 48px; height: 48px }
-  #workspace[data-phase=compare] #hint { top: calc(100% + 13px) }
-}
 /* The full input shelf becomes the tab instead of disappearing between frames. */
-.morph .fold, .morph .fold > div { transition: none }
+.morph .fold, .morph .fold > div, .snap .fold, .snap .fold > div { transition: none }
 .morph #source.open #shelf, .morph #origin.open #recall { view-transition-name: shelf }
 .morph #source.open .composer, .morph #progress.open .processing, .morph #result.open article { view-transition-name: surface }
 .morph #source.open .file:nth-child(1) .art, .morph #origin.open #minis svg:nth-child(1) { view-transition-name: file-one }
@@ -213,6 +245,10 @@ header, main, footer { transition: padding var(--duration) var(--ease) }
   #count, #restore { display: none }
   #recall { padding: 0 10px; gap: 5px; font-size: 13px }
   #hint { font-size: 12px; top: calc(100% + 18px) }
+  #workspace { --tilt: 4deg; --offset: 35px; --reveal: 72px }
+  #workspace[data-phase=compare]:not(.dealing) #result { right: 5% }
+  #corner { padding: 0 15px 7px }
+  #corner span { font-size: 13px; gap: 5px }
   nav { gap: 2px }
   nav button { gap: 4px; font-size: 12px; padding: 4px }
   nav b { width: 20px; height: 20px }

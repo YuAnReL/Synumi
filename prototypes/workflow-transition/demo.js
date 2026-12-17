@@ -9,6 +9,7 @@ const stages = ["正在整理输入资料", "正在提取会议要点", "正在�
 let files = [], phase = "input", last = null, pending = null, output = "";
 let slow = false, recording = false, editing = false, wide = false;
 let frame, noteTimer, copyTimer, transition;
+let deal = [];
 
 function icon(symbol, className = "icon") {
   const ns = "http://www.w3.org/2000/svg";
@@ -56,9 +57,9 @@ function sync() {
   $("originTitle").textContent = dirty && !pending ? "已修改输入" : "原始输入";
   $("summary").textContent = $("draft").value.trim() || files.join("、");
   $("summary").title = $("summary").textContent;
-  $("draft").style.height = "";
   if (phase === "input" || phase === "compare") {
     const draft = $("draft");
+    draft.style.height = "";
     if (draft.scrollHeight > draft.clientHeight) draft.style.height = draft.scrollHeight + "px";
   }
 }
@@ -103,9 +104,9 @@ function hint() {
   } else if (phase === "running") {
     target.textContent = last ? "新结果生成前，保留上一次输出" : "输入已保留，随时可以停止";
   } else if (phase === "compare") {
-    target.textContent = "修改上方输入后重新运行，或点击顶部收起";
+    target.replaceChildren("点击右下角查看结果，或按 ", shortcut("Esc"));
   } else {
-    target.textContent = changed() ? "输入已修改，当前显示上一次结果" : "点击上方「原始输入」，对照或修改内容";
+    target.textContent = changed() ? "输入已修改，当前显示上一次结果" : "点击上方「原始输入」，查看或修改内容";
   }
 }
 function notice(text) {
@@ -117,7 +118,75 @@ function fold(id, show, interactive = show) {
   $(id).classList.toggle("open", show);
   $(id).inert = !interactive;
 }
+function settleDeck() {
+  if (deal.length) deal[0].onfinish = null;
+  for (const motion of deal) motion.cancel();
+  deal = [];
+  workspace.classList.remove("dealing");
+  workspace.style.height = "";
+  $("corner").hidden = phase !== "compare";
+}
+
+function cardLayout() {
+  const result = $("result");
+  return {
+    top: workspace.getBoundingClientRect().top,
+    height: workspace.offsetHeight,
+    left: result.offsetLeft, y: result.offsetTop,
+    width: result.offsetWidth, resultHeight: result.offsetHeight,
+    tilt: getComputedStyle(result).transform
+  };
+}
+
+function swapCards(next) {
+  const drawing = next === "compare";
+  workspace.classList.add("snap");
+  const before = cardLayout();
+  render(next);
+  const after = cardLayout();
+  workspace.classList.remove("snap");
+  const front = drawing ? before : after;
+  const back = drawing ? after : before;
+  workspace.style.height = after.height + "px";
+  workspace.classList.add("dealing");
+  $("corner").hidden = false;
+  const timing = { duration: slow ? 1280 : 640, direction: drawing ? "normal" : "reverse", fill: "both" };
+  const animate = (element, frames) => deal.push(element.animate(frames, timing));
+  const pull = "cubic-bezier(.36,0,.4,1)";
+  const land = "cubic-bezier(.2,.82,.22,1)";
+  // The input clears the upper edge first. Swap the stacking order in the gap.
+  const gap = Math.min(140, window.innerHeight * .18);
+  const rise = Math.min(gap, Math.max(12, back.top - 14));
+  const start = front.top - after.top, end = back.top - after.top;
+  const lift = end - rise;
+  const lower = lift + $("source").offsetHeight + 20;
+  animate($("origin"), [
+    { transform: `translateY(${start}px)`, opacity: 1 },
+    { transform: `translateY(${lift * .23}px)`, opacity: 0, offset: .1 },
+    { opacity: 0 }
+  ]);
+  animate($("source"), [
+    { transform: `translateY(${start}px) scale(.96)`, opacity: 0, zIndex: 0, easing: pull },
+    { opacity: 1, offset: .22 },
+    { transform: `translateY(${lift}px) rotate(-1.3deg)`, zIndex: 0, offset: .43, easing: land },
+    { zIndex: 2, offset: .44 },
+    { transform: `translateY(${end}px)`, opacity: 1, zIndex: 2 }
+  ]);
+  animate($("result"), [
+    { transform: `translateY(${start + front.y}px)`, height: front.resultHeight + "px", width: front.width + "px", easing: pull },
+    { transform: `translateY(${lower}px) rotate(1.5deg)`, offset: .43, easing: land },
+    { height: front.resultHeight + "px", offset: .64, easing: land },
+    { transform: `translate(${back.left}px,${end + back.y}px) ${back.tilt}`, height: back.resultHeight + "px", width: back.width + "px" }
+  ]);
+  // Hide the old copy controls before lettering appears on the exposed corner.
+  animate($("corner"), [{ opacity: 0 }, { opacity: 0, offset: .45 }, { opacity: 1, offset: .65 }, { opacity: 1 }]);
+  animate($("corner").querySelector("span"), [{ opacity: 0 }, { opacity: 0, offset: .65 }, { opacity: 1 }]);
+  deal.push($("hint").animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }],
+    { ...timing, direction: "normal" }));
+  deal[0].onfinish = settleDeck;
+}
 function show(next) {
+  if (deal.length) settleDeck();
   // Match the source shelf to the small tab, and keep the main card in place
   // while its contents change. Re-runs leave the old result mounted below it.
   const morph = (phase === "input" && next === "running" && !last) ||
@@ -127,7 +196,13 @@ function show(next) {
     transition = null;
     document.documentElement.classList.remove("morph");
   }
-  if (!morph || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const swap = (phase === "output" && next === "compare") || (phase === "compare" && next === "output");
+  if (swap && !reduce) {
+    swapCards(next);
+    return;
+  }
+  if (!morph || !document.startViewTransition || reduce) {
     render(next);
     return;
   }
@@ -146,14 +221,15 @@ function render(next) {
   const compare = next === "compare", busy = next === "running";
   phase = workspace.dataset.phase = next;
   workspace.classList.remove("dragging");
-  fold("origin", next !== "input", !busy);
+  fold("origin", next !== "input" && !compare, next === "output");
   fold("source", next === "input" || compare);
   fold("progress", busy);
   fold("result", compare || next === "output" || (busy && !!last), !busy);
   $("recall").setAttribute("aria-expanded", compare);
-  $("restore").textContent = compare ? "收起" : busy ? "已保留" : "查看";
+  $("restore").textContent = busy ? "已保留" : "查看";
+  document.querySelector("article").inert = compare;
+  $("corner").hidden = !compare;
   $("run").querySelector("span").textContent = compare ? "重新运行" : "运行";
-  $("rerun").hidden = compare;
   for (const button of buttons) {
     if (button.dataset.view === phase) button.setAttribute("aria-current", "step");
     else button.removeAttribute("aria-current");
@@ -279,7 +355,15 @@ function reset() {
 $("run").onclick = $("rerun").onclick = run;
 $("stop").onclick = stopRun;
 $("reset").onclick = reset;
-$("recall").onclick = () => visit(phase === "compare" ? "output" : "compare");
+$("recall").onclick = () => {
+  visit("compare");
+  $("draft").focus({ preventScroll: true });
+};
+$("corner").onclick = () => {
+  visit("output");
+  if (phase === "output") $("recall").focus({ preventScroll: true });
+};
+window.addEventListener("resize", () => { if (deal.length) settleDeck(); });
 $("back").onclick = () => visit("input");
 $("revert").onclick = () => { load(last); notice("已还原上次运行使用的输入"); };
 $("draft").oninput = sync;

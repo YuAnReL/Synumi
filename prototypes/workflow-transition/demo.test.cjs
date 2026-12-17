@@ -19,6 +19,20 @@ test("workflow transition demo", async t => {
   const names = page.locator("#files .file > span");
   const draft = page.locator("#draft");
   const click = id => page.locator("#" + id).click();
+  const settle = () => page.waitForSelector("#workspace:not(.dealing)");
+  async function returnByCorner() {
+    await settle();
+    const source = await page.locator("#source").boundingBox();
+    const result = await page.locator("#result").boundingBox();
+    const label = await page.locator("#corner span").boundingBox();
+    assert.ok(result.y < source.y + source.height / 2, "the cards overlap");
+    assert.ok(label.y >= source.y + source.height, "the return action is fully exposed");
+    assert.equal(await page.locator("article").evaluate(el => el.inert), true);
+    await page.mouse.click(label.x + label.width / 2, label.y + label.height / 2);
+    await phase("output");
+    await settle();
+    assert.equal(await page.locator("article").evaluate(el => el.inert), false);
+  }
   await open();
 
   await t.test("the input folds, stop preserves the draft and the same files", async () => {
@@ -61,6 +75,22 @@ test("workflow transition demo", async t => {
     assert.equal(await names.count(), 3);
   });
 
+  await t.test("drawing the input and returning by the tilted corner preserve both cards", async () => {
+    await draft.fill("修改后保留的输入");
+    await returnByCorner();
+    assert.equal(await summary.textContent(), "修改后保留的输入");
+    assert.match(await page.textContent("#content"), /编辑后的摘要/);
+    await click("recall");
+    await settle();
+    assert.equal(await draft.inputValue(), "修改后保留的输入");
+    assert.equal(await names.count(), 3);
+    await page.keyboard.press("Escape");
+    await phase("output");
+    await settle();
+    await click("recall");
+    await settle();
+  });
+
   await t.test("reset cancels pending completion and compact screens have no horizontal overflow", async () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 360, height: 740 });
@@ -75,6 +105,7 @@ test("workflow transition demo", async t => {
       await page.click(`[data-view="${view}"]`);
       await phase(view);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+      if (view === "compare") await returnByCorner();
     }
   });
   assert.deepEqual(errors, []);
