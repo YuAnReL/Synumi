@@ -24,12 +24,8 @@ use uuid::Uuid;
 use super::SavedWorkflow;
 
 const ENTRY_LIMIT: usize = 64;
-const ENTRY_KINDS: [Input; 5] = [
-    Input::FocusedText, Input::SelectedText, Input::Clipboard, Input::File, Input::Microphone,
-];
-
 pub(super) fn entry_capabilities() -> Value {
-    json!(ENTRY_KINDS.map(|kind| json!({"kind": kind, "modalities": kind.modalities()})))
+    workflow::input_entry_capabilities()
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -145,7 +141,7 @@ impl InputEntries {
     }
 
     pub(super) fn list(&self) -> Vec<Entry> {
-        ENTRY_KINDS
+        Input::ENTRY_KINDS
             .into_iter()
             .filter_map(default_entry)
             .chain(self.saved.lock().unwrap().iter().cloned())
@@ -576,7 +572,19 @@ pub(super) fn preview(data: &Data, workspace: &CaptureWorkspace) -> Value {
     })
 }
 
-pub(super) async fn simulate(
+pub(super) async fn preview_input(
+    workflow: &Workflow,
+    workspace: &Path,
+    sample: Option<Data>,
+    launch: super::LaunchCondition,
+) -> InputOutcome {
+    match launch {
+        super::LaunchCondition::OpenForm => workflow::submit_form_input(workflow, workspace, sample.unwrap_or_default()).await,
+        super::LaunchCondition::MatchInput => simulate(workflow, workspace, sample).await,
+    }
+}
+
+async fn simulate(
     workflow: &Workflow,
     workspace: &Path,
     sample: Option<Data>,

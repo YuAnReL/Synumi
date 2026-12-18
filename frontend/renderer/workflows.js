@@ -160,7 +160,8 @@
     ui("test-save").disabled = busy || !caseDirty;
     const needsSources = ui("launch-condition").value === "match_input";
     const changedLaunchCondition = id && ui("launch-condition").value !== savedLaunchCondition;
-    setCopy("launch-hint", needsSources && usesMicrophone() ? "recordingMatchHint"
+    setCopy("launch-hint", needsSources && interactiveInput() ? "workflowInteractiveMatchHint"
+      : needsSources && usesMicrophone() ? "recordingMatchHint"
       : needsSources ? "workflowLaunchMatchHint" : "workflowLaunchFormHint");
     updateSaveState(invalidParameters, busy || invalidParameters || !draft ||
       (!changedLaunchCondition && !dependenciesReady) ||
@@ -280,6 +281,9 @@
   function usesMicrophone() {
     return Object.values(scriptedInput()?.sources ?? {}).includes("microphone");
   }
+  function defaultLaunch() {
+    return interactiveInput() || usesMicrophone() ? "open_form" : "match_input";
+  }
   async function openDraft(saved = null, imported = null) {
     closeSession();
     session = crypto.randomUUID();
@@ -289,7 +293,7 @@
     ui("read-only").hidden = !builtin;
     draft = saved?.workflow ?? imported;
     launchEdited = Boolean(saved);
-    ui("launch-condition").value = saved?.launch_condition ?? (usesMicrophone() ? "open_form" : "match_input");
+    ui("launch-condition").value = saved?.launch_condition ?? defaultLaunch();
     savedLaunchCondition = saved ? ui("launch-condition").value : null;
     parameterInputs = [];
     bindingControls = [];
@@ -367,6 +371,12 @@
     return say(change === "added" ? "workflowAddedByAgent" : "workflowUpdatedByAgent");
   }
   const localized = (label) => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
+  function fieldDetails(field) {
+    const keys = { typing: "workflowMethodType", paste: "workflowMethodPaste", file: "workflowInputChooseFile",
+      microphone: "workflowMicrophone", screenshot: "workflowScreenshotTake" };
+    return [modeName(field.modality), say(field.required ? "workflowFormRequired" : "workflowFormOptional"),
+      ...field.methods.map(method => say(keys[method]))].join(" · ");
+  }
 
   function nodeInspector(workflow, node) {
     const modeNames = (list) => list.map(modeName).join(", ");
@@ -376,7 +386,7 @@
     if (node.type === "input" && node.mode === "interactive") {
       facts.push([say("workflowInputSource"), say("workflowLauncherInteractive")]);
       for (const field of node.fields) {
-        facts.push([localized(field.label), [modeName(field.modality), field.required && say("workflowFormRequired")].filter(Boolean).join(" · ")]);
+        facts.push([localized(field.label), fieldDetails(field)]);
       }
       if (node.script) source = { label: say("workflowNodeCode"), path: node.script, text: workflow.scripts?.[node.script] };
     } else if (node.type === "input" && node.script) {
@@ -499,7 +509,7 @@
     ui("scripted-input").hidden = !node;
     ui("interactive-input").hidden = !form;
     if (form) ui("interactive-fields").replaceChildren(...form.fields.map((field) => elem("li",
-      [localized(field.label), modeName(field.modality), field.required ? say("workflowFormRequired") : ""].filter(Boolean).join(" · "))));
+      [localized(field.label), fieldDetails(field)].join(" · "))));
     bindingControls = [];
     if (ui("entries-panel").hidden) {
       closeMicTest();
@@ -1375,6 +1385,7 @@
           input_modalities: draft && !managedInput() ? checked("input") : [],
           input_source: manualSource && !managedInput() ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
+        launch_condition: ui("launch-condition").value, launch_edited: launchEdited,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
         dependency_error: dependencyError || null,
@@ -1398,7 +1409,7 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
-        if (!launchEdited && usesMicrophone()) ui("launch-condition").value = "open_form";
+        if (!id && !launchEdited) ui("launch-condition").value = result.launch_condition ?? defaultLaunch();
         if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;
         dependenciesReady = !draft.dependencies;

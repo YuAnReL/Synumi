@@ -4,6 +4,10 @@ Scripted Input uses version 5 for ordinary text and media, version 8 for documen
 
 ## Author the node
 
+For existing data use **Run when input matches**. For per-run entry choose **Always open, then enter input**. The generated form offers typing and pasting text, uploading or pasting an image or taking a screenshot, uploading or recording audio, and uploading video or documents. The user can stage up to eight attachments, including multiple documents, one audio clip and one shared image/video slot. Use [version 6](interactive-input.md) for a text/media form with custom controls. Use version 8 for documents. Launch settings stay local.
+
+An interactive screenshot reaches scripted Input through `await input.read("$form", "image")`. A previously copied screenshot uses a declared clipboard alias and the image modality. Never declare `screenshot` or `$form` as an entry kind. Neither matching nor an Input script can capture the screen.
+
 Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, `file`, and `microphone`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
 
 Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio can use `file` or `microphone`. Video and documents use `file`.

@@ -39,6 +39,16 @@ pub enum Modality {
 }
 
 impl Modality {
+    pub(crate) fn form_methods(self) -> &'static [FormMethod] {
+        use FormMethod::{File, Microphone, Paste, Screenshot, Typing};
+        match self {
+            Self::Text => &[Typing, Paste],
+            Self::Image => &[File, Paste, Screenshot],
+            Self::Audio => &[File, Microphone],
+            Self::Video | Self::Document | Self::File => &[File],
+        }
+    }
+
     /// Documents are rendered locally and travel on the provider's text channel.
     pub fn model_capability(self) -> Self {
         if self == Self::Document { Self::Text } else { self }
@@ -128,6 +138,10 @@ pub enum Input {
 }
 
 impl Input {
+    pub const ENTRY_KINDS: [Self; 5] = [
+        Self::FocusedText, Self::SelectedText, Self::Clipboard, Self::File, Self::Microphone,
+    ];
+
     pub fn modalities(self) -> &'static [Modality] {
         match self {
             Self::FocusedText | Self::SelectedText => &[Modality::Text],
@@ -164,18 +178,6 @@ pub enum FormMethod {
     File,
     Microphone,
     Screenshot,
-}
-
-impl FormMethod {
-    fn supports(self, modality: Modality) -> bool {
-        match self {
-            Self::Typing => modality == Modality::Text,
-            Self::Paste => matches!(modality, Modality::Text | Modality::Image),
-            Self::File => matches!(modality, Modality::Image | Modality::Audio | Modality::Video | Modality::Document | Modality::File),
-            Self::Microphone => modality == Modality::Audio,
-            Self::Screenshot => modality == Modality::Image,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -608,14 +610,13 @@ impl Workflow {
         let Some((_, modalities)) = self.input_spec() else { return Vec::new() };
         let required = self.required_input_modalities();
         modalities.iter().map(|&modality| {
-            use FormMethod::{File, Paste, Screenshot, Typing};
-            let (en, cn, tw, methods) = match modality {
-                Modality::Text => ("Text", "文本", "文字", vec![Typing, Paste]),
-                Modality::Image => ("Image", "图片", "圖片", vec![File, Paste, Screenshot]),
-                Modality::Document => ("Document", "文档", "文件", vec![File]),
-                Modality::File => ("File", "文件", "檔案", vec![File]),
-                Modality::Audio => ("Audio", "音频", "音訊", vec![File, FormMethod::Microphone]),
-                Modality::Video => ("Video", "视频", "影片", vec![File]),
+            let (en, cn, tw) = match modality {
+                Modality::Text => ("Text", "文本", "文字"),
+                Modality::Image => ("Image", "图片", "圖片"),
+                Modality::Document => ("Document", "文档", "文件"),
+                Modality::File => ("File", "文件", "檔案"),
+                Modality::Audio => ("Audio", "音频", "音訊"),
+                Modality::Video => ("Video", "视频", "影片"),
             };
             FormField {
                 modality,
@@ -625,7 +626,7 @@ impl Workflow {
                         .and_then(|n| n.description.clone())
                 } else { None },
                 required: required.contains(&modality),
-                methods,
+                methods: modality.form_methods().to_vec(),
             }
         }).collect()
     }
@@ -792,7 +793,7 @@ impl Workflow {
                             !field.label.valid() || field.hint.as_ref().is_some_and(|hint| !hint.valid())
                                 || field.methods.is_empty()
                                 || field.methods.iter().collect::<HashSet<_>>().len() != field.methods.len()
-                                || !field.methods.iter().all(|method| method.supports(field.modality))
+                                || !field.methods.iter().all(|method| field.modality.form_methods().contains(method))
                         })
                     {
                         return Err("workflowInputFormInvalid");

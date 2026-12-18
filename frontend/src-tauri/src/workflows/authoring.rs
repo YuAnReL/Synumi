@@ -1,5 +1,5 @@
 use super::test_cases::{CaseAddress, CaseSource, TestCase};
-use super::{acquisition, read_report, reports, valid_id, AppHandle, DebugRun, Generate, ModuleHost, Workflows};
+use super::{acquisition, read_report, reports, valid_id, AppHandle, DebugRun, Generate, LaunchCondition, ModuleHost, Workflows};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -34,9 +34,31 @@ struct AuthorSession {
 }
 
 pub(super) struct TrialMetadata {
+    pub launch_condition: LaunchCondition,
     pub file: Option<workflow::FileSnapshot>,
     pub request: String,
     pub revision: String,
+}
+
+impl Generate {
+    fn launch_pinned(&self) -> bool {
+        self.id.is_some() || self.launch_edited
+    }
+
+    fn select_launch(&mut self, candidate: &Workflow, suggestion: Option<LaunchCondition>) {
+        if self.launch_pinned() {
+            return;
+        }
+        if candidate.interactive_input().is_some() {
+            self.launch_condition = LaunchCondition::OpenForm;
+        } else if let Some(condition) = suggestion {
+            self.launch_condition = condition;
+        } else if candidate.scripted_input().is_some_and(|(spec, _)| spec.sources.values().any(|kind| *kind == Input::Microphone)) {
+            self.launch_condition = LaunchCondition::OpenForm;
+        } else if self.request.draft.as_ref().is_some_and(|draft| draft.interactive_input().is_some()) {
+            self.launch_condition = LaunchCondition::MatchInput;
+        }
+    }
 }
 
 impl AuthorSessions {
@@ -343,7 +365,6 @@ impl Workflows {
             "selected_trial":selected_trial.as_ref().map(report_summary),
             "dependency_error":generate.dependency_error.as_deref().map(|error| clipped(error, 1024)),
             "previous_activity":(!turn.previous_activity.is_empty()).then_some(&turn.previous_activity),
-            "input_entry_capabilities":super::acquisition::entry_capabilities(),
             "attached_input_file":generate.input_file.as_deref()
                 .and_then(|path| Path::new(path).file_name()?.to_str()),
         });
@@ -365,6 +386,8 @@ impl Workflows {
                 })
                 .unwrap_or_default();
             context["state"] = json!({
+                "launch_condition":generate.launch_condition,
+                "launch_pinned":generate.launch_pinned(),
                 "revision":turn.revision,
                 "profile":generate.profile,
                 "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
@@ -448,7 +471,13 @@ impl Workflows {
                 };
                 context["last_result"] = match candidate {
                     Ok(candidate) => {
-                        let run = workflow::execution_changed(
+                        let previous_launch = generate.launch_condition;
+                        generate.select_launch(&candidate, args.suggested_launch_condition);
+                        let launch_changed = previous_launch != generate.launch_condition;
+                        if launch_changed {
+                            turn.trial = None;
+                        }
+                        let run = launch_changed || workflow::execution_changed(
                             generate.request.draft.as_ref(),
                             &candidate,
                         );
@@ -460,7 +489,7 @@ impl Workflows {
                         );
                         let revision =
                             draft_revision(Some(&candidate), generate.profile.as_deref());
-                        if revision != turn.revision {
+                        if launch_changed || revision != turn.revision {
                             turn.revision = revision;
                             turn.verification = "workflowAgentStructureChecked";
                             turn.verification_error = None;
@@ -540,6 +569,7 @@ impl Workflows {
         Ok(json!({
             "message":message, "notice":notice,
             "draft":if turn.changed { generate.request.draft.as_ref() } else { None },
+            "launch_condition":generate.launch_condition,
             "verification": if turn.changed || turn.trial.is_some() { Some(turn.verification) } else { None },
             "verification_error":turn.verification_error,
             "revision":turn.revision, "trial":turn.current_trial(),
@@ -724,7 +754,7 @@ impl Workflows {
                     let result = tokio::select! {
                         biased;
                         _ = turn.cancel.changed() => return json!({"error":"workflowAgentCancelled"}),
-                        result = acquisition::simulate(candidate, workspace.path(), None) => result,
+                        result = acquisition::preview_input(candidate, workspace.path(), None, generate.launch_condition) => result,
                     };
                     return json!({"input_acquisition":{"empty":result.diagnostic()},"error":"workflowSampleRequired",
                         "revision":turn.revision});
@@ -760,6 +790,7 @@ impl Workflows {
                 sample: sample.sample.clone(),
                 real_actions: false,
                 author: Some(TrialMetadata {
+                    launch_condition: generate.launch_condition,
                     file: turn.sample_file.clone(),
                     request: generate.request_id.clone(),
                     revision: turn.revision.clone(),
@@ -950,7 +981,7 @@ fn report_summary(record: &Value) -> Value {
         "sample_source":record["sample_source"],"path":path,"delivery":report["delivery"],
         "error":report["error"],"expectation_matched":record["expectation_matched"],
         "test_case":record["test_case"]["revision"],"test_evaluation":record["test_evaluation"],
-        "input_acquisition":record["input_acquisition"],
+        "input_acquisition":record["input_acquisition"],"launch_condition":record["launch_condition"],
         "result":record["result"].as_str().map(|text| clipped(text, 512)),
     })
 }
@@ -981,6 +1012,55 @@ fn verification(record: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_forms_open_automatically_but_user_launch_choices_survive_edits() {
+        let mut generate: Generate = serde_json::from_value(json!({
+            "session":"session","request_id":"request","request":{"turn":1,"instruction":"Capture"}
+        })).unwrap();
+        let form: Workflow = serde_json::from_value(json!({
+            "version":6,"name":"Capture","nodes":[
+                {"id":"source","name":"Capture","type":"input","mode":"interactive","modalities":["image"],
+                 "fields":[{"modality":"image","label":"Capture","required":true,"methods":["screenshot"]}]}
+            ],"routes":[],"wires":[]
+        })).unwrap();
+        let script = workflow::default_polish(&Value::Null);
+        generate.select_launch(&form, None);
+        assert_eq!(generate.launch_condition, LaunchCondition::OpenForm);
+        generate.request.draft = Some(form.clone());
+        generate.select_launch(&script, None);
+        assert_eq!(generate.launch_condition, LaunchCondition::MatchInput);
+        generate.select_launch(&script, Some(LaunchCondition::OpenForm));
+        assert_eq!(generate.launch_condition, LaunchCondition::OpenForm);
+        generate.launch_edited = true;
+        generate.select_launch(&script, Some(LaunchCondition::MatchInput));
+        assert_eq!(generate.launch_condition, LaunchCondition::OpenForm);
+        generate.id = Some("published".into());
+        generate.launch_edited = false;
+        generate.launch_condition = LaunchCondition::MatchInput;
+        generate.select_launch(&form, Some(LaunchCondition::OpenForm));
+        assert_eq!(generate.launch_condition, LaunchCondition::MatchInput);
+    }
+
+    #[tokio::test]
+    async fn author_preview_uses_the_selected_input_contract() {
+        let mut flow = workflow::default_polish(&Value::Null);
+        let path = flow.scripted_input().unwrap().0.script.clone();
+        flow.scripts.insert(path, r#"
+            async function run(input) {
+                if (!input.hasFormInput) return {status:"ready", data:{text:"matched"}};
+                const read = await input.read("$form", "text");
+                if (read.source !== "$form" || input.lastCopyAgeMs !== null) throw Error();
+                return {status:"ready", data:read.data};
+            }
+        "#.into());
+        for (launch, expected) in [(LaunchCondition::OpenForm, "submitted"), (LaunchCondition::MatchInput, "matched")] {
+            let sample = workflow::Data::text("submitted".into());
+            let outcome = acquisition::preview_input(&flow, &std::env::temp_dir(), Some(sample), launch).await;
+            let workflow::InputOutcome::Ready { data, .. } = outcome else { panic!("preview failed") };
+            assert_eq!(data.text.as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn preview_actions_share_the_limit_with_explicit_tool_actions() {

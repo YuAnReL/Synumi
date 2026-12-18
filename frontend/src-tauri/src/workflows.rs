@@ -4,7 +4,7 @@ use crate::{
     settings,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
@@ -15,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorRequest, Input, Output, Report, Run, Sample, Workflow,
+    self, AuthorRequest, Input, LaunchCondition, Output, Report, Run, Sample, Workflow,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -32,14 +32,6 @@ const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_WORKFLOWS: usize = 32;
 const HISTORY_LIMIT: usize = 10;
 const DEFAULT_WORKFLOW_ID: &str = "78469c4e-9346-4b89-a614-76c1f5a421b7";
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum LaunchCondition {
-    #[default]
-    MatchInput,
-    OpenForm,
-}
 
 #[derive(Clone)]
 pub(crate) struct SavedWorkflow {
@@ -171,6 +163,10 @@ struct DebugRun {
 #[serde(deny_unknown_fields)]
 struct Generate {
     request: AuthorRequest,
+    #[serde(default)]
+    launch_condition: LaunchCondition,
+    #[serde(default)]
+    launch_edited: bool,
     session: String,
     request_id: String,
     id: Option<String>,
@@ -543,9 +539,11 @@ impl Workflows {
         let workspace = directory.join("workspace");
         let trace = directory.join("trace");
         fs::create_dir_all(&workspace).map_err(|_| "workflowWorkspaceFailed")?;
-        let simulated_input = run.author.is_some() && run.replay_of.is_none() && run.workflow.scripted_input().is_some();
-        let no_data_diagnostic = if simulated_input {
-            Some(acquisition::simulate(&run.workflow, &workspace, None).await.diagnostic())
+        let preview_launch = run.author.as_ref()
+            .filter(|_| run.replay_of.is_none() && run.workflow.scripted_input().is_some())
+            .map(|author| author.launch_condition);
+        let no_data_diagnostic = if let Some(launch) = preview_launch {
+            Some(acquisition::preview_input(&run.workflow, &workspace, None, launch).await.diagnostic())
         } else { None };
         let (_, modalities) = run.workflow.input_spec().ok_or("workflowEndpoints")?;
         let input = match (run.workflow.input(), run.source.as_deref()) {
@@ -563,9 +561,13 @@ impl Workflows {
             }
             data
         });
-        let input = match input {
-            Ok(data) if simulated_input => {
-                let result = acquisition::simulate(&run.workflow, &workspace, Some(data)).await;
+        let preview_launch = preview_launch.or_else(|| {
+            (run.replay_of.is_none() && (run.workflow.interactive_input().is_some() || run.workflow.attachment_modality().is_some()))
+                .then_some(LaunchCondition::OpenForm)
+        });
+        let input = match (input, preview_launch) {
+            (Ok(data), Some(launch)) => {
+                let result = acquisition::preview_input(&run.workflow, &workspace, Some(data), launch).await;
                 sample_diagnostic = Some(result.diagnostic());
                 match result {
                     workflow::InputOutcome::Ready { data, .. } => Ok(data),
@@ -573,16 +575,7 @@ impl Workflows {
                     workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
                 }
             }
-            Ok(data) if run.replay_of.is_none() && (run.workflow.interactive_input().is_some() || run.workflow.attachment_modality().is_some()) => {
-                let result = workflow::submit_form_input(&run.workflow, &workspace, data).await;
-                sample_diagnostic = Some(result.diagnostic());
-                match result {
-                    workflow::InputOutcome::Ready { data, .. } => Ok(data),
-                    workflow::InputOutcome::NoMatch(_) => Err("workflowInputNoMatch"),
-                    workflow::InputOutcome::Error(code) => Err(acquisition::fault_message(code)),
-                }
-            }
-            Ok(data) if run.workflow.scripted_input().is_some() || run.workflow.interactive_input().is_some() => {
+            (Ok(data), None) if run.workflow.scripted_input().is_some() || run.workflow.interactive_input().is_some() => {
                 match workflow::validate_acquired_input(&run.workflow, &workspace, &data) {
                     Ok(None) => Ok(data),
                     Ok(Some(details)) => {
@@ -595,7 +588,7 @@ impl Workflows {
                     }
                 }
             }
-            input => input,
+            (input, _) => input,
         };
         let mut result = match input {
             Ok(data) => {
@@ -646,6 +639,7 @@ impl Workflows {
             record["input_acquisition"] = json!({"sample":sample_diagnostic,"empty":no_data_diagnostic});
         }
         if let Some(author) = run.author {
+            record["launch_condition"] = json!(author.launch_condition);
             record["revision"] = json!(author.revision);
             record["request_id"] = json!(author.request);
         }

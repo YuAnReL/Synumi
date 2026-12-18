@@ -161,6 +161,34 @@ fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
 }
 
 #[tokio::test]
+async fn screenshot_example_supplies_the_model_with_or_without_a_question() {
+    let mut workflow: Workflow = serde_json::from_str(include_str!(
+        "../../../../skills/synumi-workflow/assets/screenshot/workflow.json"
+    )).unwrap();
+    workflow.scripts.insert("scripts/input.js".into(), include_str!(
+        "../../../../skills/synumi-workflow/assets/screenshot/scripts/input.js"
+    ).into());
+    workflow.validate().unwrap();
+    let workspace = Workspace::new();
+    let InputRead::Found(mut input) = acquire_bytes(&workspace.0, b"\x89PNG\r\n\x1a\n".to_vec(), Modality::Image).unwrap()
+        else { panic!("expected image") };
+    for question in [None, Some("What is selected?")] {
+        input.text = question.map(str::to_owned);
+        let InputOutcome::Ready { data, original_source: None } =
+            submit_form_input(&workflow, &workspace.0, input.clone()).await
+            else { panic!("form should accept a screenshot") };
+        let modes = [Modality::Image, Modality::Text];
+        let (text, parts) = media::for_model(&workspace.0, &data, &modes, &modes).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(data.vision, input.vision);
+        assert_eq!(text.as_deref(), Some(question.unwrap_or("请简要说明截图中的主要内容。")));
+    }
+    let missing_image = Data::text("Question alone".into());
+    assert!(matches!(submit_form_input(&workflow, &workspace.0, missing_image).await,
+        InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Image]));
+}
+
+#[tokio::test]
 async fn interactive_submission_checks_required_fields_and_only_reads_submitted_data() {
     let mut workflow: Workflow = serde_json::from_value(interactive_workflow()).unwrap();
     let workspace = Workspace::new();

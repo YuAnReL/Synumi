@@ -2041,6 +2041,34 @@ test("version 7 previews request a one-off native file without saving a binding"
   assert.ok(requests.every(({ action }) => action !== "workflow_test_case_save"));
 });
 
+test("the editor shows screenshot controls and keeps a manual launch choice across Agent turns", async () => {
+  const draft = { version: 6, name: "Capture", nodes: [{ id: "input", type: "input", mode: "interactive",
+    modalities: ["image", "text"], fields: [
+      { modality: "image", label: "Region", required: true, methods: ["screenshot"] },
+      { modality: "text", label: "Question", required: false, methods: ["typing", "paste"] },
+    ] }], routes: [], wires: [] };
+  const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
+    if (action === "workflow_generate") return { draft, launch_condition: "open_form" };
+  });
+  const click = async (id) => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  await click("back");
+  await click("new");
+  byId("workflow-request").value = "Take a screenshot";
+  await click("generate");
+  const launch = byId("workflow-launch-condition");
+  assert.equal(launch.value, "open_form");
+  assert.deepEqual(byId("workflow-interactive-fields").children.map(item => item.textContent),
+    ["Region · Image · Required · Take screenshot", "Question · Text · Optional · Type · Paste"]);
+  launch.value = "match_input";
+  launch.dispatchEvent(new Event("change"));
+  byId("workflow-request").value = "Update the description";
+  await click("generate");
+  const sent = requests.filter(({ action }) => action === "workflow_generate").at(-1).value;
+  assert.equal(sent.launch_edited, true);
+  assert.equal(sent.launch_condition, "match_input");
+  assert.equal(launch.value, "match_input");
+});
+
 test("the editor freezes a launch setting independently of the generated graph", async () => {
   const html = rendererSource("settings.html");
   const tools = html.match(/<aside id="workflow-tools"[^>]*>([\s\S]*?)<\/aside>/)?.[1];
