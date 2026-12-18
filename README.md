@@ -50,6 +50,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 - **ChatGPT account.** Connect your account and allow plan usage. Choose a model from the account's list and select **Save provider**. If the list fails to load, save the default model or select **Refresh models** to try again.
 - **API provider.** Enter the model ID and API key, then choose **Save and test connection**.
 
+For **OpenAI compatible** services, a connection test checks a short reply. Generating a workflow requires a longer JSON response. If Synumi can’t read it, try **Advanced options → JSON output → JSON object** if your service supports it. Check the output token limit if replies are cut short. Review the generated steps and test with a sample before publishing.
+
 If Synumi reports that your ChatGPT sign-in expired, choose **Continue with ChatGPT** under **Dashboard → Model provider** and authorize the selected account again.
 
 ## Work with drafts

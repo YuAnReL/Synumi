@@ -1401,8 +1401,10 @@
       }
       turn.assistant = result.message || null;
       if (turn.assistant && new TextEncoder().encode(turn.assistant).length > 8192) turn.assistant = null;
+      const notice = result.draft && result.notice === "workflowAgentInvalid"
+        ? "workflowAgentFollowupInvalid" : result.notice;
       const resultDetails = [result.message, result.verification && say(result.verification),
-        result.verification_error && say(result.verification_error), result.notice && say(result.notice)].filter(Boolean);
+        result.verification_error && say(result.verification_error), notice && say(notice)].filter(Boolean);
       operation.progress.textContent = resultDetails.join("\n") || say("workflowAgentDone");
       ui("include-history").checked = false;
       attachTrial = false;
@@ -1427,8 +1429,8 @@
         renderReport(ui("debug-result"), trial, true);
         ui("debug-result").prepend(elem("p", say("workflowAgentPreviousTrial")));
       }
-      status(result.notice || result.verification || (result.draft ? "workflowDraftReady" : ""),
-        Boolean(result.notice || result.verification === "workflowAgentPreviewFailed"));
+      status(notice || result.verification || (result.draft ? "workflowDraftReady" : ""),
+        Boolean(notice || result.verification === "workflowAgentPreviewFailed"));
     } catch (error) {
       if (session === currentSession) {
         operation.progress.textContent = say(String(error));

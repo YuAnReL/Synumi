@@ -2229,6 +2229,31 @@ test("the workflow conversation explains expired login and restores the unsent r
   assert.equal(byId("workflow-dialogue").children.at(-1).textContent, warning);
 });
 
+test("the workflow editor distinguishes an unreadable first reply from a failed follow-up", async () => {
+  let first = true;
+  const { byId, settle, window, requests } = await openBuiltInPolish(null, (action) => {
+    if (action !== "workflow_generate") return;
+    if (first) throw "workflowAgentInvalid";
+    return { draft: { ...polishFixture(), name: "Recovered draft" }, notice: "workflowAgentInvalid" };
+  });
+  const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  await click("back");
+  await click("new");
+  const request = byId("workflow-request");
+  request.value = "Translate the text.";
+  await click("generate");
+  assert.equal(request.value, "Translate the text.");
+  assert.equal(byId("workflow-status").textContent, window.synumiMessages.en.workflowAgentInvalid);
+  first = false;
+  await click("generate");
+  const notice = window.synumiMessages.en.workflowAgentFollowupInvalid;
+  assert.equal(byId("workflow-status").textContent, notice);
+  assert.equal(byId("workflow-dialogue").children.at(-1).textContent, notice);
+  assert.equal(byId("workflow-name").textContent, "Recovered draft");
+  assert.equal(byId("workflow-freeze").disabled, false);
+  assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+});
+
 test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {
   const { byId, requests, settle } = await openBuiltInPolish(polishFixture(), (action) => {
     if (action === "workflow_generate") return { message: "Ready", verification: "workflowAgentPreviewPassed" };

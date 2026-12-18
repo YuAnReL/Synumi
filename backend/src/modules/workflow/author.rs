@@ -2,15 +2,20 @@ use super::{
     schema, valid_text, Dependencies, Input, InputSource, Modality, Node, NodeKind, Parameter, Route, Wire,
     TestExpectation, Workflow,
 };
-use crate::{providers::StructuredRequest, Client, Error, Settings};
+use crate::{
+    providers::{compatible_json, StructuredRequest},
+    Client, Error, Settings,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+const INTRO: &str = r#"
+You create, revise, and debug Synumi workflows in one editor. Reply in the user's language.
+Return kind, message, definition, scripts, and arguments. "#;
+
 const AUTHOR_INSTRUCTIONS: &str = concat!(
     r#"
-You create, revise, and debug Synumi workflows in one editor. Reply in the user's language.
-Return kind, message, definition, scripts, and arguments. definition and arguments are JSON strings. Use "{}" or an empty string for unused arguments and an empty array for unused scripts.
 Actions:
 - draft: submit a complete workflow graph in definition, with script sources in scripts as {path,source}. Synumi validates and may preview it. Use finish after receiving its result.
 - patch: change only the relevant parts of an existing workflow. In arguments supply {"revision": current revision string,"operations":[...]}. Operations are {"op":"set_name","name":text}, {"op":"set_node","node": full node}, {"op":"remove_node","id":node ID}, {"op":"set_script","path":path,"source":text}, {"op":"remove_script","path":path}, {"op":"set_routes","from":node ID,"routes":[...]}, {"op":"set_wires","from":node ID,"wires":[...]}, {"op":"set_parameter","name":key,"parameter":definition}, {"op":"remove_parameter","name":key}, or {"op":"set_dependencies","dependencies": object with manifest or null}. set_routes and set_wires replace outgoing connections only. Keep unrelated graph parts, script sources and settings. A large workflow provided as an index must be edited with patch.
@@ -32,6 +37,40 @@ For npm dependencies declare exact versions and let Synumi prepare the lockfile.
     "\n\n",
     include_str!("../../../../skills/synumi-workflow/references/interactive-input.md")
 );
+
+const FORM_EXAMPLE: &str = r#"
+
+Editor response format: return exactly one JSON object, without Markdown or surrounding prose.
+For a new workflow use kind "draft" with the entire graph in definition. Template for a text form with one model step. Fill in the placeholders according to instruction:
+{"kind":"draft","message":"<explain the workflow>","definition":{"version":6,"name":"<workflow name>","nodes":[{"id":"start","name":"Enter text","type":"input","mode":"interactive","modalities":["text"],"fields":[{"modality":"text","label":"Text","required":true,"methods":["typing","paste"]}]},{"id":"process","name":"<task>","type":"llm","modalities":["text"],"instructions":"<specific instructions matching the user's request>"},{"id":"end","name":"Show result","type":"output","action":"show"}],"routes":[{"from":"start","to":"process"},{"from":"process","to":"end"}],"wires":[{"from":"start","to":"process","field":"text"},{"from":"process","to":"end","field":"text"}],"parameters":{}},"scripts":[],"arguments":{}}
+Adapt the graph, scripts, instructions and language to the actual request. Always include all five keys. Use JSON objects for definition and arguments. Unless the user requests adjustable settings, keep parameters empty.
+"#;
+
+const MISSING_SAMPLE_EXAMPLE: &str = r#"
+Return exactly one JSON object without Markdown or surrounding prose. The draft passed structural validation. A sample is missing. Keep the draft and say what still needs testing. If you have a suitable text sample you may use debug_workflow. To finish use this format:
+{"kind":"finish","message":"<explain the draft and how to test it in the user's language>","definition":{},"scripts":[],"arguments":{}}"#;
+
+fn author_instructions(settings: &Settings, request: &AuthorRequest, context: &Value) -> String {
+    // Chat completions without a schema need the envelope in the prompt. Nested
+    // objects avoid asking the model to escape an entire graph a second time.
+    let (encoding, example) = if compatible_json(settings) {
+        (
+            "definition and arguments are nested JSON objects. Use {} for unused objects and [] for unused scripts.",
+            if request.draft.is_none() {
+                FORM_EXAMPLE
+            } else if context["last_result"]["error"] == "workflowSampleRequired"
+                && context["last_result"]["status"] == "workflowAgentStructureChecked"
+            {
+                MISSING_SAMPLE_EXAMPLE
+            } else {
+                "\nReturn exactly one JSON object without Markdown or surrounding prose."
+            },
+        )
+    } else {
+        (r#"definition and arguments are JSON strings. Use "{}" or an empty string for unused arguments and an empty array for unused scripts."#, "")
+    };
+    format!("{INTRO}{encoding}{AUTHOR_INSTRUCTIONS}{example}")
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +184,21 @@ pub struct AuthorReply {
     arguments: String,
     #[serde(skip)]
     pub requires_patch: bool,
+}
+
+fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Error> {
+    if compatible_json(settings) {
+        let fields = reply.as_object_mut().ok_or(Error::Output)?;
+        // Keep both representations on the same typed arguments and graph
+        // validation paths, including script references and revision checks.
+        for key in ["definition", "arguments"] {
+            if let Some(value) = fields.get_mut(key).filter(|v| v.is_object()) {
+                *value = Value::String(value.to_string());
+            }
+        }
+        fields.entry("scripts").or_insert_with(|| json!([]));
+    }
+    serde_json::from_value(reply).map_err(|_| Error::Output)
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -578,11 +632,12 @@ pub async fn author(
     settings.max_tokens = settings.max_tokens.min((window / 4) as u64);
     let input_budget = window.saturating_sub(settings.max_tokens as usize + 512);
     let schema = response_schema();
+    let instructions = author_instructions(&settings, request, context);
     let estimate = |input: String| {
         crate::providers::structured_request_bytes(
             &settings,
             StructuredRequest {
-                instructions: AUTHOR_INSTRUCTIONS,
+                instructions: &instructions,
                 input,
                 schema: schema.clone(),
             },
@@ -611,7 +666,7 @@ pub async fn author(
                 &settings,
                 secret,
                 StructuredRequest {
-                    instructions: AUTHOR_INSTRUCTIONS,
+                    instructions: &instructions,
                     input: input.to_string(),
                     schema: schema.clone(),
                 },
@@ -621,8 +676,7 @@ pub async fn author(
         match response {
             Err(Error::ContextLimit) if !compact => continue,
             result => {
-                let mut reply: AuthorReply =
-                    serde_json::from_value(result?).map_err(|_| Error::Output)?;
+                let mut reply = decode_reply(&settings, result?)?;
                 reply.requires_patch = input.get("workflow_index").is_some();
                 return Ok(reply);
             }
@@ -667,6 +721,79 @@ mod tests {
         assert_eq!(legacy.attachment_modality(), Some(Modality::File));
         legacy.version = super::super::DOCUMENT_INPUT_VERSION;
         assert_eq!(legacy.attachment_modality(), Some(Modality::Document));
+    }
+
+    #[test]
+    fn nested_replies_still_require_valid_graphs_arguments_and_script_sources() {
+        let mut settings = crate::providers::tests::compatible_settings("http://127.0.0.1:8000", 3);
+        let definition: Value = serde_json::from_str(include_str!(
+            "../../../../skills/synumi-workflow/assets/screenshot/workflow.json"
+        )).unwrap();
+        let mut reply = json!({
+            "kind":"draft", "message":"Ready", "definition":definition,
+            "arguments":{"suggested_launch_condition":"invalid"}
+        });
+        let action = decode_reply(&settings, reply.clone()).unwrap();
+        assert!(action.arguments().is_err());
+        assert!(action.complete_draft(&request(None)).is_err());
+        reply["arguments"] = json!({});
+        reply["definition"] = json!({"version":6,"nodes":[]});
+        assert!(decode_reply(&settings, reply.clone()).unwrap().complete_draft(&request(None)).is_err());
+        reply["scripts"] = json!([]);
+        reply["unknown"] = json!(true);
+        assert!(decode_reply(&settings, reply.clone()).is_err());
+        reply.as_object_mut().unwrap().remove("unknown");
+        settings.format = "json_schema".into();
+        assert!(decode_reply(&settings, reply).is_err());
+    }
+
+    #[tokio::test]
+    async fn compatible_first_turn_accepts_a_single_fenced_action_and_nested_objects() {
+        use crate::providers::tests::{compatible_settings, loopback_client, mock_server, read_request};
+        use std::io::Write;
+
+        let definition: Value = serde_json::from_str(include_str!(
+            "../../../../skills/synumi-workflow/assets/screenshot/workflow.json"
+        )).unwrap();
+        let reply = json!({
+            "kind":"draft", "message":"Ready", "definition":definition,
+            "scripts":[{"path":"scripts/input.js","source":include_str!(
+                "../../../../skills/synumi-workflow/assets/screenshot/scripts/input.js"
+            )}],
+            "arguments":{"suggested_launch_condition":"open_form"}
+        });
+        for streaming in [false, true] {
+            let content = if streaming {
+                format!("```json\r\n{reply}\r\n```")
+            } else {
+                reply.to_string()
+            };
+            let (base, worker) = mock_server(move |_, mut stream| {
+                let (headers, _) = read_request(&mut stream);
+                assert!(headers.starts_with("POST /v1/chat/completions "));
+                let (mime, body) = if streaming {
+                    let chunk = json!({"choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]});
+                    ("text/event-stream", format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+                } else {
+                    let body = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":content}}]});
+                    ("application/json", body.to_string())
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let mut req = request(None);
+            req.turn = 1;
+            req.input_modalities.clear();
+            req.instruction = "Let me take a screenshot and explain it.".into();
+            let result = author(
+                &loopback_client(), &compatible_settings(&base, 3), Some("synthetic"),
+                &req, &[], &Requirements::new(), &json!({}),
+            ).await;
+            worker.join().unwrap();
+            let action = result.unwrap();
+            assert_eq!(action.arguments().unwrap().suggested_launch_condition, Some(LaunchCondition::OpenForm));
+            let workflow = action.complete_draft(&req).unwrap();
+            assert_eq!(json!(workflow.nodes), definition["nodes"]);
+        }
     }
 
     #[test]

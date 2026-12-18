@@ -34,6 +34,28 @@ pub(crate) struct MediaPart {
     pub encoded: String,
 }
 
+pub(crate) fn compatible_json(settings: &Settings) -> bool {
+    settings.provider == "openai_compatible" && settings.format != "json_schema"
+}
+
+fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
+    // Some compatible chat models wrap their entire response in a Markdown
+    // block. Only unwrap one complete block after the provider confirms success.
+    let mut body = text;
+    if compatible_json(settings) {
+        if let Some((tag, rest)) = text.trim().split_once('\n') {
+            if tag.trim_end() == "```" || tag.trim_end().eq_ignore_ascii_case("```json") {
+                let (json, end) = rest.rsplit_once('\n').ok_or(Error::Output)?;
+                if end.trim() != "```" || !json.trim_start().starts_with('{') {
+                    return Err(Error::Output);
+                }
+                body = json;
+            }
+        }
+    }
+    serde_json::from_str(body).map_err(|_| Error::Output)
+}
+
 impl Client {
     pub fn new() -> Result<Self, Error> {
         Self::builder()
@@ -81,7 +103,7 @@ impl Client {
         let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media))
             .await
             .map_err(|_| Error::Timeout)??;
-        tokio::time::timeout_at(
+        let text = tokio::time::timeout_at(
             deadline,
             read_provider_response(response, &settings.provider, &mut on_text),
         )
@@ -93,7 +115,8 @@ impl Client {
             } else {
                 error
             }
-        })
+        })?;
+        decode_output(settings, &text)
     }
 
     async fn send(
@@ -149,7 +172,7 @@ async fn read_provider_response(
     response: Response,
     provider: &str,
     on_text: &mut impl FnMut(&str),
-) -> Result<Value, Error> {
+) -> Result<String, Error> {
     let content_type_header = response.headers().get(CONTENT_TYPE);
     let content_type = content_type_header
         .and_then(|value| value.to_str().ok())
@@ -332,7 +355,7 @@ fn content(parts: &Value, kind: &str) -> Option<String> {
     Some(text)
 }
 
-fn parse_completion(response: &Value, provider: &str) -> Option<Value> {
+fn parse_completion(response: &Value, provider: &str) -> Option<String> {
     if truthy(&response["error"]) {
         return None;
     }
@@ -355,7 +378,7 @@ fn parse_completion(response: &Value, provider: &str) -> Option<Value> {
                 }
                 message = Some(content(&item["content"], "output_text")?);
             }
-            serde_json::from_str(&message?).ok()
+            message
         }
         "anthropic" => {
             if response["type"] != "message"
@@ -365,7 +388,7 @@ fn parse_completion(response: &Value, provider: &str) -> Option<Value> {
             {
                 return None;
             }
-            serde_json::from_str(&content(&response["content"], "text")?).ok()
+            content(&response["content"], "text")
         }
         _ => {
             let [choice] = response["choices"].as_array()?.as_slice() else {
@@ -381,7 +404,7 @@ fn parse_completion(response: &Value, provider: &str) -> Option<Value> {
             {
                 return None;
             }
-            serde_json::from_str(message["content"].as_str()?).ok()
+            Some(message["content"].as_str()?.to_owned())
         }
     }
 }
@@ -398,7 +421,7 @@ impl EventStream {
         &mut self,
         event: Value,
         on_text: &mut impl FnMut(&str),
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<String>, Error> {
         if !event.is_object() {
             return Err(Error::Output);
         }
@@ -468,7 +491,7 @@ impl EventStream {
         Ok(None)
     }
 
-    fn complete(&self, mut response: Value) -> Result<Value, Error> {
+    fn complete(&self, mut response: Value) -> Result<String, Error> {
         if !response.is_object()
             || self
                 .response_id
@@ -560,7 +583,7 @@ impl MessagesStream {
         &mut self,
         event: Value,
         on_text: &mut impl FnMut(&str),
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<String>, Error> {
         let kind = event["type"].as_str().ok_or(Error::Output)?;
         let index = event["index"].as_u64();
         match kind {
@@ -616,9 +639,7 @@ impl MessagesStream {
                 }
             }
             "message_stop" if self.stopped => {
-                return serde_json::from_str(&self.text)
-                    .map(Some)
-                    .map_err(|_| Error::Output);
+                return Ok(Some(std::mem::take(&mut self.text)));
             }
             "message_start"
             | "content_block_start"
@@ -643,15 +664,13 @@ impl ProviderStream {
         &mut self,
         data: &str,
         on_text: &mut impl FnMut(&str),
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<String>, Error> {
         if let Self::Chat(stream) = self {
             if data == "[DONE]" {
                 if !stream.stopped {
                     return Err(Error::Output);
                 }
-                return serde_json::from_str(&stream.text)
-                    .map(Some)
-                    .map_err(|_| Error::Output);
+                return Ok(Some(std::mem::take(&mut stream.text)));
             }
         }
         let event = serde_json::from_str(data).map_err(|_| Error::Output)?;
@@ -667,7 +686,7 @@ async fn read_event_stream(
     mut response: Response,
     provider: &str,
     on_text: &mut impl FnMut(&str),
-) -> Result<Value, Error> {
+) -> Result<String, Error> {
     let mut stream = match provider {
         "openai_chatgpt" | "openai_api" => ProviderStream::Responses(EventStream::default()),
         "anthropic" => ProviderStream::Messages(MessagesStream::default()),
@@ -806,6 +825,32 @@ pub(crate) mod tests {
         Client(Client::builder().no_proxy().build().unwrap())
     }
 
+    #[test]
+    fn only_compatible_chat_without_a_schema_accepts_one_complete_json_block() {
+        let mut settings = compatible_settings("http://127.0.0.1:8000", 3);
+        let block = "```json\n{\"text\":\"done\"}\n```";
+        for format in ["prompt", "json_object"] {
+            settings.format = format.into();
+            assert_eq!(decode_output(&settings, block), Ok(json!({"text":"done"})));
+            for invalid in [
+                format!("intro\n{block}"),
+                format!("{block}\nextra"),
+                format!("{block}\n{block}"),
+                "```js\n{}\n```".into(),
+                "```json\n{}".into(),
+                "```json\n{} {}\n```".into(),
+                "```json\n[]\n```".into(),
+            ] {
+                assert_eq!(decode_output(&settings, &invalid), Err(Error::Output));
+            }
+        }
+        settings.format = "json_schema".into();
+        assert_eq!(decode_output(&settings, block), Err(Error::Output));
+        settings.provider = "openai_api".into();
+        settings.format = "prompt".into();
+        assert_eq!(decode_output(&settings, block), Err(Error::Output));
+    }
+
     fn response_item(text: &str) -> Value {
         json!({"type":"message","id":"msg","role":"assistant","status":"completed",
                "content":[{"type":"output_text","text":json!({"text":text}).to_string()}]})
@@ -925,7 +970,7 @@ pub(crate) mod tests {
             worker.join().unwrap();
             assert_eq!(
                 result,
-                Ok(json!({"text":"I have a question."})),
+                Ok(json!({"text":"I have a question."}).to_string()),
                 "{provider}"
             );
             assert_eq!(raw, format!("{FIRST}{LAST}"), "{provider}");
@@ -1004,7 +1049,7 @@ pub(crate) mod tests {
             };
             assert_eq!(
                 parse_completion(&result, provider),
-                Some(json!({"text":"I have a question."}))
+                Some(json!({"text":"I have a question."}).to_string())
             );
         }
     }
@@ -1028,7 +1073,7 @@ pub(crate) mod tests {
         assert_eq!(event(wrong), Err(Error::Output));
         assert_eq!(
             event(complete),
-            Ok(Some(json!({"text":"Synthetic draft."})))
+            Ok(Some(json!({"text":"Synthetic draft."}).to_string()))
         );
     }
 
@@ -1218,6 +1263,7 @@ pub(crate) mod tests {
             let response = client.get(base).send().await.unwrap();
             let result = read_provider_response(response, "openai_chatgpt", &mut |_| {})
                 .await
+                .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| Error::Output))
                 .and_then(|value| {
                     value["text"]
                         .as_str()
@@ -1258,7 +1304,7 @@ pub(crate) mod tests {
         .await;
         release.send(()).unwrap();
         worker.join().unwrap();
-        assert_eq!(result.unwrap(), Ok(json!({"text":"Synthetic revision."})));
+        assert_eq!(result.unwrap(), Ok(json!({"text":"Synthetic revision."}).to_string()));
     }
 
     #[tokio::test]
