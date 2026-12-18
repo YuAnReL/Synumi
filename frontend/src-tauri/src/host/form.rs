@@ -70,6 +70,8 @@ pub(super) enum FormAction {
     Restore { id: String },
     DiscardResult { id: String },
     CopyResult { id: String, text: String },
+    SaveImage { id: String, index: usize },
+    SaveImages { id: String },
     Cancel,
 }
 
@@ -465,6 +467,8 @@ pub(super) async fn input_form_action(
             Ok(Value::Null)
         }
         FormAction::CopyResult { id: result, text } => cards::copy(window, id, result, text).await,
+        FormAction::SaveImage { id: result, index } => cards::save(&window, id, &result, Some(index)).await,
+        FormAction::SaveImages { id: result } => cards::save(&window, id, &result, None).await,
         FormAction::DiscardResult { id: result } => {
             let mut active = host.form.0.lock().unwrap();
             check(&host, &mut active, id)?.cards.discard(&result)?;

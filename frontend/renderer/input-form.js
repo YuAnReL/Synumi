@@ -356,7 +356,7 @@
     else syncFiles();
     if (state.inline_result) {
       cards = window.createWorkflowCards({
-        action, attachments, typed, icon, reserve, fit, perform, run, dismiss,
+        action, attachments, typed, icon, preview, reserve, fit, perform, run, dismiss,
         busy: () => busy,
         focusInput() {
           (typed ?? (canPick ? byId(attachments.size ? "more" : "choose") : tools.querySelector("button")) ?? info)

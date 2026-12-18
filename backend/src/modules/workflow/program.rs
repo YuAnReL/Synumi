@@ -43,6 +43,7 @@ struct Host {
     real_actions: bool,
     deadline: Instant,
     actions: Rc<RefCell<Vec<Action>>>,
+    png_writes: Rc<RefCell<std::collections::HashSet<String>>>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -91,6 +92,16 @@ impl Host {
             .workspace
             .write(path, bytes)
             .map_err(|error| error.to_string());
+        // The diagnostic action list is capped and may redact its targets.
+        // Track output eligibility independently, bounded to short local names.
+        if result.is_ok() && path.len() <= 104 {
+            let mut written = self.png_writes.borrow_mut();
+            if operation == "writeBase64" && written.len() < 1024 {
+                written.insert(path.to_owned());
+            } else if operation != "writeBase64" {
+                written.remove(path);
+            }
+        }
         self.record(
             operation,
             path,
@@ -155,7 +166,47 @@ impl Host {
     }
 }
 
-type ProgramResult = (Result<Data, String>, Vec<Action>);
+pub(super) struct ProgramOutput {
+    pub data: Data,
+    pub images: Vec<(String, Vec<u8>)>,
+}
+
+// Only names explicitly returned by the writer can become result images. Never
+// enumerate the workspace, which also contains input and intermediate files.
+fn result_images(
+    files: Vec<String>,
+    host: &Host,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let invalid = "workflowResultImagesInvalid";
+    if files.len() > 16 {
+        return Err(invalid.into());
+    }
+    let mut remaining = 32 * 1024 * 1024;
+    let mut seen = std::collections::HashSet::new();
+    let mut images = Vec::new();
+    for name in files {
+        let lower = name.to_ascii_lowercase();
+        let stem = lower.strip_suffix(".png").ok_or(invalid)?;
+        if stem.is_empty() || stem.len() > 100
+            || !stem.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            || matches!(stem, "con" | "aux" | "prn" | "nul")
+            || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt"))
+                && stem.as_bytes()[3].is_ascii_digit())
+            || !seen.insert(lower)
+            || !host.png_writes.borrow().contains(&name)
+        {
+            return Err(invalid.into());
+        }
+        host.remaining()?;
+        let bytes = host.workspace.read(&name, remaining.min(FILE_LIMIT)).map_err(|_| invalid)?;
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(invalid.into());
+        }
+        remaining -= bytes.len();
+        images.push((name, bytes));
+    }
+    Ok(images)
+}
 
 #[cfg(test)]
 pub async fn run(
@@ -164,8 +215,9 @@ pub async fn run(
     parameters: super::parameters::ParameterValues,
     workspace: PathBuf,
     real_actions: bool,
-) -> ProgramResult {
-    run_script(source, input, parameters, workspace, real_actions, None).await
+) -> (Result<Data, String>, Vec<Action>) {
+    let (result, actions) = run_script(source, input, parameters, workspace, real_actions, None).await;
+    (result.map(|output| output.data), actions)
 }
 
 pub(super) async fn run_script(
@@ -175,7 +227,7 @@ pub(super) async fn run_script(
     workspace: PathBuf,
     real_actions: bool,
     module: Option<(ModuleSources, String)>,
-) -> ProgramResult {
+) -> (Result<ProgramOutput, String>, Vec<Action>) {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -203,6 +255,7 @@ pub(super) async fn run_script(
             workspace,
             real_actions,
             actions: actions.clone(),
+            png_writes: Default::default(),
             cancelled,
             deadline: Instant::now() + Duration::from_secs(15),
         };
@@ -233,7 +286,7 @@ fn execute(
     parameters: &super::parameters::ParameterValues,
     host: Host,
     module: Option<(ModuleSources, String)>,
-) -> Result<Data, String> {
+) -> Result<ProgramOutput, String> {
     let runtime = Runtime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -256,7 +309,7 @@ fn execute(
             install(&ctx, host.clone())?;
             let payload = ctx.json_parse(input.as_bytes())?;
             if let Some(file) = snapshot {
-                install_file(&ctx, &payload, host, file)?;
+                install_file(&ctx, &payload, host.clone(), file)?;
             }
             ctx.globals().set("__synumiInput", payload)?;
             ctx.globals()
@@ -295,15 +348,23 @@ fn execute(
             }
             error.to_string()
         })?;
-        let data: Data = serde_json::from_str(&json).map_err(|_| {
-            "run(input) must return a dictionary with text, audio and/or vision".to_owned()
-        })?;
+        let invalid = "run(input) must return a dictionary with text, audio and/or vision";
+        let mut value: serde_json::Value = serde_json::from_str(&json).map_err(|_| invalid)?;
+        let files = value.as_object_mut().ok_or(invalid)?.remove("files");
+        let data: Data = serde_json::from_value(value).map_err(|_| invalid)?;
         if has_file && data.text.as_ref().is_some_and(|text| text.len() > super::MAX_TEXT) {
             return Err("file_output_too_large".into());
         }
-        (data.file.is_none() && data.validate())
-            .then_some(data)
-            .ok_or_else(|| "Invalid JavaScript output".into())
+        if data.file.is_some() || !data.validate() {
+            return Err("Invalid JavaScript output".into());
+        }
+        let images = match files {
+            None => Vec::new(),
+            Some(value) => result_images(
+                serde_json::from_value(value).map_err(|_| "workflowResultImagesInvalid")?, &host,
+            )?,
+        };
+        Ok(ProgramOutput { data, images })
     })
 }
 

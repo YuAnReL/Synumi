@@ -68,6 +68,10 @@ Use JavaScript for deterministic processing, LLMs for interpretation or writing 
 
 The host provides `synumi.workspace`, `synumi.readText(path)`, `synumi.writeText(path, text)`, `synumi.readBase64(path)`, `synumi.writeBase64(path, encoded)`, and synchronous `http(url, {method, headers, body})`, which returns `{status, text, base64}`. Relative paths are resolved inside this run’s workspace. File reads and writes, including media paths passed to an LLM, are confined to the workspace during trials and normal runs. Use workspace files for intermediates. Synumi handles user-selected input files through the Input node. Draft tests with real actions disabled block program HTTP calls and clipboard delivery. LLM steps still call the configured provider.
 
+For PNG results in **Always open, then enter input** workflows, route the final Program directly to a `show` Output and wire its `text`. Write each PNG with `synumi.writeBase64(name, encoded)` in that Program and return, for example, `{text:"Two images", files:["left.png","right.png"]}`. Keep the text non-blank. The form shows only the listed images in array order in its standard result strip. Users can save one or all. The optional `files` list is local to this result, never a wire or a layout setting. Omit it for intermediates and clients without PNG result support. Older clients reject this return shape. Draft tests keep generated files in the run record.
+
+Use up to 16 distinct PNG basenames, each with a stem of 1–100 ASCII letters, digits, underscores or hyphens, excluding reserved Windows device names. Each PNG can be up to 16 MiB. Keep the set within 32 MiB and 32 million pixels combined, with neither dimension above 16,384 pixels. Limit processing to fit the script time and memory budgets.
+
 Use ordinary JavaScript for exact calculations, validation, and format changes. Test each downstream parser with the actual upstream text it will get. Include an example that exercises the default exit. For workflows that use media, confirm which file type reaches each model step. Synumi inherits the global provider unless the user picks a saved profile for the workflow.
 
 ## Package

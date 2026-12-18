@@ -179,12 +179,23 @@ int wr_screenshot_capture(uint32_t displayId, double left, double top, double ri
     }
 }
 
-int wr_screenshot_save_path(WRBytes *path) {
+int wr_screenshot_save_path(const char *name, WRBytes *path) {
     __block int result = WRUnavailable;
     onMain(^{ @autoreleasepool {
-        NSSavePanel *panel = [NSSavePanel savePanel];
-        panel.allowedContentTypes = @[UTTypePNG];
-        panel.nameFieldStringValue = @"Screenshot.png";
+        NSSavePanel *panel;
+        if (name) {
+            panel = [NSSavePanel savePanel];
+            panel.allowedContentTypes = @[UTTypePNG];
+            panel.nameFieldStringValue = [NSString stringWithUTF8String:name];
+        } else {
+            NSOpenPanel *folder = [NSOpenPanel openPanel];
+            folder.canChooseDirectories = YES;
+            folder.canChooseFiles = NO;
+            folder.canCreateDirectories = YES;
+            folder.allowsMultipleSelection = NO;
+            panel = folder;
+        }
+        panel.level = NSModalPanelWindowLevel;
         if ([panel runModal] != NSModalResponseOK) return;
         NSData *data = [panel.URL.path dataUsingEncoding:NSUTF8StringEncoding];
         result = wr_bytes(data, 16384, path) ? 0 : WRUnsupported;

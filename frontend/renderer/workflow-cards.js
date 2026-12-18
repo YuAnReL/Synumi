@@ -2,7 +2,7 @@
 
 // Only a display-only form owns this view. The host retains all file handles.
 window.createWorkflowCards = function ({
-  action, attachments, typed, icon, reserve, fit, perform, run, dismiss, busy, focusInput, restore,
+  action, attachments, typed, icon, preview, reserve, fit, perform, run, dismiss, busy, focusInput, restore,
 }) {
   const { text } = window.synumiLocale;
   const $ = id => document.getElementById(id);
@@ -14,7 +14,7 @@ window.createWorkflowCards = function ({
   const submit = $("form-submit"), restoreButton = $("restore-input");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let phase = "input", saved, pending, motion, disposed = false, expanded = false, copying = false;
-  let entrances = [], copiedTimer;
+  let entrances = [], copiedTimer, saving = false;
   const canAnimate = () => !reduced.matches && !document.hidden && !!deck.animate;
   const acceptsInput = () => !disposed && !motion && (phase === "input" || phase === "compare");
   const label = (button, key) => { button.querySelector("span").textContent = text(key); };
@@ -204,40 +204,67 @@ window.createWorkflowCards = function ({
 
   // The display consumes explicit UI actions only. No path, input attachment or
   // intermediate workspace artifact is automatically treated as an output.
-  function renderResult({ text: value, title, files = [], saveAll }) {
+  function renderResult({ id, text: value, title, files = [] }) {
     const filesBox = $("result-files"), all = $("save-all");
     filesBox.replaceChildren();
     $("deliveries").hidden = !files.length;
-    all.hidden = files.length < 2 || !saveAll;
-    all.onclick = saveAll ? () => deliver(saveAll) : null;
-    for (const file of files) {
-      const tile = document.createElement(file.save ? "button" : "div");
+    filesBox.scrollLeft = 0;
+    all.hidden = files.length < 2;
+    all.onclick = all.hidden ? null : () => save(id);
+    for (const [index, file] of files.entries()) {
+      const tile = document.createElement("button");
       tile.className = "file";
-      tile.title = file.name;
-      if (file.save) tile.onclick = () => deliver(file.save);
-      else tile.tabIndex = 0;
+      tile.title = text("cardSaveImage").replace("{name}", file.name);
+      tile.setAttribute("aria-label", tile.title);
+      tile.addEventListener("click", () => save(id, index));
       const caption = document.createElement("span"), stem = document.createElement("span");
       caption.className = "filename";
       const dot = file.name.lastIndexOf(".");
       stem.textContent = dot > 0 ? file.name.slice(0, dot) : file.name;
       caption.append(stem, dot > 0 ? file.name.slice(dot) : "");
-      tile.append(icon(file), caption);
+      const glyph = icon(file);
+      tile.append(glyph, caption);
       filesBox.append(tile);
+      if (file.preview) void preview(tile, glyph, file.preview);
     }
     $("result-title").hidden = !title || !value;
     $("result-title").textContent = title || "";
     body.hidden = copy.hidden = edit.hidden = expand.hidden = !value;
     body.value = value || "";
     body.scrollTop = 0;
-    status.textContent = "";
+    clearStatus();
     setEdit(false);
     setExpanded(false);
     resetCopy();
   }
-  async function deliver(task) {
-    if (copying || busy() || motion || phase !== "output") return;
-    copying = true;
+  function clearStatus() {
     status.textContent = "";
+    status.classList.toggle("saved", false);
+  }
+  function save(id, index) {
+    if (disposed || id !== saved?.id) return;
+    return deliver(async () => {
+      saving = true;
+      try {
+        const count = await (index === undefined
+          ? action("save_images", { id }) : action("save_image", { id, index }));
+        if (count && !disposed && id === saved?.id) {
+          status.classList.toggle("saved", true);
+          status.textContent = text(count === 1 ? "cardSavedImage" : "cardSavedImages").replace("{count}", count);
+        }
+      } finally {
+        saving = false;
+        // A platform save panel temporarily takes focus from the WebView.
+        if (!document.hasFocus()) setTimeout(() => {
+          if (!disposed && !saving && phase === "output" && !document.hasFocus()) dismiss();
+        }, 250);
+      }
+    });
+  }
+  async function deliver(task) {
+    if (disposed || copying || busy() || motion || phase !== "output") return;
+    copying = true;
+    clearStatus();
     try { await task(); }
     catch (error) { status.textContent = text(String(error)) || text("workflowOperationFailed"); }
     finally { copying = false; }
@@ -289,7 +316,7 @@ window.createWorkflowCards = function ({
   stop.addEventListener("click", halt);
   async function submitRun(send) {
     const request = pending = { from: phase, text: typed?.value, items: [...attachments.values()].map(item => item.data) };
-    status.textContent = "";
+    clearStatus();
     try {
       const reply = await send();
       if (disposed || pending !== request) return;
@@ -327,7 +354,7 @@ window.createWorkflowCards = function ({
   reduced.addEventListener("change", settle);
   window.addEventListener("resize", () => { if (motion?.playing) settle(); });
   window.addEventListener("blur", () => {
-    if (phase === "output" || phase === "running") dismiss();
+    if (!saving && (phase === "output" || phase === "running")) dismiss();
   });
   return {
     refresh, escape, submit: submitRun, focus: focusFront,

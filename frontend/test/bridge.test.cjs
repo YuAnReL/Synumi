@@ -1586,6 +1586,48 @@ test("display-only results preserve both drafts, restore ordered files and gate 
   window.dispatchEvent(new Event("pagehide"));
 });
 
+test("the result strip saves only the current ordered images and survives the native picker", async () => {
+  let release, count = 0;
+  const { actions, byId, settle, window } = await inputFormFixture([
+    { modality: "text", label: "Text", methods: ["typing"], required: true },
+  ], {}, action => {
+    if (action.kind === "submit") {
+      count++;
+      const files = Array.from({ length: count === 1 ? 9 : 1 }, (_, i) =>
+        ({ modality: "image", name: "grid-" + (9 - i) + ".png" }));
+      return { result: { id: String(count), text: "Result", files } };
+    }
+    if (action.kind === "save_image") return new Promise(resolve => { release = resolve; });
+    if (action.kind === "save_images") return 9;
+  }, false, true);
+  byId("form-editor").children[0].value = "input";
+  byId("form-content").dispatchEvent(new Event("submit"));
+  await settle();
+  const strip = byId("result-files"), all = byId("save-all");
+  assert.equal(strip.children.length, 9);
+  assert.equal(all.hidden, false);
+  const old = strip.children[3];
+  assert.equal(old.title, "Save grid-6.png");
+  old.dispatchEvent(new Event("click"));
+  window.dispatchEvent(new Event("blur"));
+  all.onclick();
+  assert.deepEqual(actions.at(-1), { kind: "save_image", id: "1", index: 3 });
+  release(null);
+  await settle();
+  assert.equal(byId("result-status").textContent, "");
+  await all.onclick();
+  assert.deepEqual(actions.at(-1), { kind: "save_images", id: "1" });
+  assert.match(byId("result-status").textContent, /9/);
+  byId("rerun").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(strip.children.length, 1);
+  assert.equal(all.hidden, true);
+  old.dispatchEvent(new Event("click"));
+  assert.equal(actions.at(-1).kind, "submit");
+  window.dispatchEvent(new Event("blur"));
+  assert.equal(actions.at(-1).kind, "cancel");
+});
+
 test("stopping, failing and closing a form run cannot replace a successful result", async () => {
   let finish, count = 0;
   const { actions, byId, settle, window, document } = await inputFormFixture([

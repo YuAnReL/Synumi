@@ -60,6 +60,43 @@ fn scripted_workflow() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn only_declared_png_writes_from_the_final_display_program_are_delivered() {
+    let workspace = Workspace::new();
+    let mut graph = branch_workflow();
+    let input = Data::text("task".into());
+    let script = |files: &str| format!(r#"
+        function run() {{
+          for (let i=0; i<65; i++) synumi.writeText("intermediate.txt","x");
+          for (const name of ["b.png","a.png","temp.png"]) synumi.writeBase64(name, "iVBORw0KGgo=");
+          synumi.writeBase64("bad.png","YWJj");
+          return {{text:"Done",files:{files}}};
+        }}"#);
+    fs::write(workspace.0.join("original.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let path = "scripts/format.js";
+    graph.scripts.insert(path.into(), script("['b.png','a.png']"));
+    let run = execute(&graph, input.clone(), &workspace.0, None, false).await;
+    assert_eq!(run.report.error, None);
+    assert_eq!(run.images.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["b.png", "a.png"]);
+    assert_eq!(run.data.unwrap().text.as_deref(), Some("Done"));
+    let bypass = execute(&graph, Data::text("skip".into()), &workspace.0, None, false).await;
+    assert!(bypass.images.is_empty());
+    for files in [
+        "['original.png']", "['../a.png']", "['a.png','a.png']", "['bad.png']",
+        "['C:/a.png']", "['missing.png']", "Array(17).fill('a.png')", "['a.png',42]",
+    ] {
+        graph.scripts.insert(path.into(), script(files));
+        let run = execute(&graph, input.clone(), &workspace.0, None, false).await;
+        assert_eq!(run.report.error, Some("workflowResultImagesInvalid"), "{files}");
+        assert!(run.data.is_none() && run.images.is_empty());
+    }
+    graph.scripts.insert(path.into(), script("['b.png']"));
+    graph.nodes.last_mut().unwrap().kind = NodeKind::Output { action: Output::Copy };
+    let run = execute(&graph, input, &workspace.0, None, false).await;
+    assert_eq!(run.report.error, Some("workflowResultImagesInvalid"));
+    assert!(run.images.is_empty());
+}
+
+#[tokio::test]
 async fn advertised_entries_can_be_read_and_have_unique_modalities() {
     let workspace = Workspace::new();
     let mut entries = std::collections::HashSet::new();

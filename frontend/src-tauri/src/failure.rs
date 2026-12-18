@@ -22,7 +22,7 @@ impl Failure {
             | "workflowModelFailed" | "workflowDependenciesNotPrepared" | "workflowInvalidScript"
             | "workflowOutputTextRequired" | "workflowAmbiguousField" | "workflowInvalidRoute"
             | "workflowInputRequired" | "workflowInputModalities" | "workflowInvalidMedia"
-            | "workflowFileSourceRequired" | "workflowWorkspaceFailed" => error,
+            | "workflowFileSourceRequired" | "workflowWorkspaceFailed" | "workflowResultImagesInvalid" => error,
             _ => file_error_key(error).unwrap_or("workflowOperationFailed"),
         };
         let document = if key == "workflowDocumentInvalid" {

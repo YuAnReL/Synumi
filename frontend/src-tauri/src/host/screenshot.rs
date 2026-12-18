@@ -535,7 +535,7 @@ async fn deliver(
             Ok(Value::Null)
         }
         Delivery::Save => {
-            let Some(path) = choose_save_path(window).await? else {
+            let Some(path) = choose_save_path(window, Some("Screenshot.png".into())).await? else {
                 return Ok(Value::Null);
             };
             session_for(&mut host.screenshots.0.lock().unwrap(), window)?;
@@ -645,14 +645,15 @@ async fn copy_image(
 }
 
 #[cfg(target_os = "macos")]
-async fn choose_save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, &'static str> {
+pub(super) async fn choose_save_path(window: &WebviewWindow, name: Option<String>) -> Result<Option<PathBuf>, &'static str> {
     let (reply, result) = oneshot::channel();
     let window = window.clone();
     window
         .clone()
         .run_on_main_thread(move || {
             let chosen = if launcher::owns_foreground(&window) {
-                native_save_path(&window)
+                crate::platform_input::screenshot::save_path(name.as_deref())
+                    .map(|path| path.map(PathBuf::from))
             } else {
                 Err(())
             };
@@ -670,7 +671,7 @@ async fn choose_save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, &'s
 }
 
 #[cfg(windows)]
-async fn choose_save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, &'static str> {
+pub(super) async fn choose_save_path(window: &WebviewWindow, name: Option<String>) -> Result<Option<PathBuf>, &'static str> {
     const ERROR: &str = "workflowScreenshotSaveFailed";
     if !launcher::owns_foreground(window) {
         return Err(STALE);
@@ -681,7 +682,7 @@ async fn choose_save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, &'s
     std::thread::Builder::new()
         .name("synumi-png-save".into())
         .spawn(move || {
-            let _ = reply.send(native_save_path(owner));
+            let _ = reply.send(native_save_path(owner, name));
         })
         .map_err(|_| ERROR)?;
     let chosen = result.await.map_err(|_| ERROR)?.map_err(|_| ERROR)?;
@@ -691,13 +692,8 @@ async fn choose_save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, &'s
     Ok(chosen)
 }
 
-#[cfg(target_os = "macos")]
-fn native_save_path(_: &WebviewWindow) -> Result<Option<PathBuf>, ()> {
-    crate::platform_input::screenshot::save_path().map(|path| path.map(PathBuf::from))
-}
-
 #[cfg(windows)]
-fn native_save_path(owner: isize) -> Result<Option<PathBuf>, ()> {
+fn native_save_path(owner: isize, name: Option<String>) -> Result<Option<PathBuf>, ()> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::{
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
@@ -716,7 +712,10 @@ fn native_save_path(owner: isize) -> Result<Option<PathBuf>, ()> {
         return Err(());
     }
     let _apartment = Apartment;
-    let name: Vec<_> = "Screenshot.png\0".encode_utf16().collect();
+    let Some(name) = name else {
+        return crate::platform_input::screenshot::choose_output_folder(owner).map_err(|_| ());
+    };
+    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
     let filter: Vec<_> = "PNG\0*.png\0\0".encode_utf16().collect();
     let extension: Vec<_> = "png\0".encode_utf16().collect();
     let mut file = vec![0u16; 4096];

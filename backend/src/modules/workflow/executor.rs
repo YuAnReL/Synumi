@@ -73,6 +73,8 @@ pub struct Report {
 pub struct Run {
     pub report: Report,
     pub data: Option<Data>,
+    /// Ordered, run-local PNG snapshots. Never serialized into traces or model input.
+    pub images: Vec<(String, Vec<u8>)>,
 }
 
 impl Run {
@@ -92,7 +94,7 @@ impl Run {
             error: Some(error),
             ..Report::default()
         };
-        Self { report, data: None }
+        Self { report, data: None, images: Vec::new() }
     }
 }
 
@@ -158,6 +160,7 @@ pub async fn execute_recorded(
     };
     let mut report = Report::default();
     let mut data = None;
+    let mut images = Vec::new();
     let parameters = workflow.parameter_values();
     let mut values: HashMap<&str, (Data, Option<String>)> = HashMap::new();
     loop {
@@ -225,10 +228,26 @@ pub async fn execute_recorded(
                     )
                     .await;
                     step.actions = actions;
-                    result.map_err(|detail| {
+                    let output = result.map_err(|detail| {
+                        if detail == "workflowResultImagesInvalid" {
+                            return "workflowResultImagesInvalid";
+                        }
                         step.detail = Some(detail.chars().take(4096).collect());
                         "workflowProgramFailed"
-                    })
+                    })?;
+                    if !output.images.is_empty() {
+                        let final_writer = workflow.nodes.iter().any(|target| {
+                            matches!(target.kind, NodeKind::Output { action: Output::Show })
+                                && workflow.routes.iter().any(|r| r.from == node.id && r.to == target.id)
+                                && workflow.wires.iter().any(|w| w.from == node.id && w.to == target.id
+                                    && w.field == super::Field::Text)
+                        });
+                        if !final_writer || output.data.text.is_none() {
+                            return Err("workflowResultImagesInvalid");
+                        }
+                        images = output.images;
+                    }
+                    Ok(output.data)
                 }
                 NodeKind::Branch { cases, default } => {
                     step.exit = Some(
@@ -303,7 +322,10 @@ pub async fn execute_recorded(
             report.nodes.push(NodeReport::new(&node.id, &node.name));
         }
     }
-    Run { report, data }
+    if report.error.is_some() {
+        images.clear();
+    }
+    Run { report, data, images }
 }
 
 fn gather(

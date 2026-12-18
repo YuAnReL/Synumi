@@ -31,13 +31,14 @@ test("desktop workflow cards", async t => {
           attachments: ["same.docx", "same.docx"].map((name, i) => ({ name, id: String(i), modality: "document" })),
         };
         if (action.kind === "resize") return window.resizeForm(action.height);
+        if (action.kind === "save_image") { window.saves.push(action.index); return 1; }
+        if (action.kind === "save_images") { window.saves.push("all"); return 7; }
         if (action.kind === "submit") {
           window.dispatchEvent(new CustomEvent("form-running", { detail: "run" }));
           const files = Array.from({ length: 7 }, (_, i) => ({
-            name: "result".repeat(12) + i + ".xlsx", save: () => window.saves.push(i),
+            name: "result".repeat(12) + i + ".png", modality: "image",
           }));
-          return { result: { id: "run", files, title: "Title", text: filesOnly ? null : "line\n".repeat(45),
-            saveAll: () => window.saves.push("all") } };
+          return { result: { id: "run", files, title: "Title", text: filesOnly ? null : "line\n".repeat(45) } };
         }
       } } };
     }, { language, filesOnly });

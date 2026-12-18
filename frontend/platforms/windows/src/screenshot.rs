@@ -29,6 +29,30 @@ use windows::{
 
 const PIXEL_LIMIT: u64 = 34_000_000;
 
+/// Run on the save dialog's STA thread. A cancelled dialog has no destination.
+pub fn choose_output_folder(owner: isize) -> Result<Option<std::path::PathBuf>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::Win32::{
+        Foundation::ERROR_CANCELLED,
+        System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
+        UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH},
+    };
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        if let Err(error) = dialog.Show(Some(HWND(owner as _))) {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let folder = OsString::from_wide(path.as_wide());
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(Some(folder.into()))
+    }
+}
+
 #[derive(Debug)]
 pub enum CaptureError {
     Unsupported,

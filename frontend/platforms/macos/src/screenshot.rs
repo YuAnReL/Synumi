@@ -15,7 +15,7 @@ extern "C" {
         limit: usize,
         output: *mut Bytes,
     ) -> i32;
-    fn wr_screenshot_save_path(path: *mut Bytes) -> i32;
+    fn wr_screenshot_save_path(name: *const std::ffi::c_char, path: *mut Bytes) -> i32;
     fn wr_screenshot_copy_png(bytes: *const u8, length: usize) -> isize;
 }
 
@@ -58,9 +58,11 @@ pub fn capture(display: isize, region: [f64; 4], limit: usize) -> Result<Vec<u8>
     }
 }
 
-pub fn save_path() -> Result<Option<String>, ()> {
+pub fn save_path(name: Option<&str>) -> Result<Option<String>, ()> {
+    let name = name.map(std::ffi::CString::new).transpose().map_err(|_| ())?;
     let mut output = Bytes::default();
-    match unsafe { wr_screenshot_save_path(&mut output) } {
+    let ptr = name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
+    match unsafe { wr_screenshot_save_path(ptr, &mut output) } {
         0 => String::from_utf8(output.to_vec()).map(Some).map_err(|_| ()),
         1 => Ok(None),
         _ => Err(()),
