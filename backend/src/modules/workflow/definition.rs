@@ -1,4 +1,5 @@
 use super::parameters::{self, Label, ParameterValues, Parameters};
+use super::ValidationIssue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -681,16 +682,22 @@ impl Workflow {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.validate_graph()?;
+        self.validate_detailed().map_err(|issue| issue.code)
+    }
+
+    pub(super) fn validate_detailed(&self) -> Result<(), ValidationIssue> {
+        self.check_graph()?;
+        let dependencies_error = || ValidationIssue::new("workflowDependenciesInvalid", "definition.dependencies",
+            "Use a valid manifest with exact versions and a program node, or omit dependencies.");
         match (&self.dependencies, self.version) {
             (None, VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION) => {}
             (Some(dependencies), DEPENDENCY_VERSION | SCRIPTED_INPUT_VERSION | INTERACTIVE_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION)
                 if self.program_paths().next().is_some() => {
                 dependencies
                     .check()
-                    .map_err(|_| "workflowDependenciesInvalid")?;
+                    .map_err(|_| dependencies_error())?;
             }
-            _ => return Err("workflowDependenciesInvalid"),
+            _ => return Err(dependencies_error()),
         }
         let paths: HashSet<_> = self.script_paths().collect();
         if self.version != VERSION
@@ -701,7 +708,8 @@ impl Workflow {
                 .len()
                 != paths.len()
         {
-            return Err("workflowInvalidScript");
+            return Err(ValidationIssue::new("workflowInvalidScript", "scripts",
+                "Use distinct script paths even when compared without case."));
         }
         if paths.len() != self.scripts.len()
             || paths.iter().any(|path| {
@@ -710,76 +718,95 @@ impl Workflow {
                     .is_none_or(|source| !valid_text(source, MAX_SCRIPT))
             })
         {
-            return Err("workflowInvalidScript");
+            return Err(ValidationIssue::new("workflowInvalidScript", "scripts",
+                "Provide exactly one nonempty source per referenced script path, up to 64 KiB each, with no extras."));
         }
         Ok(())
     }
 
     pub fn validate_graph(&self) -> Result<(), &'static str> {
+        self.check_graph().map_err(|issue| issue.code)
+    }
+
+    fn check_graph(&self) -> Result<(), ValidationIssue> {
         if !supported_graph_version(self.version) {
-            return Err("workflowInvalidVersion");
+            return Err(ValidationIssue::new("workflowInvalidVersion", "definition.version",
+                "Use graph versions 3 through 8 with the matching Input format."));
         }
         let files = self.version == FILE_INPUT_VERSION;
         let documents = self.version == DOCUMENT_INPUT_VERSION;
         if (files || documents) && self.output() == Some(Output::WriteBack) {
-            return Err("workflowInvalidWriteBack");
+            return Err(ValidationIssue::new("workflowInvalidWriteBack", "definition.nodes",
+                "Use show, copy or review for document or file workflows."));
         }
         if !valid_name(&self.name) {
-            return Err("workflowInvalidName");
+            return Err(ValidationIssue::new("workflowInvalidName", "definition.name",
+                "Provide a nonempty single-line name of at most 240 UTF-8 bytes."));
         }
-        parameters::validate(&self.parameters)?;
+        parameters::validate(&self.parameters).map_err(|code| ValidationIssue::new(code, "definition.parameters",
+            "Check parameter keys, types, defaults, choice conditions and required text values. Use at most 32 parameters."))?;
         if !(2..=MAX_NODES).contains(&self.nodes.len())
             || self.routes.len() > MAX_NODES * 8
             || self.wires.len() > MAX_NODES * 8
         {
-            return Err("workflowInvalidSteps");
+            return Err(ValidationIssue::new("workflowInvalidSteps", "definition.nodes",
+                "Use 2 to 64 nodes and at most 512 routes and 512 wires."));
         }
         let mut nodes = HashMap::new();
-        for node in &self.nodes {
+        for (index, node) in self.nodes.iter().enumerate() {
             if let NodeKind::Input { source, modalities } = &node.kind {
                 if files != modalities.contains(&Modality::File)
                     || documents != modalities.contains(&Modality::Document)
                     || ((files || documents) && !matches!(source, InputSource::Scripted(spec)
                         if spec.sources.values().any(|kind| *kind == Input::File)))
                 {
-                    return Err("workflowInputModalities");
+                    return Err(ValidationIssue::new("workflowInputModalities", format!("definition.nodes[{index}].modalities"),
+                        "Use a file source and document modality for v8. Raw file modality is for existing v7 graphs only."));
                 }
             }
-            if !identifier(&node.id)
-                || !valid_name(&node.name)
-                || nodes.insert(node.id.as_str(), node).is_some()
-            {
-                return Err("workflowInvalidStepName");
+            if !identifier(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
+                return Err(ValidationIssue::new("workflowInvalidStepName", format!("definition.nodes[{index}].id"),
+                    "Provide a unique 1–64 character ASCII ID using letters, digits, _ or -."));
+            }
+            if !valid_name(&node.name) {
+                return Err(ValidationIssue::new("workflowInvalidStepName", format!("definition.nodes[{index}].name"),
+                    "Provide a nonempty single-line name of at most 240 UTF-8 bytes."));
             }
             if node
                 .description
                 .as_ref()
                 .is_some_and(|description| !description.valid())
             {
-                return Err("workflowInvalidNodeDescription");
+                return Err(ValidationIssue::new("workflowInvalidNodeDescription", format!("definition.nodes[{index}].description"),
+                    "Use a nonempty description up to 512 UTF-8 bytes or a locale map with an English fallback."));
             }
             match &node.kind {
                 NodeKind::Input { source: InputSource::Fixed(input), modalities } => {
                     if !matches!(self.version, VERSION | DEPENDENCY_VERSION) || matches!(input.source, Input::SelectedText | Input::Microphone) {
-                        return Err("workflowInvalidVersion");
+                        return Err(ValidationIssue::new("workflowInvalidVersion", format!("definition.nodes[{index}]"),
+                            "Fixed Input requires v3 or v4. For selection use scripted Input, and for recording use a form."));
                     }
                     if !valid_modalities(modalities)
                         || (input.source != Input::File && modalities != &[Modality::Text])
                     {
-                        return Err("workflowInputModalities");
+                        return Err(ValidationIssue::new("workflowInputModalities", format!("definition.nodes[{index}].modalities"),
+                            "Declare distinct modalities. Fixed non-file sources require text only."));
                     }
                 }
                 NodeKind::Input { source: InputSource::Scripted(input), modalities } => {
                     if !matches!(self.version, SCRIPTED_INPUT_VERSION | FILE_INPUT_VERSION | DOCUMENT_INPUT_VERSION) {
-                        return Err("workflowInvalidVersion");
+                        return Err(ValidationIssue::new("workflowInvalidVersion", format!("definition.nodes[{index}]"),
+                            "Use v5 for scripted Input, v8 for parsed documents and v7 only for existing raw file graphs."));
                     }
                     if !script_path(&input.script)
                         || self.program_paths().any(|path| path.eq_ignore_ascii_case(&input.script))
                     {
-                        return Err("workflowInvalidScript");
+                        return Err(ValidationIssue::new("workflowInvalidScript", format!("definition.nodes[{index}].script"),
+                            "Use scripts/<identifier>.js and keep Input and program paths distinct."));
                     }
                     if !(1..=16).contains(&input.sources.len()) || !input.sources.keys().all(|key| identifier(key)) {
-                        return Err("workflowInputBindings");
+                        return Err(ValidationIssue::new("workflowInputBindings", format!("definition.nodes[{index}].sources"),
+                            "Declare 1–16 valid entry aliases with identifier keys."));
                     }
                     if !valid_modalities(modalities)
                         || (input.sources.values().any(|source| *source == Input::Microphone)
@@ -787,17 +814,20 @@ impl Workflow {
                         || input.requires.iter().map(|mode| mode.field()).collect::<HashSet<_>>().len() != input.requires.len()
                         || !input.requires.iter().all(|kind| modalities.contains(kind))
                     {
-                        return Err("workflowInputModalities");
+                        return Err(ValidationIssue::new("workflowInputModalities", format!("definition.nodes[{index}].modalities"),
+                            "Use distinct modalities and make requires a subset. Microphone requires audio. Image and video share vision."));
                     }
                 }
                 NodeKind::Input { source: InputSource::Interactive(input), modalities } => {
                     if self.version != INTERACTIVE_INPUT_VERSION {
-                        return Err("workflowInvalidVersion");
+                        return Err(ValidationIssue::new("workflowInvalidVersion", format!("definition.nodes[{index}]"),
+                            "Interactive Input requires version 6."));
                     }
                     if input.script.as_ref().is_some_and(|script| {
                         !script_path(script) || self.program_paths().any(|path| path.eq_ignore_ascii_case(script))
                     }) {
-                        return Err("workflowInvalidScript");
+                        return Err(ValidationIssue::new("workflowInvalidScript", format!("definition.nodes[{index}].script"),
+                            "Use scripts/<identifier>.js and keep Input and program paths distinct."));
                     }
                     if !valid_modalities(modalities)
                         || modalities.len() != input.fields.len()
@@ -810,7 +840,8 @@ impl Workflow {
                                 || !field.methods.iter().all(|method| field.modality.form().methods.contains(method))
                         })
                     {
-                        return Err("workflowInputFormInvalid");
+                        return Err(ValidationIssue::new("workflowInputFormInvalid", format!("definition.nodes[{index}].fields"),
+                            "Supply one labelled field per modality, with distinct nonempty methods from input_form_capabilities. Do not combine image and video."));
                     }
                 }
                 NodeKind::Llm {
@@ -820,11 +851,13 @@ impl Workflow {
                     if !valid_text(instructions, 8192) || !valid_modalities(modalities)
                         || modalities.contains(&Modality::File)
                         || (!documents && modalities.contains(&Modality::Document)) {
-                        return Err("workflowInvalidInstructions");
+                        return Err(ValidationIssue::new("workflowInvalidInstructions", format!("definition.nodes[{index}]"),
+                            "Provide instructions of 1–8192 UTF-8 bytes and distinct supported modalities. Use document only in v8, never file."));
                     }
                 }
                 NodeKind::Program { script } if !script_path(script) => {
-                    return Err("workflowInvalidScript")
+                    return Err(ValidationIssue::new("workflowInvalidScript", format!("definition.nodes[{index}].script"),
+                        "Use scripts/<identifier>.js and keep Input and program paths distinct."))
                 }
                 NodeKind::Branch { cases, default } => {
                     let mut exits = HashSet::from([default.as_str()]);
@@ -836,7 +869,8 @@ impl Workflow {
                                 || !case.when.validate(0)
                         })
                     {
-                        return Err("workflowInvalidBranch");
+                        return Err(ValidationIssue::new("workflowInvalidBranch", format!("definition.nodes[{index}].cases"),
+                            "Supply 1–8 valid conditions with unique exit IDs and a separate default exit."));
                     }
                 }
                 _ => {}
@@ -846,7 +880,9 @@ impl Workflow {
             .nodes
             .iter()
             .filter(|node| matches!(node.kind, NodeKind::Input { .. }));
-        let start = inputs.next().ok_or("workflowEndpoints")?;
+        let endpoints = || ValidationIssue::new("workflowEndpoints", "definition.nodes",
+            "Include exactly one Input and exactly one Output.");
+        let start = inputs.next().ok_or_else(endpoints)?;
         if inputs.next().is_some()
             || self
                 .nodes
@@ -855,7 +891,7 @@ impl Workflow {
                 .count()
                 != 1
         {
-            return Err("workflowEndpoints");
+            return Err(endpoints());
         }
         if self.output() == Some(Output::WriteBack) && !match self.input_spec() {
             Some((InputSource::Fixed(input), _)) => input.source == Input::FocusedText,
@@ -863,19 +899,22 @@ impl Workflow {
                 && input.sources.values().any(|kind| kind.is_focused()),
             Some((InputSource::Interactive(_), _)) | None => false,
         } {
-            return Err("workflowInvalidWriteBack");
+            return Err(ValidationIssue::new("workflowInvalidWriteBack", "definition.nodes",
+                "Writeback requires a focused text source. Use show, copy or review for other sources."));
         }
         let mut routes: HashMap<&str, Vec<&Route>> = HashMap::new();
-        for route in &self.routes {
-            if !nodes.contains_key(route.from.as_str())
-                || !nodes.contains_key(route.to.as_str())
-                || route.to == start.id
-            {
-                return Err("workflowInvalidRoute");
+        for (index, route) in self.routes.iter().enumerate() {
+            if !nodes.contains_key(route.from.as_str()) {
+                return Err(ValidationIssue::new("workflowInvalidRoute", format!("definition.routes[{index}].from"),
+                    "Use an existing node ID as the route source."));
+            }
+            if !nodes.contains_key(route.to.as_str()) || route.to == start.id {
+                return Err(ValidationIssue::new("workflowInvalidRoute", format!("definition.routes[{index}].to"),
+                    "Target an existing node other than Input."));
             }
             routes.entry(&route.from).or_default().push(route);
         }
-        for node in &self.nodes {
+        for (index, node) in self.nodes.iter().enumerate() {
             let outgoing = routes
                 .get(node.id.as_str())
                 .map(Vec::as_slice)
@@ -895,43 +934,51 @@ impl Workflow {
                 _ => matches!(outgoing, [route] if route.exit.is_none()),
             };
             if !valid {
-                return Err("workflowInvalidRoute");
+                return Err(ValidationIssue::new("workflowInvalidRoute", format!("definition.nodes[{index}]"),
+                    "Provide exactly one outgoing route with no exit, except Output has none and Branch needs one per case and default exit."));
             }
         }
         let mut visited = HashSet::new();
-        visit(&start.id, &routes, &mut HashSet::new(), &mut visited)?;
+        visit(&start.id, &routes, &mut HashSet::new(), &mut visited)
+            .map_err(|code| ValidationIssue::new(code, "definition.routes", "Remove the cycle. Every path must end at Output."))?;
         if visited.len() != nodes.len() {
-            return Err("workflowInvalidRoute");
+            return Err(ValidationIssue::new("workflowInvalidRoute", "definition.routes",
+                "Connect every node to a path reachable from Input."));
         }
-        for node in &self.nodes {
+        for (index, node) in self.nodes.iter().enumerate() {
             if node.kind.model_modalities().is_some_and(|m| m.contains(&Modality::Document))
                 && !self.wires.iter().any(|w| w.to == node.id && w.field == Field::Document) {
-                return Err("workflowInvalidWire");
+                return Err(ValidationIssue::missing_wire(index, Field::Document, &node.kind));
             }
             if let NodeKind::Branch { cases, .. } = &node.kind {
                 if cases.iter().any(|case| case.when.uses_file()) && (!files ||
                     !self.wires.iter().any(|w| w.to == node.id && w.field == Field::File)) {
-                    return Err("workflowInvalidWire");
+                    return Err(ValidationIssue::missing_wire(index, Field::File, &node.kind));
                 }
             }
         }
         let mut wires = HashSet::new();
-        for wire in &self.wires {
+        for (index, wire) in self.wires.iter().enumerate() {
             // There is one Input. The duplicate-wire check below guarantees one batch per consumer.
             if wire.field == Field::Document && (!documents || wire.from != start.id
                 || !nodes.get(wire.to.as_str()).and_then(|n| n.kind.model_modalities())
                     .is_some_and(|m| m.contains(&Modality::Document))) {
-                return Err("workflowInvalidWire");
+                return Err(ValidationIssue::new("workflowInvalidWire", format!("definition.wires[{index}]"),
+                    "Wire document directly from v8 Input to an LLM declaring document."));
             }
             if wire.field == Field::File && (!files
                 || !matches!(nodes.get(wire.from.as_str()).map(|n| &n.kind), Some(NodeKind::Input { .. } | NodeKind::Branch { .. }))
                 || !matches!(nodes.get(wire.to.as_str()).map(|n| &n.kind), Some(NodeKind::Program { .. } | NodeKind::Branch { .. }))) {
-                return Err("workflowInvalidWire");
+                return Err(ValidationIssue::new("workflowInvalidWire", format!("definition.wires[{index}]"),
+                    "In v7 wire file only from Input or Branch to Program or Branch."));
             }
-            if !wires.insert((wire.from.as_str(), wire.to.as_str(), wire.field))
-                || !reachable(&wire.from, &wire.to, &routes, &mut HashSet::new())
-            {
-                return Err("workflowInvalidWire");
+            if !wires.insert((wire.from.as_str(), wire.to.as_str(), wire.field)) {
+                return Err(ValidationIssue::new("workflowInvalidWire", format!("definition.wires[{index}]"),
+                    "Remove this duplicate wire with the same source, target and field."));
+            }
+            if !reachable(&wire.from, &wire.to, &routes, &mut HashSet::new()) {
+                return Err(ValidationIssue::new("workflowInvalidWire", format!("definition.wires[{index}]"),
+                    "Use existing node IDs. The source must reach the target by following routes."));
             }
         }
         Ok(())

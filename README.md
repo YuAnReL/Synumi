@@ -78,6 +78,8 @@ Open a saved workflow to see its adjustable **Workflow parameters**. Built-in wo
 
 When creating or editing your own workflow, use the same message box to describe it, request a change, or ask about a failed run. The Agent can preview changes automatically with a suitable sample, then show what it tested. Choose **Publish to list** for the first draft or **Publish update** to replace the version used for normal runs. If you leave with unsaved edits, you can keep editing, save, or discard them.
 
+If a model reply fails validation, the Agent can send the model the failing field and a correction hint. It can ask for up to two corrections per message, subject to the remaining action budget. These requests may use additional model credits. Choose **Stop** to cancel. A rejected change leaves the last valid draft intact.
+
 The diagram sits between the conversation history and the message box. It runs from left to right, with branches at the same stage stacked vertically. The canvas adjusts its height to leave more room for history. Select a node to inspect it, or use **Fit** to see the whole workflow.
 
 To create a workflow with another Agent, give it the complete [Synumi Workflow Skill folder](skills/synumi-workflow/). It can produce a `.synumi` package for **Dashboard → Workflows → Import**. The Dashboard Agent and the Skill share the [workflow specification](skills/synumi-workflow/references/workflow-format.md) and [input catalog](skills/synumi-workflow/references/input-capabilities.json). Synumi embeds them at build time. Use the Skill from the same revision as the app.

@@ -38,7 +38,7 @@ pub(crate) fn compatible_json(settings: &Settings) -> bool {
     settings.provider == "openai_compatible" && settings.format != "json_schema"
 }
 
-fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
+pub(crate) fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
     // Some compatible chat models wrap their entire response in a Markdown
     // block. Only unwrap one complete block after the provider confirms success.
     let mut body = text;
@@ -70,25 +70,27 @@ impl Client {
             .retry(reqwest::retry::never())
     }
 
-    pub(crate) async fn generate_structured(
-        &self,
-        settings: &Settings,
-        secret: Option<&str>,
-        prompt: StructuredRequest<'_>,
-        on_text: impl FnMut(&str) + Send,
-    ) -> Result<Value, Error> {
-        self.generate_with_media(settings, secret, prompt, &[], on_text)
-            .await
-    }
-
     pub(crate) async fn generate_with_media(
         &self,
         settings: &Settings,
         secret: Option<&str>,
         prompt: StructuredRequest<'_>,
         media: &[MediaPart],
-        mut on_text: impl FnMut(&str) + Send,
+        on_text: impl FnMut(&str) + Send,
     ) -> Result<Value, Error> {
+        let text = self.completed_text(settings, secret, prompt, media, on_text).await?;
+        decode_output(settings, &text)
+    }
+
+    // A provider/protocol failure is never a request to repair model JSON.
+    pub(crate) async fn completed_text(
+        &self,
+        settings: &Settings,
+        secret: Option<&str>,
+        prompt: StructuredRequest<'_>,
+        media: &[MediaPart],
+        mut on_text: impl FnMut(&str) + Send,
+    ) -> Result<String, Error> {
         let account = settings.provider == "openai_chatgpt";
         let environment_key = if !account && settings.credential_id.is_empty() && secret.is_none() {
             env::var(&settings.key_env).ok()
@@ -103,7 +105,7 @@ impl Client {
         let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media))
             .await
             .map_err(|_| Error::Timeout)??;
-        let text = tokio::time::timeout_at(
+        tokio::time::timeout_at(
             deadline,
             read_provider_response(response, &settings.provider, &mut on_text),
         )
@@ -115,8 +117,7 @@ impl Client {
             } else {
                 error
             }
-        })?;
-        decode_output(settings, &text)
+        })
     }
 
     async fn send(
@@ -752,7 +753,7 @@ pub(crate) mod tests {
         preview: impl FnMut(&str) + Send,
     ) -> Result<Value, Error> {
         client
-            .generate_structured(settings, Some(secret), probe_request(), preview)
+            .generate_with_media(settings, Some(secret), probe_request(), &[], preview)
             .await
     }
 

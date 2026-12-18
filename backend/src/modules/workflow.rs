@@ -15,6 +15,8 @@ mod polish;
 mod program;
 mod testing;
 mod trace;
+mod validation;
+pub use validation::ValidationIssue;
 #[cfg(test)]
 mod tests;
 mod workspace;

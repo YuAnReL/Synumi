@@ -1,9 +1,9 @@
 use super::{
     schema, valid_text, Dependencies, Input, InputSource, Modality, Node, NodeKind, Parameter, Route, Wire,
-    TestExpectation, Workflow,
+    TestExpectation, ValidationIssue, Workflow,
 };
 use crate::{
-    providers::{compatible_json, StructuredRequest},
+    providers::{compatible_json, decode_output, StructuredRequest},
     Client, Error, Settings,
 };
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,8 @@ fn author_instructions(settings: &Settings, request: &AuthorRequest, context: &V
             "definition and arguments are nested JSON objects. Use {} for unused objects and [] for unused scripts.",
             if request.draft.is_none() {
                 FORM_EXAMPLE
-            } else if context["last_result"]["error"] == "workflowSampleRequired"
+            } else if context.get("validation_error").is_none()
+                && context["last_result"]["error"] == "workflowSampleRequired"
                 && context["last_result"]["status"] == "workflowAgentStructureChecked"
             {
                 MISSING_SAMPLE_EXAMPLE
@@ -69,7 +70,20 @@ fn author_instructions(settings: &Settings, request: &AuthorRequest, context: &V
     } else {
         (r#"definition and arguments are JSON strings. Use "{}" or an empty string for unused arguments and an empty array for unused scripts."#, "")
     };
-    format!("{INTRO}{encoding}{AUTHOR_INSTRUCTIONS}{example}")
+    let repair = if context.get("validation_error").is_some() {
+        r#"
+Your previous action was rejected. Read validation_error. Its zero-based path refers to the rejected action or the graph after applying its proposed patch. No change was applied. Correct the indicated problem and resubmit a complete action, preserving the user's constraints. Use tool_context.revision for patches against the accepted draft. Do not claim success or repeat an invalid action. Ask a question only if user input is essential."#
+    } else {
+        ""
+    };
+    let issue = &context["validation_error"];
+    let wiring = if issue["code"] == "workflowInvalidWire" && issue["target"] == "output" {
+        r#"
+The workflow has no text wire to Output. Return all wires, for example [{"from":"start","to":"process","field":"text"},{"from":"process","to":"end","field":"text"}]"#
+    } else {
+        ""
+    };
+    format!("{INTRO}{encoding}{AUTHOR_INSTRUCTIONS}{example}{repair}{wiring}")
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -186,9 +200,25 @@ pub struct AuthorReply {
     pub requires_patch: bool,
 }
 
-fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Error> {
+#[derive(Debug)]
+pub enum AuthorError<E = Error> {
+    Provider(E),
+    Invalid(ValidationIssue),
+}
+
+impl AuthorError<&'static str> {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Provider(code) => code,
+            Self::Invalid(issue) => issue.code,
+        }
+    }
+}
+
+fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, ValidationIssue> {
+    let fields = reply.as_object_mut().ok_or_else(|| ValidationIssue::invalid(
+        "reply", "Return one JSON object with kind, message, definition, scripts and arguments."))?;
     if compatible_json(settings) {
-        let fields = reply.as_object_mut().ok_or(Error::Output)?;
         // Keep both representations on the same typed arguments and graph
         // validation paths, including script references and revision checks.
         for key in ["definition", "arguments"] {
@@ -198,7 +228,22 @@ fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Er
         }
         fields.entry("scripts").or_insert_with(|| json!([]));
     }
-    serde_json::from_value(reply).map_err(|_| Error::Output)
+    if !fields.get("kind").is_some_and(|kind| AuthorKind::deserialize(kind).is_ok()) {
+        return Err(ValidationIssue::invalid("kind", "Choose one supported editor action. Use draft for a new graph and patch for changes."));
+    }
+    for key in ["message", "definition", "arguments"] {
+        if key == "arguments" && !fields.contains_key(key) {
+            continue;
+        }
+        if !fields.get(key).is_some_and(Value::is_string) {
+            return Err(ValidationIssue::invalid(key, "Supply the required string field. Use an empty string when unused."));
+        }
+    }
+    if !fields.get("scripts").is_some_and(Value::is_array) {
+        return Err(ValidationIssue::invalid("scripts", "Use an array of {path, source} objects or [] when unused."));
+    }
+    serde_json::from_value(reply).map_err(|_| ValidationIssue::invalid("reply",
+        "Remove unexpected keys. Each scripts entry must contain only path and source strings."))
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -260,21 +305,54 @@ pub enum PatchOperation {
     SetDependencies { dependencies: Option<Dependencies> },
 }
 
+pub struct AuthorAction {
+    pub kind: AuthorKind,
+    pub message: String,
+    pub arguments: AuthorArguments,
+    pub candidate: Option<Workflow>,
+}
+
 impl AuthorReply {
-    pub fn arguments(&self) -> Result<AuthorArguments, &'static str> {
+    pub fn checked(self, request: &AuthorRequest, revision: Option<&str>) -> Result<AuthorAction, ValidationIssue> {
+        let kind = self.kind;
+        self.check_action(request, revision).map_err(|mut issue| {
+            issue.action = Some(kind);
+            issue
+        })
+    }
+
+    fn check_action(mut self, request: &AuthorRequest, revision: Option<&str>) -> Result<AuthorAction, ValidationIssue> {
+        let mut arguments = self.arguments()?;
+        let kind = self.kind;
+        let message = std::mem::take(&mut self.message);
+        let candidate = match kind {
+            AuthorKind::Draft if self.requires_patch => return Err(ValidationIssue::new(
+                "workflowAgentPatchRequired", "kind", "Only an index was provided. Read the necessary nodes and send a patch.")),
+            AuthorKind::Draft => Some(self.complete_draft(request)?),
+            AuthorKind::Patch => {
+                if revision.is_none() || arguments.revision.as_deref() != revision {
+                    return Err(ValidationIssue::new("workflowAgentRevisionChanged", "arguments.revision",
+                        "Read the accepted draft and rebuild the patch against tool_context.revision."));
+                }
+                Some(patch_candidate(request, std::mem::take(&mut arguments.operations))?)
+            }
+            _ => None,
+        };
+        Ok(AuthorAction { kind, message, arguments, candidate })
+    }
+
+    pub fn arguments(&self) -> Result<AuthorArguments, ValidationIssue> {
         if self.arguments.trim().is_empty() {
             return Ok(AuthorArguments::default());
         }
-        serde_json::from_str(&self.arguments).map_err(|_| "workflowAgentInvalid")
+        serde_json::from_str(&self.arguments).map_err(|_| super::validation::arguments_error(&self.arguments))
     }
 
-    pub fn complete_draft(self, request: &AuthorRequest) -> Result<Workflow, &'static str> {
+    pub fn complete_draft(self, request: &AuthorRequest) -> Result<Workflow, ValidationIssue> {
         let mut workflow: Workflow =
-            serde_json::from_str(&self.definition).map_err(|_| "workflowAgentInvalid")?;
-        if !super::definition::supported_graph_version(workflow.version)
-            || !workflow.scripts.is_empty()
-        {
-            return Err("workflowAgentInvalid");
+            serde_json::from_str(&self.definition).map_err(|_| super::validation::definition_error(&self.definition))?;
+        if !workflow.scripts.is_empty() {
+            return Err(ValidationIssue::invalid("definition.scripts", "Put script sources in the top-level scripts array, outside definition."));
         }
         if let Some(dependencies) = &mut workflow.dependencies {
             dependencies.lock = request
@@ -284,13 +362,13 @@ impl AuthorReply {
                 .filter(|prior| prior.manifest.dependencies == dependencies.manifest.dependencies)
                 .and_then(|prior| prior.lock.clone());
         }
-        for script in self.scripts {
+        for (index, script) in self.scripts.into_iter().enumerate() {
             if workflow
                 .scripts
                 .insert(script.path, script.source)
                 .is_some()
             {
-                return Err("workflowAgentInvalid");
+                return Err(ValidationIssue::invalid(format!("scripts[{index}].path"), "Remove the duplicate script path."));
             }
         }
         if let Some(prior) = &request.draft {
@@ -313,11 +391,19 @@ pub fn patch_draft(
     request: &AuthorRequest,
     operations: Vec<PatchOperation>,
 ) -> Result<Workflow, &'static str> {
-    let mut draft = request.draft.clone().ok_or("workflowMissing")?;
+    patch_candidate(request, operations).map_err(|issue| issue.code)
+}
+
+fn patch_candidate(
+    request: &AuthorRequest,
+    operations: Vec<PatchOperation>,
+) -> Result<Workflow, ValidationIssue> {
+    let mut draft = request.draft.clone().ok_or_else(|| ValidationIssue::new(
+        "workflowMissing", "kind", "No draft exists. Submit a complete draft before patching."))?;
     if operations.is_empty() || operations.len() > 128 {
-        return Err("workflowAgentInvalid");
+        return Err(ValidationIssue::invalid("arguments.operations", "Provide 1 to 128 patch operations."));
     }
-    for operation in operations {
+    for (index, operation) in operations.into_iter().enumerate() {
         match operation {
             PatchOperation::SetName { name } => draft.name = name,
             PatchOperation::SetNode { node } => {
@@ -342,14 +428,16 @@ pub fn patch_draft(
             }
             PatchOperation::SetRoutes { from, routes } => {
                 if routes.iter().any(|route| route.from != from) {
-                    return Err("workflowAgentInvalid");
+                    return Err(ValidationIssue::invalid(format!("arguments.operations[{index}].routes"),
+                        "Each route's from must equal this set_routes operation's from."));
                 }
                 draft.routes.retain(|route| route.from != from);
                 draft.routes.extend(routes);
             }
             PatchOperation::SetWires { from, wires } => {
                 if wires.iter().any(|wire| wire.from != from) {
-                    return Err("workflowAgentInvalid");
+                    return Err(ValidationIssue::invalid(format!("arguments.operations[{index}].wires"),
+                        "Each wire's from must equal this set_wires operation's from."));
                 }
                 draft.wires.retain(|wire| wire.from != from);
                 draft.wires.extend(wires);
@@ -404,11 +492,12 @@ pub fn patch_draft(
 fn validate_candidate(
     mut workflow: Workflow,
     request: &AuthorRequest,
-) -> Result<Workflow, &'static str> {
+) -> Result<Workflow, ValidationIssue> {
     if workflow.version == super::FILE_INPUT_VERSION
         && !request.draft.as_ref().is_some_and(|prior| prior.version == super::FILE_INPUT_VERSION)
     {
-        return Err("workflowInputModalities");
+        return Err(ValidationIssue::new("workflowInputModalities", "definition.version",
+            "Version 7 is only for existing raw file workflows. Use version 8 with document for new file workflows."));
     }
     let modalities = &request.input_modalities;
     if !modalities.is_empty() || request.input_source.is_some() {
@@ -433,7 +522,8 @@ fn validate_candidate(
             }
         }
     }
-    workflow.validate()?;
+    workflow.validate_detailed()?;
+    workflow.validate_candidate_wires()?;
     Ok(workflow)
 }
 
@@ -544,6 +634,10 @@ fn packed_input(
             .collect::<Vec<_>>()),
         "tool_context":context["state"], "recent":[],
     });
+    // Keep repair instructions even when the draft must be reduced to an index.
+    if let Some(issue) = context.get("validation_error") {
+        input["validation_error"] = issue.clone();
+    }
     if !fits(&input) {
         return None;
     }
@@ -618,7 +712,7 @@ pub async fn author(
     capabilities: &[Modality],
     notes: &Requirements,
     context: &Value,
-) -> Result<AuthorReply, Error> {
+) -> Result<AuthorReply, AuthorError> {
     let window = settings
         .context_window
         .or_else(|| {
@@ -660,9 +754,9 @@ pub async fn author(
             |input| estimate(input.to_string()) <= budget,
             compact,
         )
-        .ok_or(Error::ContextLimit)?;
+        .ok_or(AuthorError::Provider(Error::ContextLimit))?;
         let response = client
-            .generate_structured(
+            .completed_text(
                 &settings,
                 secret,
                 StructuredRequest {
@@ -670,19 +764,23 @@ pub async fn author(
                     input: input.to_string(),
                     schema: schema.clone(),
                 },
+                &[],
                 |_| {},
             )
             .await;
         match response {
             Err(Error::ContextLimit) if !compact => continue,
-            result => {
-                let mut reply = decode_reply(&settings, result?)?;
+            Err(error) => return Err(AuthorError::Provider(error)),
+            Ok(text) => {
+                let value = decode_output(&settings, &text).map_err(|_| AuthorError::Invalid(
+                    ValidationIssue::invalid("reply", "Return exactly one complete JSON object. Remove prose and Markdown and check escaping.")))?;
+                let mut reply = decode_reply(&settings, value).map_err(AuthorError::Invalid)?;
                 reply.requires_patch = input.get("workflow_index").is_some();
                 return Ok(reply);
             }
         }
     }
-    Err(Error::ContextLimit)
+    Err(AuthorError::Provider(Error::ContextLimit))
 }
 
 #[cfg(test)]
@@ -721,6 +819,95 @@ mod tests {
         assert_eq!(legacy.attachment_modality(), Some(Modality::File));
         legacy.version = super::super::DOCUMENT_INPUT_VERSION;
         assert_eq!(legacy.attachment_modality(), Some(Modality::Document));
+    }
+
+    #[test]
+    fn rejected_graph_feedback_locates_the_fault_without_echoing_content() {
+        let mut graph = json!({
+            "version":6, "name":"private-draft",
+            "nodes":[
+                {"id":"src","name":"Input","type":"input","mode":"interactive","modalities":["text"],
+                 "fields":[{"modality":"text","methods":["typing"],"required":true,"label":"Text"}]},
+                {"id":"llm","name":"Model","type":"llm","instructions":"private-instructions","modalities":["text"]},
+                {"id":"out","name":"Show","type":"output","action":"show"}
+            ],
+            "routes":[{"from":"src","to":"llm"},{"from":"llm","to":"out"}],
+            "wires":[{"from":"src","to":"llm","field":"text"}]
+        });
+        let settings = crate::providers::tests::compatible_settings("http://127.0.0.1:8000", 3);
+        let check = |graph: &Value| {
+            decode_reply(&settings, json!({"kind":"draft","message":"private-message",
+                "definition":graph,"arguments":{},"scripts":[]})).unwrap()
+                .checked(&request(None), Some("initial"))
+        };
+        let issue = check(&graph).err().unwrap();
+        let feedback = json!(issue);
+        assert_eq!(feedback["code"], "workflowInvalidWire");
+        assert_eq!(feedback["action"], "draft");
+        assert_eq!(feedback["path"], "definition.nodes[2]");
+        assert_eq!(feedback["field"], "text");
+        assert_eq!(feedback["target"], "output");
+        assert!(!feedback.to_string().contains("private-"));
+        let context = json!({"state":{"revision":"initial"},"validation_error":feedback});
+        let compact = packed_input(&request(None), &[], &Requirements::new(), &context, |_| true, true).unwrap();
+        assert_eq!(compact["validation_error"], feedback);
+        assert!(compact.get("current_workflow").is_none());
+        graph["wires"].as_array_mut().unwrap().push(json!({"from":"llm","to":"out","field":"text"}));
+        assert!(check(&graph).unwrap().candidate.is_some());
+        graph["routes"][1]["to"] = json!("private-unknown");
+        let issue = json!(check(&graph).err().unwrap());
+        assert_eq!(issue["path"], "definition.routes[1].to");
+        assert!(!issue.to_string().contains("private-"));
+        graph["nodes"][1]["type"] = json!("private-invalid");
+        assert_eq!(json!(check(&graph).err().unwrap())["path"], "definition.nodes[1]");
+    }
+
+    #[test]
+    fn rejected_patches_leave_the_accepted_revision_and_scripts_intact() {
+        let original = super::super::default_polish(&Value::Null);
+        let before = json!(original);
+        let request = request(Some(original));
+        let check = |revision: &str, operation: Value| {
+            let reply: AuthorReply = serde_json::from_value(json!({
+                "kind":"patch","message":"","definition":"","scripts":[],
+                "arguments":json!({"revision":revision,"operations":[operation]}).to_string()
+            })).unwrap();
+            reply.checked(&request, Some("current"))
+        };
+        let rename = json!({"op":"set_name","name":"Updated"});
+        assert_eq!(check("stale", rename.clone()).err().unwrap().code, "workflowAgentRevisionChanged");
+        let issue = check("current", json!({"op":"set_routes","from":"input",
+            "routes":[{"from":"different","to":"output"}]})).err().unwrap();
+        assert_eq!(json!(issue)["path"], "arguments.operations[0].routes");
+        let issue = check("current", json!({"op":"private-invalid"})).err().unwrap();
+        assert_eq!(json!(issue)["path"], "arguments.operations[0]");
+        assert!(!json!(issue).to_string().contains("private-invalid"));
+        assert_eq!(check("current", rename).unwrap().candidate.unwrap().name, "Updated");
+        assert_eq!(json!(request.draft), before);
+    }
+
+    #[tokio::test]
+    async fn malformed_model_json_is_repairable_but_truncated_transport_is_not() {
+        use crate::providers::tests::{compatible_settings, loopback_client, mock_server, read_request};
+        use std::io::Write;
+        for complete in [true, false] {
+            let (base, server) = mock_server(move |_, mut stream| {
+                let _ = read_request(&mut stream);
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":"{invalid"},"finish_reason":"stop"}]});
+                let end = if complete { "data: [DONE]\n\n" } else { "" };
+                let body = format!("data: {chunk}\n\n{end}");
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let error = author(&loopback_client(), &compatible_settings(&base, 3), Some("synthetic"),
+                &request(None), &[], &Requirements::new(), &json!({})).await.err().unwrap();
+            server.join().unwrap();
+            if complete {
+                let AuthorError::Invalid(issue) = error else { panic!("expected repair feedback") };
+                assert_eq!(json!(issue)["path"], "reply");
+            } else {
+                assert!(matches!(error, AuthorError::Provider(Error::Output)));
+            }
+        }
     }
 
     #[test]

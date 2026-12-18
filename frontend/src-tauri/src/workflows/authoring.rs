@@ -10,12 +10,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 use synumi_refinement::modules::workflow::{
-    self, AuthorArguments, AuthorKind, AuthorRequest, Input, Modality, Requirements, Sample, Workflow,
+    self, AuthorArguments, AuthorError, AuthorKind, AuthorRequest, Input, Modality, Requirements, Sample, Workflow,
 };
 use tauri::Emitter;
 use tokio::sync::watch;
 
 const TOOL_LIMIT: usize = 6;
+const REPAIR_LIMIT: usize = 2;
 const TRIAL_LIMIT: usize = 2;
 const CHUNK_BYTES: usize = 6 * 1024;
 const SAMPLE_BYTES: usize = 8192;
@@ -109,12 +110,24 @@ impl AuthorSessions {
     }
 }
 
+#[derive(Default)]
 struct Limits {
     actions: usize,
     trials: usize,
+    repairs: usize,
 }
 
 impl Limits {
+    fn take_repair(&mut self) -> bool {
+        // Charge the rejected action and reserve room for its replacement.
+        if self.repairs == REPAIR_LIMIT || self.actions + 1 >= TOOL_LIMIT {
+            return false;
+        }
+        self.repairs += 1;
+        self.actions += 1;
+        true
+    }
+
     fn take_trial(&mut self, automatic: bool) -> bool {
         if self.trials == TRIAL_LIMIT || (automatic && self.actions == TOOL_LIMIT) {
             return false;
@@ -222,11 +235,11 @@ impl Workflows {
             "test_case":test_case,"last_result":report_summary(record)});
         let reply = host
             .author_workflow(&request, profile, &notes, &context)
-            .await?;
+            .await.map_err(|error| error.code())?;
         if reply.kind != AuthorKind::SetExpectation {
             return Ok(());
         }
-        let args = reply.arguments()?;
+        let args = reply.arguments;
         if args.case_revision.as_deref() != Some(case.revision.as_str()) {
             return Err("workflowTestCaseChanged");
         }
@@ -296,10 +309,7 @@ impl Workflows {
                 file_alias: None,
                 verification: "workflowAgentStructureChecked",
                 verification_error: None,
-                limits: Limits {
-                    actions: 0,
-                    trials: 0,
-                },
+                limits: Limits::default(),
             }
         };
         let result = self.author_turn(app, host, &mut generate, &mut turn).await;
@@ -370,6 +380,7 @@ impl Workflows {
         });
         let mut message = String::new();
         let mut notice = None;
+        let mut rejected_change = None;
         while !turn.cancelled() {
             context["input_bindings"] = self.entries.as_ref().ok().zip(generate.request.draft.as_ref())
                 .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings, turn.file_alias.as_deref()))
@@ -412,21 +423,34 @@ impl Workflows {
             };
             let reply = match reply {
                 Ok(reply) => reply,
+                Err(AuthorError::Invalid(issue)) if turn.limits.take_repair() => {
+                    if matches!(issue.action, Some(AuthorKind::Draft | AuthorKind::Patch)) {
+                        rejected_change = Some(issue.code);
+                    }
+                    context["validation_error"] = json!(issue);
+                    progress(app, generate, "workflowAgentRepairing");
+                    continue;
+                }
                 Err(error) if turn.changed || turn.trial.is_some() => {
+                    notice = Some(error.code());
+                    break;
+                }
+                Err(error) => return Err(error.code()),
+            };
+            context.as_object_mut().unwrap().remove("validation_error");
+            let kind = reply.kind;
+            let args = reply.arguments;
+            if kind == AuthorKind::Finish {
+                if let Some(error) = rejected_change {
+                    if !turn.changed && turn.trial.is_none() {
+                        return Err(error);
+                    }
                     notice = Some(error);
                     break;
                 }
-                Err(error) => return Err(error),
-            };
-            let kind = reply.kind;
+            }
             if matches!(kind, AuthorKind::Finish | AuthorKind::Question) {
-                if let Ok(args) = reply.arguments() {
-                    workflow::merge_requirements(
-                        &mut turn.notes,
-                        args.requirements,
-                        generate.request.turn,
-                    );
-                }
+                workflow::merge_requirements(&mut turn.notes, args.requirements, generate.request.turn);
                 if !reply.message.trim().is_empty() {
                     message = reply.message;
                 }
@@ -437,13 +461,6 @@ impl Workflows {
                 break;
             }
             turn.limits.actions += 1;
-            let args = match reply.arguments() {
-                Ok(args) => args,
-                Err(error) => {
-                    context["last_result"] = json!({"error":error});
-                    continue;
-                }
-            };
             let target = args
                 .alias
                 .as_ref()
@@ -452,63 +469,44 @@ impl Workflows {
                 .or(args.parameter.as_ref())
                 .or(args.report.as_ref())
                 .map(|name| clipped(name, 128).to_owned());
-            if matches!(kind, AuthorKind::Draft | AuthorKind::Patch) {
+            if let Some(candidate) = reply.candidate {
+                rejected_change = None;
                 progress(app, generate, "workflowAgentChecking");
-                let fallback = reply.message.clone();
-                let mut args = args;
-                let candidate = match kind {
-                    AuthorKind::Draft if reply.requires_patch => Err("workflowAgentPatchRequired"),
-                    AuthorKind::Draft => reply.complete_draft(&generate.request),
-                    AuthorKind::Patch
-                        if args.revision.as_deref() == Some(turn.revision.as_str()) =>
-                    {
-                        workflow::patch_draft(
-                            &generate.request,
-                            std::mem::take(&mut args.operations),
-                        )
-                    }
-                    _ => Err("workflowAgentRevisionChanged"),
-                };
-                context["last_result"] = match candidate {
-                    Ok(candidate) => {
-                        let previous_launch = generate.launch_condition;
-                        generate.select_launch(&candidate, args.suggested_launch_condition);
-                        let launch_changed = previous_launch != generate.launch_condition;
-                        if launch_changed {
-                            turn.trial = None;
-                        }
-                        let run = launch_changed || workflow::execution_changed(
-                            generate.request.draft.as_ref(),
-                            &candidate,
-                        );
-                        let sample_result = self.select_sample(generate, turn, &candidate, &args);
-                        workflow::merge_requirements(
-                            &mut turn.notes,
-                            args.requirements,
-                            generate.request.turn,
-                        );
-                        let revision =
-                            draft_revision(Some(&candidate), generate.profile.as_deref());
-                        if launch_changed || revision != turn.revision {
-                            turn.revision = revision;
-                            turn.verification = "workflowAgentStructureChecked";
-                            turn.verification_error = None;
-                        }
-                        generate.request.draft = Some(candidate);
-                        turn.changed = true;
-                        if !fallback.trim().is_empty() {
-                            message = fallback;
-                        }
-                        if let Err(error) = sample_result {
-                            turn.verification_error = Some(error);
-                            json!({"error":error})
-                        } else if run && (generate.input_file.is_none() || turn.sample.is_some()) {
-                            self.preview(app, host, generate, turn, true).await
-                        } else {
-                            json!({"revision":turn.revision,"status":turn.verification})
-                        }
-                    }
-                    Err(error) => json!({"error":error}),
+                let previous_launch = generate.launch_condition;
+                generate.select_launch(&candidate, args.suggested_launch_condition);
+                let launch_changed = previous_launch != generate.launch_condition;
+                if launch_changed {
+                    turn.trial = None;
+                }
+                let run = launch_changed || workflow::execution_changed(
+                    generate.request.draft.as_ref(),
+                    &candidate,
+                );
+                let sample_result = self.select_sample(generate, turn, &candidate, &args);
+                workflow::merge_requirements(
+                    &mut turn.notes,
+                    args.requirements,
+                    generate.request.turn,
+                );
+                let revision =
+                    draft_revision(Some(&candidate), generate.profile.as_deref());
+                if launch_changed || revision != turn.revision {
+                    turn.revision = revision;
+                    turn.verification = "workflowAgentStructureChecked";
+                    turn.verification_error = None;
+                }
+                generate.request.draft = Some(candidate);
+                turn.changed = true;
+                if !reply.message.trim().is_empty() {
+                    message = reply.message;
+                }
+                context["last_result"] = if let Err(error) = sample_result {
+                    turn.verification_error = Some(error);
+                    json!({"error":error})
+                } else if run && (generate.input_file.is_none() || turn.sample.is_some()) {
+                    self.preview(app, host, generate, turn, true).await
+                } else {
+                    json!({"revision":turn.revision,"status":turn.verification})
                 };
             } else if kind == AuthorKind::BindInput {
                 context["last_result"] = if args.revision.as_deref() != Some(turn.revision.as_str()) {
@@ -1063,10 +1061,23 @@ mod tests {
     }
 
     #[test]
+    fn repairs_share_one_turn_budget_and_reserve_a_replacement_action() {
+        let mut limits = Limits::default();
+        assert!(limits.take_repair());
+        assert!(limits.take_trial(true));
+        assert!(limits.take_repair());
+        assert!(!limits.take_repair());
+        assert_eq!((limits.actions, limits.trials), (3, 1));
+        let mut nearly_full = Limits { actions: TOOL_LIMIT - 1, ..Limits::default() };
+        assert!(!nearly_full.take_repair());
+        assert_eq!(nearly_full.actions, TOOL_LIMIT - 1);
+    }
+
+    #[test]
     fn preview_actions_share_the_limit_with_explicit_tool_actions() {
         let mut limits = Limits {
             actions: 3,
-            trials: 0,
+            ..Limits::default()
         };
         assert!(limits.take_trial(true));
         assert_eq!(limits.actions, 4);
@@ -1075,7 +1086,7 @@ mod tests {
         assert!(!limits.take_trial(false));
         limits = Limits {
             actions: TOOL_LIMIT,
-            trials: 0,
+            ..Limits::default()
         };
         assert!(!limits.take_trial(true));
     }

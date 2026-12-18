@@ -10,7 +10,7 @@ use std::{
 };
 use synumi_refinement::{
     api_provider,
-    modules::workflow::{self, AuthorReply, AuthorRequest, Data, Modality, Requirements, Run, Workflow},
+    modules::workflow::{self, AuthorAction, AuthorError, AuthorRequest, Data, Modality, Requirements, Run, Workflow},
     Client, Error as ProviderError, Settings as ProviderSettings,
 };
 
@@ -164,10 +164,10 @@ impl ModuleHost {
         profile: Option<&str>,
         notes: &Requirements,
         context: &Value,
-    ) -> Result<AuthorReply, &'static str> {
-        let (settings, secret) = self.provider().await?;
+    ) -> Result<AuthorAction, AuthorError<&'static str>> {
+        let (settings, secret) = self.provider().await.map_err(AuthorError::Provider)?;
         let capabilities = self.workflow_capabilities(profile).unwrap_or_default();
-        workflow::author(
+        let reply = workflow::author(
             &self.client,
             &settings,
             secret.as_deref(),
@@ -177,7 +177,12 @@ impl ModuleHost {
             context,
         )
         .await
-        .map_err(author_error)
+        .map_err(|error| match error {
+            AuthorError::Provider(error) => AuthorError::Provider(author_error(error)),
+            AuthorError::Invalid(issue) => AuthorError::Invalid(issue),
+        })?;
+        reply.checked(request, context["state"]["revision"].as_str())
+            .map_err(AuthorError::Invalid)
     }
 
     pub async fn run_workflow(
