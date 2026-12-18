@@ -132,6 +132,36 @@ class ScriptedInputPackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported properties"):
             self.package()
 
+    def test_screenshot_package_keeps_capture_distinct_from_entry_reads(self):
+        example = Path(__file__).resolve().parents[1] / "assets" / "screenshot"
+        with zipfile.ZipFile(io.BytesIO(create_package(example))) as archive:
+            workflow = json.loads(archive.read("workflow.json"))
+            self.assertEqual(workflow["nodes"][0]["fields"][0]["methods"], ["screenshot"])
+            self.assertEqual(set(archive.namelist()), {"workflow.json", "scripts/input.js"})
+        self.definition["nodes"][0]["sources"] = {"capture": "screenshot"}
+        with self.assertRaisesRegex(ValueError, "entry aliases"):
+            self.package()
+        self.definition["version"] = 6
+        self.definition["nodes"][0] = workflow["nodes"][0]
+        self.definition["nodes"][0]["fields"][1]["methods"] = ["screenshot"]
+        with self.assertRaisesRegex(ValueError, "methods"):
+            self.package()
+
+    def test_form_controls_cannot_collide_or_use_attachment_only_modalities(self):
+        self.definition["version"] = 6
+        source = self.definition["nodes"][0] = {
+            "id": "input", "name": "Upload", "type": "input", "mode": "interactive",
+        }
+        for modes in (["image", "video"], ["document"], ["file"]):
+            with self.subTest(modes=modes):
+                source["modalities"] = modes
+                source["fields"] = [
+                    {"modality": mode, "label": mode, "required": True, "methods": ["file"]}
+                    for mode in modes
+                ]
+                with self.assertRaises(ValueError):
+                    self.package()
+
 
 if __name__ == "__main__":
     unittest.main()

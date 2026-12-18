@@ -60,6 +60,41 @@ fn scripted_workflow() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn advertised_entries_can_be_read_and_have_unique_modalities() {
+    let workspace = Workspace::new();
+    let mut entries = std::collections::HashSet::new();
+    for kind in Input::entry_kinds() {
+        assert!(entries.insert(kind));
+        let modes = kind.modalities();
+        assert!(!modes.is_empty());
+        let mut checked = std::collections::HashSet::new();
+        for &mode in modes {
+            assert!(checked.insert(mode));
+            let mut definition = scripted_workflow();
+            definition["nodes"][0]["sources"] = json!({"entry":kind});
+            definition["nodes"][0]["modalities"] = json!([mode]);
+            definition["nodes"][0]["requires"] = json!([mode]);
+            if mode == Modality::Document {
+                definition["version"] = json!(DOCUMENT_INPUT_VERSION);
+            }
+            definition["scripts"]["scripts/input.js"] = json!(r#"
+                async function run(input) {
+                    const read = await input.read("entry");
+                    return { status:"no_match", missingModalities:[],
+                        failedChecks:[{source:"entry", condition:"Available", reason:read.reason}] };
+                }
+            "#);
+            let workflow: Workflow = serde_json::from_value(definition).unwrap();
+            let outcome = acquire_input(&workflow, &workspace.0, None, move |_, source, modality| async move {
+                assert_eq!((source, modality), (kind, mode));
+                Ok(InputRead::Unavailable(InputMiss::Empty))
+            }).await;
+            assert!(matches!(outcome, InputOutcome::NoMatch(_)), "{kind:?} {mode:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn microphone_is_an_audio_source_and_form_input_keeps_its_provenance() {
     let mut definition = scripted_workflow();
     let node = &mut definition["nodes"][0];

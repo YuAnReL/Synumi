@@ -78,7 +78,7 @@ Synumi 會改善文法和措辭，保留你的原意、語氣和要求，也會�
 
 流程圖位於歷史對話和輸入框之間，由左至右排列，同一層級的分支上下排列。畫布會自動調整高度，為歷史對話留出更多空間。點選節點可查看詳細資訊，也可以使用 **符合畫布** 查看完整流程。
 
-也可以把 Synumi 工作流程 Skill 交給其他 Agent，讓它產生 `.synumi` 檔案，再從 **Dashboard → 工作流程 → 匯入** 開啟。 [Synumi 工作流程 Skill](skills/synumi-workflow/SKILL.md)
+也可以把完整的 [Synumi 工作流程 Skill 資料夾](skills/synumi-workflow/)交給其他 Agent，讓它產生 `.synumi` 檔案，再從 **Dashboard → 工作流程 → 匯入** 開啟。內建 Agent 和 Skill 共用[工作流程規範](skills/synumi-workflow/references/workflow-format.md)和[輸入能力清單](skills/synumi-workflow/references/input-capabilities.json)。應用程式會在建置時嵌入這些內容，建議使用與應用程式對應的 Skill 版本。
 
 在 **Dashboard → 工作流程 → 資料入口** 選擇文字、圖片、音訊或文件，再選擇取得方式來試取資料。工作流程的 Input 指令碼決定讀取哪些入口。可在 **輸入設定 → 取得診斷** 查看最近一次輸入檢查中缺少的模態和未符合的條件。
 

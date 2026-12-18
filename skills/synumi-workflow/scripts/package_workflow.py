@@ -17,14 +17,17 @@ MAX_MANIFEST = 64 * 1024
 MAX_LOCK = 512 * 1024
 SCRIPT_PATH = re.compile(r"scripts/[a-zA-Z0-9_-]{1,64}\.js")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9_-]{1,64}")
-MODALITIES = ("text", "audio", "image", "video")
-ENTRY_TYPES = ("focused_text", "selected_text", "clipboard", "file", "microphone")
-FORM_METHODS = {
-    "text": ("typing", "paste"),
-    "image": ("paste", "file", "screenshot"),
-    "audio": ("file", "microphone"),
-    "video": ("file",),
-}
+CAPABILITIES = json.loads(
+    (Path(__file__).resolve().parents[1] / "references/input-capabilities.json").read_text(encoding="utf-8")
+)
+ENTRY_TYPES = tuple(entry["kind"] for entry in CAPABILITIES["entries"])
+FORMS = {form["modality"]: form for form in CAPABILITIES["forms"]}
+MODALITIES = tuple(mode for mode, form in FORMS.items() if "attachment_version" not in form)
+ATTACHMENTS = {form["attachment_version"]: mode for mode, form in FORMS.items() if "attachment_version" in form}
+
+
+def distinct_fields(modes: list[str]) -> bool:
+    return len({FORMS[mode]["field"] for mode in modes}) == len(modes)
 
 
 def check_document_conditions(value):
@@ -49,7 +52,7 @@ def input_script(node: dict, version: int = 5) -> str:
         raise ValueError("Scripted Input must declare its entry aliases and types")
     allowed = node.get("modalities")
     required = node.get("requires")
-    attachment = {7: "file", 8: "document"}.get(version)
+    attachment = ATTACHMENTS.get(version)
     supported = MODALITIES + (attachment,) if attachment else MODALITIES
     if attachment and ("file" not in sources.values() or not isinstance(allowed, list) or attachment not in allowed):
         raise ValueError(f"Version {version} requires a file entry and the {attachment} modality")
@@ -58,7 +61,7 @@ def input_script(node: dict, version: int = 5) -> str:
             raise ValueError("Scripted Input must declare valid, unique modalities")
     if "microphone" in sources.values() and "audio" not in allowed:
         raise ValueError("Microphone requires the audio modality")
-    if not allowed or any(mode not in allowed for mode in required) or {"image", "video"}.issubset(required):
+    if not allowed or any(mode not in allowed for mode in required) or not distinct_fields(required):
         raise ValueError("Required modalities must fit the declared Input")
     script = node.get("script")
     if not isinstance(script, str) or not SCRIPT_PATH.fullmatch(script):
@@ -84,7 +87,7 @@ def interactive_script(node: dict) -> str | None:
     fields = node.get("fields")
     if not isinstance(modalities, list) or not modalities or any(mode not in MODALITIES for mode in modalities):
         raise ValueError("Interactive Input requires supported modalities")
-    if len(set(modalities)) != len(modalities) or {"image", "video"}.issubset(modalities):
+    if not distinct_fields(modalities):
         raise ValueError("Interactive Input must declare one field for each data slot")
     if not isinstance(fields, list) or len(fields) != len(modalities):
         raise ValueError("Interactive Input must declare one field for each modality")
@@ -101,7 +104,7 @@ def interactive_script(node: dict) -> str | None:
         if type(field.get("required")) is not bool:
             raise ValueError("Interactive field must declare whether it is required")
         methods = field.get("methods")
-        if (not isinstance(methods, list) or not methods or any(method not in FORM_METHODS[modality] for method in methods)
+        if (not isinstance(methods, list) or not methods or any(method not in FORMS[modality]["methods"] for method in methods)
                 or len(set(methods)) != len(methods)):
             raise ValueError("Interactive field methods must be valid and unique for its modality")
     script = node.get("script")

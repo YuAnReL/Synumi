@@ -2,6 +2,7 @@ use super::parameters::{self, Label, ParameterValues, Parameters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
 
 pub const VERSION: u8 = 3;
 pub const DEPENDENCY_VERSION: u8 = 4;
@@ -38,15 +39,41 @@ pub enum Modality {
     File,
 }
 
+// Embedded at build time. Imported graphs and local skills cannot extend host permissions.
+pub(super) static INPUT_CAPABILITIES: LazyLock<InputCapabilities> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../skills/synumi-workflow/references/input-capabilities.json"
+    )).expect("invalid built-in input capabilities")
+});
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct InputCapabilities {
+    pub entries: Vec<EntryCapability>,
+    pub forms: Vec<FormCapability>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EntryCapability {
+    pub kind: Input,
+    pub modalities: Vec<Modality>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FormCapability {
+    pub modality: Modality,
+    pub field: Field,
+    pub methods: Vec<FormMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_version: Option<u8>,
+}
+
 impl Modality {
-    pub(crate) fn form_methods(self) -> &'static [FormMethod] {
-        use FormMethod::{File, Microphone, Paste, Screenshot, Typing};
-        match self {
-            Self::Text => &[Typing, Paste],
-            Self::Image => &[File, Paste, Screenshot],
-            Self::Audio => &[File, Microphone],
-            Self::Video | Self::Document | Self::File => &[File],
-        }
+    fn form(self) -> &'static FormCapability {
+        INPUT_CAPABILITIES.forms.iter().find(|form| form.modality == self)
+            .expect("missing built-in form capability")
     }
 
     /// Documents are rendered locally and travel on the provider's text channel.
@@ -55,13 +82,7 @@ impl Modality {
     }
 
     pub fn field(self) -> Field {
-        match self {
-            Self::Text => Field::Text,
-            Self::Audio => Field::Audio,
-            Self::Document => Field::Document,
-            Self::File => Field::File,
-            Self::Image | Self::Video => Field::Vision,
-        }
+        self.form().field
     }
 }
 
@@ -138,17 +159,13 @@ pub enum Input {
 }
 
 impl Input {
-    pub const ENTRY_KINDS: [Self; 5] = [
-        Self::FocusedText, Self::SelectedText, Self::Clipboard, Self::File, Self::Microphone,
-    ];
+    pub fn entry_kinds() -> impl Iterator<Item = Self> {
+        INPUT_CAPABILITIES.entries.iter().map(|entry| entry.kind)
+    }
 
     pub fn modalities(self) -> &'static [Modality] {
-        match self {
-            Self::FocusedText | Self::SelectedText => &[Modality::Text],
-            Self::Clipboard => &[Modality::Text, Modality::Image],
-            Self::Microphone => &[Modality::Audio],
-            Self::File => &[Modality::Text, Modality::Audio, Modality::Image, Modality::Video, Modality::Document],
-        }
+        &INPUT_CAPABILITIES.entries.iter().find(|entry| entry.kind == self)
+            .expect("missing built-in entry capability").modalities
     }
 
     pub fn is_focused(self) -> bool {
@@ -596,11 +613,9 @@ impl Workflow {
     }
 
     pub fn attachment_modality(&self) -> Option<Modality> {
-        match self.version {
-            DOCUMENT_INPUT_VERSION => Some(Modality::Document),
-            FILE_INPUT_VERSION => Some(Modality::File),
-            _ => None,
-        }
+        INPUT_CAPABILITIES.forms.iter()
+            .find(|form| form.attachment_version == Some(self.version))
+            .map(|form| form.modality)
     }
 
     pub fn form_fields(&self) -> Vec<FormField> {
@@ -626,7 +641,7 @@ impl Workflow {
                         .and_then(|n| n.description.clone())
                 } else { None },
                 required: required.contains(&modality),
-                methods: modality.form_methods().to_vec(),
+                methods: modality.form().methods.clone(),
             }
         }).collect()
     }
@@ -769,9 +784,8 @@ impl Workflow {
                     if !valid_modalities(modalities)
                         || (input.sources.values().any(|source| *source == Input::Microphone)
                             && !modalities.contains(&Modality::Audio))
-                        || input.requires.iter().collect::<HashSet<_>>().len() != input.requires.len()
+                        || input.requires.iter().map(|mode| mode.field()).collect::<HashSet<_>>().len() != input.requires.len()
                         || !input.requires.iter().all(|kind| modalities.contains(kind))
-                        || (input.requires.contains(&Modality::Image) && input.requires.contains(&Modality::Video))
                     {
                         return Err("workflowInputModalities");
                     }
@@ -793,7 +807,7 @@ impl Workflow {
                             !field.label.valid() || field.hint.as_ref().is_some_and(|hint| !hint.valid())
                                 || field.methods.is_empty()
                                 || field.methods.iter().collect::<HashSet<_>>().len() != field.methods.len()
-                                || !field.methods.iter().all(|method| field.modality.form_methods().contains(method))
+                                || !field.methods.iter().all(|method| field.modality.form().methods.contains(method))
                         })
                     {
                         return Err("workflowInputFormInvalid");

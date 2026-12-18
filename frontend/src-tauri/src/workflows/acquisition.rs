@@ -141,8 +141,7 @@ impl InputEntries {
     }
 
     pub(super) fn list(&self) -> Vec<Entry> {
-        Input::ENTRY_KINDS
-            .into_iter()
+        Input::entry_kinds()
             .filter_map(default_entry)
             .chain(self.saved.lock().unwrap().iter().cloned())
             .collect()

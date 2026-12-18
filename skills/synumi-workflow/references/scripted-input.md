@@ -1,18 +1,12 @@
 # Scripted Input
 
-Scripted Input uses version 5 for ordinary text and media, version 8 for documents and version 7 for legacy whole-file workflows. Check version support before delivering a package to an older Synumi build.
-
 ## Author the node
 
-For existing data use **Run when input matches**. For per-run entry choose **Always open, then enter input**. The generated form offers typing and pasting text, uploading or pasting an image or taking a screenshot, uploading or recording audio, and uploading video or documents. The user can stage up to eight attachments, including multiple documents, one audio clip and one shared image/video slot. Use [version 6](interactive-input.md) for a text/media form with custom controls. Use version 8 for documents. Launch settings stay local.
+Use one Input node with a relative `script` path and a `sources` map from aliases to entry kinds. Choose the supported combinations from `entries` in the [input catalog](input-capabilities.json). Bind only the entries the workflow uses. Use `selected_text` for an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions and captured data out of the package.
 
-An interactive screenshot reaches scripted Input through `await input.read("$form", "image")`. A previously copied screenshot uses a declared clipboard alias and the image modality. Never declare `screenshot` or `$form` as an entry kind. Neither matching nor an Input script can capture the screen.
+`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
 
-Use one Input node with a relative `script` path and a `sources` map from script aliases to entry kinds. The entry kinds are `focused_text`, `selected_text`, `clipboard`, `file`, and `microphone`. Use `selected_text` for a workflow that requires an actual selection. It yields empty input when there is no selection. Aliases use the same identifier rules as node IDs. The app binds each alias to a local entry of the specified kind. Keep absolute file paths, local entry IDs, permissions, and captured data out of the package.
-
-Choose the required modalities before selecting acquisition methods. Text can use `focused_text`, `selected_text`, `clipboard`, or `file`. Images can use `clipboard` or `file`. Audio can use `file` or `microphone`. Video and documents use `file`.
-
-`modalities` declares allowed outputs. `requires` declares the modalities that must all be present for a run to start. Use `text`, `audio`, `image`, `video`, or `document` (v8 only). Existing v7 inputs may still use `file`. Image and video share the `vision` field. A workflow may allow both and require at most one. The host checks the actual media type. For an either-or requirement, encode the alternatives in the script and require one usable field before returning `ready`.
+The built-in form uses the catalog's methods for the declared modalities. The user can stage up to eight attachments, including multiple documents, one audio clip and one shared image/video slot. An interactive screenshot reaches scripted Input through `await input.read("$form", "image")`. Never declare `screenshot` or `$form` as an entry kind. Neither matching nor an Input script can capture the screen.
 
 The Input script is standalone JavaScript with `async function run(input, parameters)`. Use the resolved workflow parameters as the second argument. `input.read(alias, modality)` reads a bound entry. Omit the modality when the entry and node share exactly one supported modality. The host reads each resolved entry and modality once per attempt and reuses that snapshot on repeat calls. When matching external input, `input.lastCopyAgeMs` gives the age of the latest observed copy event or `null` when there was no event. Apply the 15-second policy with `<= 15_000`.
 
@@ -71,6 +65,14 @@ This node uses an image copied during the last 15 seconds and falls back to a lo
 
 ```js
 async function run(input, parameters) {
+  if (input.hasFormInput) {
+    const image = await input.read("$form", "image");
+    if (image.status === "ok") return { status: "ready", data: image.data };
+    return {
+      status: "no_match", missingModalities: ["image"],
+      failedChecks: [{ source: "$form", modality: "image", condition: "Image supplied", reason: image.reason }]
+    };
+  }
   const failedChecks = [];
   const age = input.lastCopyAgeMs;
   if (age != null && age <= 15_000) {

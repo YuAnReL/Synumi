@@ -78,7 +78,7 @@ When creating or editing your own workflow, use the same message box to describe
 
 The diagram sits between the conversation history and the message box. It runs from left to right, with branches at the same stage stacked vertically. The canvas adjusts its height to leave more room for history. Select a node to inspect it, or use **Fit** to see the whole workflow.
 
-To create a workflow with another Agent, give it the Synumi Workflow Skill. It can produce a `.synumi` package for **Dashboard → Workflows → Import**. [Synumi Workflow Skill](skills/synumi-workflow/SKILL.md)
+To create a workflow with another Agent, give it the complete [Synumi Workflow Skill folder](skills/synumi-workflow/). It can produce a `.synumi` package for **Dashboard → Workflows → Import**. The Dashboard Agent and the Skill share the [workflow specification](skills/synumi-workflow/references/workflow-format.md) and [input catalog](skills/synumi-workflow/references/input-capabilities.json). Synumi embeds them at build time. Use the Skill from the same revision as the app.
 
 Under **Dashboard → Workflows → Data entries**, choose Text, Image, Audio, or Document and select an acquisition method to try it. A workflow's Input script chooses which entries to read. Open **Input configuration → Acquisition diagnostics** to see unmet conditions from the latest input check.
 

@@ -1,8 +1,18 @@
 # Synumi workflow format
 
-Use version 5 for scripted Input, version 6 for interactive Input and version 8 for scripted document Input. Version 7 preserves legacy whole-file scripts. Older importers use version 3 for standalone programs or version 4 for npm dependencies. The root is `{"version":5,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
+Use the user's language for names, prompts, labels and explanations. Establish the source of each run's input, the fixed processing steps and how the result reaches the user. Ask only when an ambiguity changes behavior. For an unspecified text source prefer selected or focused text. Default to a visible result. Preserve unrelated nodes, scripts, settings and parameter values when revising a workflow.
 
-Use the [scripted Input contract](scripted-input.md) for versions 5, 7 and 8 entry bindings, reads and diagnostics. Use the [interactive Input contract](interactive-input.md) for version 6 form fields and submission checks.
+## Choose input and launch
+
+Use the [input catalog](input-capabilities.json) for the exact combinations. Each `entries` row describes a script source and its readable modalities. Each `forms` row lists the controls for a modality and the field to wire. A row with `attachment_version` requires that version of scripted Input. Other rows support custom form fields.
+
+- For user input on each run, choose **Always open, then enter input**. Use [interactive Input](interactive-input.md) version 6 for text and media. Combine required and optional fields on one Input. For example, “take a screenshot” needs a user-initiated image control. “Record my voice” needs a user-initiated audio control.
+- For existing data, choose **Run when input matches** and use [scripted Input](scripted-input.md) version 5. “Use the screenshot I copied” reads an image from the clipboard. Put selection rules and fallbacks in the Input script. A scripted workflow can also use the built-in form.
+- For parsed documents use [document Input](scripted-input.md#document-input-version-8) version 8. Choose a form for per-run uploads or matching for a fixed binding. Preserve version 7 only for [existing whole-file workflows](../assets/document/workflow.json). Use versions 3 and 4 for older importers with standalone and npm programs respectively.
+
+Local acquisition is independent of model support. Keep the requested controls when the model is unknown or text-only. Explain which downstream steps need another model. A screenshot reaches an image-capable LLM via `vision` with `image` in the node's modalities. Matching and preview cannot start screen capture or recording. Launch conditions, model selection, local bindings and shortcuts stay outside the graph. Respect the user's existing choices.
+
+Use a root such as `{"version":5,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
 
 ## Graph and data
 
@@ -53,6 +63,8 @@ For multi-line text, include `"multiline":{"max_chars":1000}`. The limit support
 In JavaScript, the second argument contains the resolved values. An LLM receives them in the `parameters` object alongside its input text. Reference the keys in its prompt so the values have a defined effect. Keep parameters independent of provider credentials.
 
 ## JavaScript and testing
+
+Use JavaScript for deterministic processing, LLMs for interpretation or writing and Branch nodes for decisions. Expose user-adjustable settings as parameters. For matching, test a successful acquisition and a skip and explain missing modalities and failed checks. Check representative branches and summarize the paths actually verified. A supplied media sample cannot verify native capture.
 
 The host provides `synumi.workspace`, `synumi.readText(path)`, `synumi.writeText(path, text)`, `synumi.readBase64(path)`, `synumi.writeBase64(path, encoded)`, and synchronous `http(url, {method, headers, body})`, which returns `{status, text, base64}`. Relative paths are resolved inside this run’s workspace. File reads and writes, including media paths passed to an LLM, are confined to the workspace during trials and normal runs. Use workspace files for intermediates. Synumi handles user-selected input files through the Input node. Draft tests with real actions disabled block program HTTP calls and clipboard delivery. LLM steps still call the configured provider.
 

@@ -78,7 +78,7 @@ Synumi 会调整语法和措辞，保留你的原意、语气和要求。草稿�
 
 流程图位于历史对话和输入框之间，从左到右排列，同一层级的分支上下排列。画布自动调整高度，为历史对话留出更多空间。点击节点可查看详情，也可以使用 **适合画布** 查看完整流程。
 
-也可以把 Synumi 工作流 Skill 交给其他 Agent，让它生成 `.synumi` 文件，再从 **Dashboard → 工作流 → 导入** 打开。 [Synumi 工作流 Skill](skills/synumi-workflow/SKILL.md)
+也可以把完整的 [Synumi 工作流 Skill 文件夹](skills/synumi-workflow/)交给其他 Agent，让它生成 `.synumi` 文件，再从 **Dashboard → 工作流 → 导入** 打开。内置 Agent 和 Skill 共用[工作流规范](skills/synumi-workflow/references/workflow-format.md)和[输入能力清单](skills/synumi-workflow/references/input-capabilities.json)。应用会在构建时嵌入这些内容，建议使用与应用对应的 Skill 版本。
 
 在 **Dashboard → 工作流 → 数据入口** 选择文本、图片、音频或文档，再选择获取方式进行试获取。工作流的 Input 脚本决定读取哪些入口。可以在 **输入配置 → 获取诊断** 查看最近一次输入检查中缺失的模态和未满足的条件。
 

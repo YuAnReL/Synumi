@@ -1,0 +1,17 @@
+{
+  "entries": [
+    { "kind": "focused_text", "modalities": ["text"] },
+    { "kind": "selected_text", "modalities": ["text"] },
+    { "kind": "clipboard", "modalities": ["text", "image"] },
+    { "kind": "file", "modalities": ["text", "audio", "image", "video", "document"] },
+    { "kind": "microphone", "modalities": ["audio"] }
+  ],
+  "forms": [
+    { "modality": "text", "field": "text", "methods": ["typing", "paste"] },
+    { "modality": "image", "field": "vision", "methods": ["file", "paste", "screenshot"] },
+    { "modality": "audio", "field": "audio", "methods": ["file", "microphone"] },
+    { "modality": "video", "field": "vision", "methods": ["file"] },
+    { "modality": "document", "field": "document", "methods": ["file"], "attachment_version": 8 },
+    { "modality": "file", "field": "file", "methods": ["file"], "attachment_version": 7 }
+  ]
+}
