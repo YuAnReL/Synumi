@@ -179,6 +179,16 @@ textarea::placeholder { color: var(--muted); opacity: .85; }
   display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 0;
 }
 .toolbar { margin: 7px -8px 0; }
+.window-grip, #progress-drag { cursor: grab; -webkit-user-select: none; user-select: none; }
+.window-grip:active, #progress-drag:active { cursor: grabbing; }
+.window-grip { display: grid; flex: 1 1 36px; min-height: 32px; place-items: center; }
+.window-grip::before {
+  content: ""; width: 28px; height: 3px; border-radius: 3px; background: var(--rule);
+}
+.window-grip:hover::before { background: var(--muted); }
+@media (forced-colors: active) {
+  .window-grip::before { background: ButtonText; forced-color-adjust: none; }
+}
 #form-editor:empty + .toolbar { margin-top: 0; }
 .entry:not(:has(textarea)) { padding-top: 10px; }
 .toolbar button, #form-tools .audio-recorder button {

@@ -231,7 +231,7 @@ function reviewFixture({ copy } = {}) {
     workArea: (value) => workArea(value) };
 }
 
-test("only the popup grip starts a left-button drag for an active review", async () => {
+test("the waiting status and grip move the active review without taking editor clicks", async () => {
   const { nodes, render, drags, decisions } = reviewFixture();
   await Promise.resolve();
   const grip = nodes.get("review-drag");
@@ -246,6 +246,11 @@ test("only the popup grip starts a left-button drag for an active review", async
   assert.equal(grip.hidden, false);
   assert.equal(press(grip, 2), false);
   assert.equal(press(grip), true);
+  assert.equal(press(nodes.get("review-status"), 2), false);
+  assert.equal(press(nodes.get("review-status")), true);
+  render({ phase: "refining", id: 17, preview: "Partial", max_height: 700 });
+  assert.equal(press(nodes.get("review-status")), false);
+  assert.equal(press(nodes.get("refined")), false);
   render({ phase: "ready", id: 17, refined: "A suggestion", max_height: 700 });
   assert.equal(press(nodes.get("refined")), false);
   assert.equal(press(nodes.get("apply")), false);
@@ -253,7 +258,7 @@ test("only the popup grip starts a left-button drag for an active review", async
   render({ phase: "applying", id: 17 });
   assert.equal(grip.hidden, true);
   assert.equal(press(grip), false);
-  assert.deepEqual(drags, [17, 17]);
+  assert.deepEqual(drags, [17, 17, 17]);
   assert.deepEqual(decisions, []);
 });
 
@@ -1498,6 +1503,44 @@ async function inputFormFixture(fields, attachments = {}, reply = () => null, se
   await settle();
   return { actions, byId: document.getElementById, settle, window, document };
 }
+
+test("form grips and the running status move the window without consuming input, stop or result actions", async () => {
+  let finish;
+  const { actions, byId, settle, window, document } = await inputFormFixture([
+    { modality: "text", label: "Text", methods: ["typing"], required: true },
+    { modality: "image", label: "Image", methods: ["file"] },
+  ], {}, action => {
+    if (action.kind !== "submit") return;
+    window.dispatchEvent(Object.assign(new Event("form-running"), { detail: "run" }));
+    return new Promise(resolve => { finish = resolve; });
+  }, false, true);
+  const press = (node, button = 0) => {
+    const event = Object.assign(new Event("mousedown", { cancelable: true }), { button });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const draft = byId("form-editor").children[0];
+  draft.value = "Keep this draft";
+  assert.equal(press(draft), false);
+  assert.equal(press(byId("choose")), false);
+  assert.equal(press(byId("form-info")), false);
+  assert.equal(press(byId("form-drag")), true);
+  byId("form-content").dispatchEvent(new Event("submit"));
+  await settle();
+  assert.equal(byId("progress-card").hidden, false);
+  assert.equal(press(byId("progress-drag"), 2), false);
+  assert.equal(press(byId("progress-drag")), true);
+  assert.equal(press(byId("stop-run")), false);
+  assert.equal(document.activeElement, byId("stop-run"));
+  finish({ result: { id: "run", text: "Result" } });
+  await settle();
+  assert.equal(byId("result-text").value, "Result");
+  assert.equal(press(byId("result-text")), false);
+  assert.equal(press(byId("copy-result")), false);
+  assert.equal(press(byId("result-drag")), true);
+  assert.equal(draft.value, "Keep this draft");
+  assert.deepEqual(actions.map(action => action.kind), ["drag", "submit", "drag", "drag"]);
+});
 
 test("display-only results preserve both drafts, restore ordered files and gate hidden actions", async () => {
   const { actions, byId, settle, window, document } = await inputFormFixture([

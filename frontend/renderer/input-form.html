@@ -98,6 +98,7 @@
           <div class="toolbar">
             <div id="form-tools"></div>
             <button type="button" id="restore-input" data-i18n="cardRestore" hidden></button>
+            <span id="form-drag" class="window-grip" data-i18n-title="reviewDrag" aria-hidden="true"></span>
             <button type="button" id="form-info" aria-expanded="false" aria-controls="form-fields">
               <span id="form-title"></span><span aria-hidden="true">⌄</span>
             </button>
@@ -118,7 +119,7 @@
     </form>
     </div>
     <section id="progress-card" hidden>
-      <div role="status"><span class="pulse"></span><strong data-i18n="cardRunning"></strong></div>
+      <div id="progress-drag" role="status" data-i18n-title="reviewDrag"><span class="pulse"></span><strong data-i18n="cardRunning"></strong></div>
       <button id="stop-run" data-i18n="cardStop"></button>
     </section>
     <section id="result-card" hidden>
@@ -137,6 +138,7 @@
               <button id="edit-result"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 13-13 5 5-13 13-6 1zM14 5l5 5"/></svg><span data-i18n="cardEdit"></span></button>
               <button id="expand-result" aria-expanded="false" aria-controls="result-text"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg><span data-i18n="cardExpand"></span></button>
               <button id="rerun"><svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg><span data-i18n="cardRerun"></span></button>
+              <span id="result-drag" class="window-grip" data-i18n-title="reviewDrag" aria-hidden="true"></span>
               <button id="back-input" data-i18n-title="cardBack" data-i18n-aria-label="cardBack">×</button>
             </div>
           </div>

@@ -187,10 +187,14 @@ async function finishReview() {
 }
 
 apply.addEventListener("click", () => void finishReview());
-reviewDrag.addEventListener("mousedown", (event) => {
+function dragReview(event) {
   if (reviewDrag.hidden || event.button !== 0) return;
   event.preventDefault();
   void api.drag(state.id).catch(() => {});
+}
+reviewDrag.addEventListener("mousedown", dragReview);
+byId("review-status").addEventListener("mousedown", event => {
+  if (state.phase === "refining" && !showsText(state)) dragReview(event);
 });
 byId("guide-drag").addEventListener("mousedown", (event) => {
   if (state.phase !== "welcome" || event.button !== 0) return;

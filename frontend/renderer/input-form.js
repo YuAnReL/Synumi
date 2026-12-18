@@ -14,6 +14,13 @@
   let inputFields = [], recorder = null, recordingId, typed = null, pasteImage = null;
   let busy = false, canPick = false, dragging = false;
   const action = (kind, args = {}) => core.invoke("input_form_action", { action: { kind, ...args } });
+  for (const id of ["form-drag", "progress-drag", "result-drag"]) {
+    byId(id).addEventListener("mousedown", event => {
+      if (event.button !== 0 || dragging || cards?.moving) return;
+      event.preventDefault();
+      void action("drag").catch(() => {});
+    });
+  }
   const local = label => typeof label === "string" ? label : label[document.documentElement.lang] ?? label.en;
   const modeName = mode => text("workflow" + mode[0].toUpperCase() + mode.slice(1));
   const slot = item => item.modality === "document" ? item.id

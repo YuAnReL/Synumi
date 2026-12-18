@@ -59,6 +59,7 @@ struct Attachment {
 pub(super) enum FormAction {
     File { modality: Option<Modality>, replace: Option<String> },
     Drop { token: String },
+    Drag,
     Resize { height: u32 },
     PasteImage,
     Screenshot,
@@ -334,6 +335,15 @@ pub(super) async fn input_form_action(
         return Ok(Value::Null);
     }
     let host = window.state::<Host>();
+    // Window movement must remain available while Submit owns the busy session.
+    if matches!(action, FormAction::Drag) {
+        if !launcher::owns_foreground(&window) {
+            return Err(STALE);
+        }
+        check(&host, &mut host.form.0.lock().unwrap(), id)?;
+        window.start_dragging().map_err(|_| "workflowOperationFailed")?;
+        return Ok(Value::Null);
+    }
     if let FormAction::Stop { id: run } = action {
         let mut active = host.form.0.lock().unwrap();
         check(&host, &mut active, id)?.cards.stop(&run)?;
@@ -460,7 +470,7 @@ pub(super) async fn input_form_action(
             check(&host, &mut active, id)?.cards.discard(&result)?;
             Ok(Value::Null)
         }
-        FormAction::Stop { .. } => unreachable!(),
+        FormAction::Drag | FormAction::Stop { .. } => unreachable!(),
         FormAction::Cancel | FormAction::Resize { .. } | FormAction::Drop { .. } => unreachable!(),
     }
 }

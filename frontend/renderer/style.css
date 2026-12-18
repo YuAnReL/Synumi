@@ -92,6 +92,8 @@ button:focus-visible { outline: 2px solid var(--accent-outline); outline-offset:
   z-index: 1;
 }
 #review-drag:active { cursor: grabbing; }
+#review[data-phase="refining"] #review-status { cursor: grab; -webkit-user-select: none; user-select: none; }
+#review[data-phase="refining"] #review-status:active { cursor: grabbing; }
 #review-drag::before {
   content: "";
   width: 28px;
