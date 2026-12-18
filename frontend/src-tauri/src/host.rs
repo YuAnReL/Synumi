@@ -159,7 +159,7 @@ impl Review {
             Notice::Welcome { .. } => json!({"phase":"welcome", "shortcut":shortcut}),
             Notice::Problem(error) | Notice::DraftProblem { error, .. } => {
                 let mut view = json!({"phase":"setup-error", "message":error.message(), "message_key":error.message_key()});
-                if let Failure::WorkflowInput { document: Some(number), .. } = error {
+                if let Failure::Workflow { document: Some(number), .. } = error {
                     view["document_number"] = json!(number);
                 }
                 view
@@ -818,12 +818,15 @@ async fn run_shortcut(
     run_workflow_input(app, id, original, item, record, draft, input).await
 }
 
-fn workflow_text(record: &mut FormalRun<'_>, result: Run) -> Result<String, Failure> {
-    let failure = result.report.nodes.iter().filter(|step| step.status == "failed")
-        .find_map(|step| Failure::workflow_step(step.error?, step.detail.as_deref()))
-        .unwrap_or(Failure::Model);
+fn workflow_text(item: &SavedWorkflow, record: &mut FormalRun<'_>, result: Run) -> Result<String, Failure> {
+    let text = result.data.and_then(|data| data.text).ok_or_else(|| {
+        let failed = result.report.nodes.iter().find(|step| step.status == "failed");
+        let error = failed.and_then(|step| step.error).or(result.report.error)
+            .unwrap_or("workflowOutputTextRequired");
+        Failure::workflow_step(error, failed.and_then(|step| step.detail.as_deref()), item.is_builtin())
+    });
     record.mark(result.report);
-    result.data.and_then(|data| data.text).ok_or(failure)
+    text
 }
 
 async fn run_workflow_input(
@@ -853,7 +856,7 @@ async fn run_workflow_input(
         }
     };
     let Some(result) = while_live(app, id, original, processing).await else { return Ok(()); };
-    let proposal = workflow_text(record, result)?;
+    let proposal = workflow_text(item, record, result)?;
     if let Some(snapshot) = draft.input() {
         let Some(verified) =
             while_live(app, id, original, text_input.verify(snapshot, companion(app))).await
@@ -1615,13 +1618,74 @@ mod tests {
             ("workflowDocumentTooLarge", "private-text", Value::Null),
             ("workflowModelContextLimit", "private-text", Value::Null),
         ] {
-            review.notice = Notice::Problem(Failure::workflow_step(error, Some(detail)).unwrap());
+            review.notice = Notice::Problem(Failure::workflow_step(error, Some(detail), false));
             let view = review.view("Ctrl+Alt+R");
             assert_eq!(view["message_key"], error);
             assert_eq!(view["document_number"], number);
             assert!(!view.to_string().contains("private-text"));
         }
-        assert!(Failure::workflow_step("workflowProgramFailed", Some("private-text")).is_none());
+    }
+
+    #[test]
+    fn only_a_failed_builtin_model_step_uses_the_refinement_notice() {
+        let mut review = Review::new();
+        for (error, detail, builtin, expected) in [
+            ("workflowModelFailed", "private-text", true, "refinementFailed"),
+            ("workflowModelFailed", "private-text", false, "workflowModelFailed"),
+            ("workflowModelRequired", "private-text", false, "workflowModelRequired"),
+            ("workflowProgramFailed", "private-text", true, "workflowProgramFailed"),
+            ("workflowProgramFailed", "refinementFailed", false, "workflowProgramFailed"),
+            ("workflowProgramFailed", "file_output_too_large", false, "file_output_too_large"),
+            ("workflowDependenciesNotPrepared", "private-text", false, "workflowDependenciesNotPrepared"),
+            ("unknown", "private-text", false, "workflowOperationFailed"),
+        ] {
+            review.notice = Notice::Problem(Failure::workflow_step(error, Some(detail), builtin));
+            let view = review.view("Ctrl+Alt+R");
+            assert_eq!(view["message_key"], expected);
+            assert!(!view.to_string().contains("private-text"));
+        }
+    }
+
+    #[tokio::test]
+    async fn screenshot_program_reports_the_failing_step_without_a_model() {
+        use workflow::{InputRead, Modality};
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let store = Workflows::load(&directory, String::new(), Value::Null).unwrap();
+        let mut item = (*store.launch_candidates()[0]).clone();
+        item.id = uuid::Uuid::new_v4().to_string();
+        item.workflow = serde_json::from_value(json!({
+            "version":6, "name":"Screenshot",
+            "nodes":[
+                {"id":"source","name":"Screenshot","type":"input","mode":"interactive","modalities":["image"],
+                 "fields":[{"modality":"image","label":"Capture","required":true,"methods":["screenshot"]}]},
+                {"id":"split","name":"Split","type":"program","script":"scripts/split.js"},
+                {"id":"output","name":"Result","type":"output","action":"show"}
+            ],
+            "routes":[{"from":"source","to":"split"},{"from":"split","to":"output"}],
+            "wires":[{"from":"source","to":"split","field":"vision"},{"from":"split","to":"output","field":"text"}]
+        })).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(9, 9).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        for (body, expected) in [
+            ("throw Error('private-text')", Err("workflowProgramFailed")),
+            ("return {}", Err("workflowOutputTextRequired")),
+            ("return {text:'Done'}", Ok("Done".to_owned())),
+        ] {
+            item.workflow.scripts.insert("scripts/split.js".into(), format!(
+                "function run(input) {{ synumi.readBase64(input.vision.path); {body} }}"
+            ));
+            let mut record = store.start(&item).unwrap();
+            let InputRead::Found(data) = workflow::acquire_bytes(
+                &record.workspace, png.get_ref().clone(), Modality::Image,
+            ).unwrap() else { panic!("expected screenshot") };
+            let InputOutcome::Ready { data, .. } =
+                workflow::submit_form_input(&item.workflow, &record.workspace, data).await
+            else { panic!("expected valid form input") };
+            let result = workflow::execute(&item.workflow, data, &record.workspace, None, false).await;
+            assert_eq!(result.report.error, expected.as_ref().err().copied());
+            assert_eq!(workflow_text(&item, &mut record, result).map_err(Failure::message_key), expected);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

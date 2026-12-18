@@ -100,6 +100,8 @@ A file can be up to 16 MiB. Legacy version 7 scripts can read bytes, decode UTF-
 
 Choose **Data entries → Image → Take screenshot** and drag to select an area. Release to see the toolbar beside the selection. Crop or annotate in place, then choose **Copy image** or **Save PNG**. If you started from a workflow form, double-click inside the selection or choose **Use this image** to return it to the form. Review the preview before selecting **Run**. Press Esc to cancel the screenshot.
 
+Workflows without model steps can run without a configured model. If a script fails or the Output step receives no text, open **Recent runs** for that workflow to inspect the failed step. Scripts that save images in the run workspace must also send non-blank text to Output. You can download the images from the run record.
+
 Ask the Agent to use selected text for a selection-only workflow. For a fixed file, choose **Attach input file** in the workflow conversation and describe when to use it. The Agent binds it to the draft for acquisition testing and freezing.
 
 For workflows that use compatible npm ES modules, choose **Prepare dependencies** after importing and before testing. Synumi installs the versions in the lockfile into its local cache and runs the workflow in QuickJS. [Statistics example with npm dependencies](skills/synumi-workflow/assets/statistics/workflow.json)

@@ -122,7 +122,7 @@ pub(super) async fn run(
     if session.cards.running.take().is_none() {
         return Ok(json!({"stopped":true}));
     }
-    let text = host::workflow_text(&mut record, result).map_err(|error| {
+    let text = host::workflow_text(item, &mut record, result).map_err(|error| {
         record.failed(&item.workflow, error.message_key());
         error.message_key()
     })?;
