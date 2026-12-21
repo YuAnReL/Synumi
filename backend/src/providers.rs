@@ -12,6 +12,9 @@ pub enum Error {
     AccessDenied,
     BadRequest,
     ContextLimit,
+    OutputLimit,
+    UnexpectedTool,
+    Incomplete,
     NotFound,
     RateLimited,
     ServiceUnavailable,
@@ -22,6 +25,41 @@ pub enum Error {
 }
 
 pub struct Client(reqwest::Client);
+
+/// Numeric evidence from a single request. A missing value is not a zero count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RequestUsage {
+    pub max_output_tokens: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+}
+
+impl RequestUsage {
+    fn record(&mut self, usage: &Value) {
+        // Anthropic sends input and cumulative output counts on different frames.
+        // Chat providers may repeat the final usage. Never add cumulative counts.
+        if let Some(n) = usage["input_tokens"]
+            .as_u64()
+            .or_else(|| usage["prompt_tokens"].as_u64())
+        {
+            self.input_tokens = Some(n);
+        }
+        if let Some(n) = usage["output_tokens"]
+            .as_u64()
+            .or_else(|| usage["completion_tokens"].as_u64())
+        {
+            self.output_tokens = Some(n);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ResponseMetadata {
+    usage: RequestUsage,
+    // Chat providers can put usage on a separate frame after a failed finish.
+    // Once rejected, ignore further content even if the stream changes reason.
+    rejected: Option<Error>,
+}
 
 pub(crate) struct StructuredRequest<'a> {
     pub instructions: &'a str,
@@ -71,27 +109,32 @@ impl Client {
             .retry(reqwest::retry::never())
     }
 
-    pub(crate) async fn generate_with_media(
+    pub(crate) async fn generate_with_media_with_usage(
         &self,
         settings: &Settings,
         secret: Option<&str>,
         prompt: StructuredRequest<'_>,
         media: &[MediaPart],
         on_text: impl FnMut(&str) + Send,
+        usage: &mut RequestUsage,
     ) -> Result<Value, Error> {
-        let text = self.completed_text(settings, secret, prompt, media, on_text).await?;
+        let text = self
+            .completed_text_with_usage(settings, secret, prompt, media, on_text, usage)
+            .await?;
         decode_output(settings, &text)
     }
 
     // A provider/protocol failure is never a request to repair model JSON.
-    pub(crate) async fn completed_text(
+    pub(crate) async fn completed_text_with_usage(
         &self,
         settings: &Settings,
         secret: Option<&str>,
         prompt: StructuredRequest<'_>,
         media: &[MediaPart],
         mut on_text: impl FnMut(&str) + Send,
+        usage: &mut RequestUsage,
     ) -> Result<String, Error> {
+        *usage = RequestUsage::default();
         let account = settings.provider == "openai_chatgpt";
         let environment_key = if !account && settings.credential_id.is_empty() && secret.is_none() {
             env::var(&settings.key_env).ok()
@@ -103,16 +146,20 @@ impl Client {
             .filter(|key| valid_key(key))
             .ok_or(Error::Authorization)?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(settings.timeout);
-        let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media))
+        let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media, usage))
             .await
             .map_err(|_| Error::Timeout)??;
-        tokio::time::timeout_at(
+        let mut metadata = ResponseMetadata { usage: *usage, rejected: None };
+        let result = tokio::time::timeout_at(
             deadline,
-            read_provider_response(response, &settings.provider, &mut on_text),
+            read_provider_response(response, &settings.provider, &mut on_text, &mut metadata),
         )
-        .await
-        .map_err(|_| Error::ResponseTimeout)?
-        .map_err(|error| {
+        .await;
+        *usage = metadata.usage;
+        if let Some(error) = metadata.rejected {
+            return Err(error);
+        }
+        result.map_err(|_| Error::ResponseTimeout)?.map_err(|error| {
             if error == Error::Timeout {
                 Error::ResponseTimeout
             } else {
@@ -127,6 +174,7 @@ impl Client {
         key: &str,
         prompt: StructuredRequest<'_>,
         media: &[MediaPart],
+        usage: &mut RequestUsage,
     ) -> Result<Response, Error> {
         let (endpoint, payload) = request_with_media(settings, prompt, media);
         let mut request = self
@@ -149,13 +197,19 @@ impl Client {
         } else {
             request = request.bearer_auth(key);
         }
+        usage.max_output_tokens = payload["max_tokens"]
+            .as_u64()
+            .or_else(|| payload["max_output_tokens"].as_u64());
         let response = request.send().await.map_err(request_error)?;
         match response.status().as_u16() {
             200..=299 => {}
             status @ (400 | 413 | 422) => {
                 let context_limit = tokio::time::timeout(Duration::from_secs(2), read_json(response))
                     .await.ok().and_then(Result::ok)
-                    .is_some_and(|body| context_limit_error(&body["error"]));
+                    .is_some_and(|body| {
+                        usage.record(&body["usage"]);
+                        context_limit_error(&body["error"])
+                    });
                 return Err(if context_limit { Error::ContextLimit }
                     else if status == 413 { Error::Request } else { Error::BadRequest });
             }
@@ -174,6 +228,7 @@ async fn read_provider_response(
     response: Response,
     provider: &str,
     on_text: &mut impl FnMut(&str),
+    metadata: &mut ResponseMetadata,
 ) -> Result<String, Error> {
     let content_type_header = response.headers().get(CONTENT_TYPE);
     let content_type = content_type_header
@@ -184,15 +239,17 @@ async fn read_provider_response(
         || (provider == "openai_chatgpt"
             && (content_type_header.is_none() || content_type.as_deref() == Some("text/plain")))
     {
-        return read_event_stream(response, provider, on_text).await;
+        return read_event_stream(response, provider, on_text, metadata).await;
     }
     if provider == "openai_chatgpt" || content_type.as_deref() != Some("application/json") {
         return Err(Error::Output);
     }
     let result = read_json(response).await?;
+    metadata.usage.record(&result["usage"]);
     if context_limit_error(&result["error"]) {
         return Err(Error::ContextLimit);
     }
+    completion_status(&result, provider)?;
     parse_completion(&result, provider).ok_or(Error::Output)
 }
 
@@ -315,6 +372,22 @@ fn request_error(error: reqwest::Error) -> Error {
     }
 }
 
+fn response_error(error: reqwest::Error) -> Error {
+    if error.is_timeout() {
+        Error::Timeout
+    } else {
+        Error::Incomplete
+    }
+}
+
+fn json_error(error: serde_json::Error) -> Error {
+    if error.is_eof() {
+        Error::Incomplete
+    } else {
+        Error::Output
+    }
+}
+
 fn check_size(current: usize, added: usize) -> Result<(), Error> {
     if added > LIMIT.saturating_sub(current) {
         return Err(Error::Output);
@@ -324,11 +397,11 @@ fn check_size(current: usize, added: usize) -> Result<(), Error> {
 
 async fn read_json(mut response: Response) -> Result<Value, Error> {
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+    while let Some(chunk) = response.chunk().await.map_err(response_error)? {
         check_size(data.len(), chunk.len())?;
         data.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&data).map_err(|_| Error::Output)
+    serde_json::from_slice(&data).map_err(json_error)
 }
 
 fn truthy(value: &Value) -> bool {
@@ -355,6 +428,76 @@ fn content(parts: &Value, kind: &str) -> Option<String> {
         text.push_str(part["text"].as_str()?);
     }
     Some(text)
+}
+
+// Only explicit provider signals establish truncation or a tool call. Neither a
+// large usage count nor poorly formed model JSON is evidence of a token limit.
+fn chat_status(choice: &Value, message: &Value) -> Result<(), Error> {
+    match choice["finish_reason"].as_str() {
+        Some("length" | "max_tokens" | "max_output_tokens") => Err(Error::OutputLimit),
+        Some("tool_calls" | "function_call") => Err(Error::UnexpectedTool),
+        _ if truthy(&message["tool_calls"]) || truthy(&message["function_call"]) => {
+            Err(Error::UnexpectedTool)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn message_status(reason: &Value) -> Result<(), Error> {
+    match reason.as_str() {
+        Some("max_tokens") => Err(Error::OutputLimit),
+        Some("tool_use") => Err(Error::UnexpectedTool),
+        _ => Ok(()),
+    }
+}
+
+fn tool_item(item: &Value) -> bool {
+    item["type"].as_str().is_some_and(|kind| {
+        kind.ends_with("_call") || matches!(kind, "tool_use" | "server_tool_use")
+    })
+}
+
+fn completion_status(response: &Value, provider: &str) -> Result<(), Error> {
+    match provider {
+        "openai_chatgpt" | "openai_api" => {
+            if response["incomplete_details"]["reason"] == "max_output_tokens" {
+                return Err(Error::OutputLimit);
+            }
+            if response["output"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(tool_item))
+            {
+                return Err(Error::UnexpectedTool);
+            }
+            if matches!(
+                response["status"].as_str(),
+                Some("incomplete" | "in_progress")
+            ) {
+                return Err(Error::Incomplete);
+            }
+        }
+        "anthropic" => {
+            message_status(&response["stop_reason"])?;
+            if response["content"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(tool_item))
+            {
+                return Err(Error::UnexpectedTool);
+            }
+            if response["type"] == "message" && response["stop_reason"].is_null() {
+                return Err(Error::Incomplete);
+            }
+        }
+        _ => {
+            if let Some([choice]) = response["choices"].as_array().map(Vec::as_slice) {
+                chat_status(choice, &choice["message"])?;
+                if choice["finish_reason"].is_null() {
+                    return Err(Error::Incomplete);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_completion(response: &Value, provider: &str) -> Option<String> {
@@ -438,6 +581,9 @@ impl EventStream {
             Some("response.output_item.added" | "response.output_item.done") => {
                 let index = event["output_index"].as_u64().ok_or(Error::Output)?;
                 let item = &event["item"];
+                if tool_item(item) {
+                    return Err(Error::UnexpectedTool);
+                }
                 let id = item["id"]
                     .as_str()
                     .filter(|id| !id.is_empty())
@@ -480,14 +626,27 @@ impl EventStream {
                 }
             }
             Some(
+                "response.function_call_arguments.delta" | "response.function_call_arguments.done",
+            ) => return Err(Error::UnexpectedTool),
+            Some(
                 "error"
                 | "response.failed"
                 | "response.incomplete"
                 | "response.refusal.delta"
                 | "response.refusal.done",
-            ) => return Err(if context_limit_error(&event) || context_limit_error(&event["error"])
-                || context_limit_error(&event["response"]["error"])
-            { Error::ContextLimit } else { Error::Request }),
+            ) => {
+                if context_limit_error(&event)
+                    || context_limit_error(&event["error"])
+                    || context_limit_error(&event["response"]["error"])
+                {
+                    return Err(Error::ContextLimit);
+                }
+                if event["type"] == "response.incomplete" {
+                    completion_status(&event["response"], "openai_api")?;
+                    return Err(Error::Incomplete);
+                }
+                return Err(Error::Request);
+            }
             _ => {}
         }
         Ok(None)
@@ -516,6 +675,7 @@ impl EventStream {
                 return Err(Error::Output);
             }
         }
+        completion_status(&response, "openai_chatgpt")?;
         parse_completion(&response, "openai_chatgpt").ok_or(Error::Output)
     }
 }
@@ -539,11 +699,12 @@ impl ChatStream {
             return Err(Error::Output);
         };
         let delta = &choice["delta"];
+        chat_status(choice, delta)?;
         if choice["index"].as_u64() != Some(0)
             || truthy(&choice["error"])
             || !delta.is_object()
             || (!delta["role"].is_null() && delta["role"] != "assistant")
-            || ["refusal", "tool_calls", "function_call", "audio"]
+            || ["refusal", "audio"]
                 .iter()
                 .any(|field| truthy(&delta[*field]))
         {
@@ -601,6 +762,9 @@ impl MessagesStream {
                 }
                 self.started = true;
             }
+            "content_block_start" if tool_item(&event["content_block"]) => {
+                return Err(Error::UnexpectedTool)
+            }
             "content_block_start"
                 if self.started
                     && !self.stopped
@@ -630,6 +794,7 @@ impl MessagesStream {
             }
             "message_delta" if self.started && self.block.is_none() && !self.stopped => {
                 let delta = &event["delta"];
+                message_status(&delta["stop_reason"])?;
                 if !delta.is_object() || truthy(&delta["stop_details"]) {
                     return Err(Error::Output);
                 }
@@ -643,6 +808,7 @@ impl MessagesStream {
             "message_stop" if self.stopped => {
                 return Ok(Some(std::mem::take(&mut self.text)));
             }
+            "message_stop" if self.started => return Err(Error::Incomplete),
             "message_start"
             | "content_block_start"
             | "content_block_delta"
@@ -666,20 +832,49 @@ impl ProviderStream {
         &mut self,
         data: &str,
         on_text: &mut impl FnMut(&str),
+        metadata: &mut ResponseMetadata,
     ) -> Result<Option<String>, Error> {
         if let Self::Chat(stream) = self {
             if data == "[DONE]" {
+                if let Some(error) = metadata.rejected {
+                    return Err(error);
+                }
                 if !stream.stopped {
-                    return Err(Error::Output);
+                    return Err(Error::Incomplete);
                 }
                 return Ok(Some(std::mem::take(&mut stream.text)));
             }
         }
-        let event = serde_json::from_str(data).map_err(|_| Error::Output)?;
+        let event: Value = serde_json::from_str(data).map_err(json_error)?;
         match self {
-            Self::Responses(stream) => stream.event(event, on_text),
-            Self::Messages(stream) => stream.event(event, on_text),
-            Self::Chat(stream) => stream.event(event, on_text).map(|()| None),
+            Self::Responses(stream) => {
+                metadata.usage.record(&event["response"]["usage"]);
+                stream.event(event, on_text)
+            }
+            Self::Messages(stream) => {
+                metadata.usage.record(&event["message"]["usage"]);
+                metadata.usage.record(&event["usage"]);
+                stream.event(event, on_text)
+            }
+            Self::Chat(stream) => {
+                metadata.usage.record(&event["usage"]);
+                if let Some(error) = metadata.rejected {
+                    return if event["usage"].is_object() {
+                        Err(error)
+                    } else {
+                        Ok(None)
+                    };
+                }
+                match stream.event(event, on_text) {
+                    Err(error @ (Error::OutputLimit | Error::UnexpectedTool))
+                        if metadata.usage.output_tokens.is_none() =>
+                    {
+                        metadata.rejected = Some(error);
+                        Ok(None)
+                    }
+                    result => result.map(|()| None),
+                }
+            }
         }
     }
 }
@@ -688,6 +883,7 @@ async fn read_event_stream(
     mut response: Response,
     provider: &str,
     on_text: &mut impl FnMut(&str),
+    metadata: &mut ResponseMetadata,
 ) -> Result<String, Error> {
     let mut stream = match provider {
         "openai_chatgpt" | "openai_api" => ProviderStream::Responses(EventStream::default()),
@@ -697,7 +893,7 @@ async fn read_event_stream(
     let mut total = 0;
     let mut partial = Vec::new();
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+    while let Some(chunk) = response.chunk().await.map_err(response_error)? {
         for segment in chunk.split_inclusive(|byte| *byte == b'\n') {
             check_size(total, segment.len())?;
             total += segment.len();
@@ -711,7 +907,7 @@ async fn read_event_stream(
                 } else if line.is_empty() && !data.is_empty() {
                     let frame = data.join("\n");
                     if !frame.trim().is_empty() {
-                        if let Some(result) = stream.event(&frame, on_text)? {
+                        if let Some(result) = stream.event(&frame, on_text, metadata)? {
                             return Ok(result);
                         }
                     }
@@ -721,7 +917,7 @@ async fn read_event_stream(
             }
         }
     }
-    Err(Error::Output)
+    Err(metadata.rejected.unwrap_or(Error::Incomplete))
 }
 
 #[cfg(test)]
@@ -774,7 +970,14 @@ pub(crate) mod tests {
         preview: impl FnMut(&str) + Send,
     ) -> Result<Value, Error> {
         client
-            .generate_with_media(settings, Some(secret), probe_request(), &[], preview)
+            .generate_with_media_with_usage(
+                settings,
+                Some(secret),
+                probe_request(),
+                &[],
+                preview,
+                &mut RequestUsage::default(),
+            )
             .await
     }
 
@@ -929,6 +1132,175 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn author_never_applies_or_repairs_a_provider_interruption() {
+        use crate::modules::workflow::{
+            author_with_diagnostics, AuthorDiagnostics, AuthorError, AuthorRequest, Requirements,
+        };
+
+        // Even a syntactically valid action must be discarded on an unsuccessful finish.
+        let reply = json!({"kind":"finish","message":"private-marker","definition":{},
+            "scripts":[],"arguments":{}})
+        .to_string();
+        let counts = json!({"prompt_tokens":125,"completion_tokens":4096,
+            "private":"private-marker","total_tokens":4221});
+        let first = json!({"choices":[{"index":0,"delta":{"content":reply}}]});
+        let usage = json!({"choices":[],"usage":counts});
+        let message = json!({"role":"assistant","content":reply});
+        for (streaming, reason, expected) in [
+            (true, "length", Error::OutputLimit),
+            (false, "length", Error::OutputLimit),
+            (true, "tool_calls", Error::UnexpectedTool),
+            (false, "tool_calls", Error::UnexpectedTool),
+            (true, "stop", Error::Incomplete), // No [DONE], even though usage equals the limit.
+        ] {
+            let (content_type, body) = if streaming {
+                let last = json!({"choices":[{"index":0,"delta":{},"finish_reason":reason}]});
+                let mut body = sse(&[first.clone(), last, usage.clone()]);
+                if reason != "stop" {
+                    body.push_str("data: [DONE]\n\n");
+                }
+                ("text/event-stream", body)
+            } else {
+                (
+                    "application/json",
+                    json!({"choices":[{"finish_reason":reason,"message":message}],
+                    "usage":counts})
+                    .to_string(),
+                )
+            };
+            let (base, server) = mock_server(move |_, mut conn| {
+                let (_, sent) = read_request(&mut conn);
+                let payload: Value = serde_json::from_slice(&sent).unwrap();
+                assert_eq!(payload["max_tokens"], 4096);
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let mut settings = compatible_settings(&base, 3);
+            settings.provider = "openrouter".into();
+            settings.max_tokens = 4096;
+            let mut diagnostics = AuthorDiagnostics::default();
+            let request = AuthorRequest {
+                instruction: "Create a text workflow.".into(),
+                turn: 1,
+                draft: None,
+                input_modalities: vec![],
+                input_source: None,
+                recent: vec![],
+            };
+            let error = author_with_diagnostics(
+                &loopback_client(),
+                &settings,
+                Some("synthetic"),
+                &request,
+                &[],
+                &Requirements::new(),
+                &json!({}),
+                &mut diagnostics,
+            )
+            .await
+            .err()
+            .unwrap();
+            server.join().unwrap();
+            assert!(
+                matches!(error, AuthorError::Provider(e) if e == expected),
+                "{streaming} {reason}"
+            );
+            let data = json!(diagnostics);
+            assert_eq!(data["max_output_tokens"], 4096);
+            assert_eq!(data["input_tokens"], 125);
+            assert_eq!(data["output_tokens"], 4096);
+            assert!(!data.to_string().contains("private-marker"));
+        }
+    }
+
+    #[tokio::test]
+    async fn responses_and_messages_preserve_only_observed_usage_and_end_reasons() {
+        let usage = json!({"input_tokens":42,"output_tokens":30});
+        let incomplete = json!({"status":"incomplete",
+            "incomplete_details":{"reason":"max_output_tokens"},"usage":usage});
+        let start = json!({"type":"message_start","message":{"type":"message","role":"assistant",
+            "content":[],"usage":{"input_tokens":42,"output_tokens":1}}});
+        for (provider, ct, body, expected) in [
+            (
+                "openai_api",
+                "application/json",
+                incomplete.to_string(),
+                Error::OutputLimit,
+            ),
+            (
+                "openai_api",
+                "text/event-stream",
+                sse(&[json!({"type":"response.incomplete",
+                "response":incomplete})]),
+                Error::OutputLimit,
+            ),
+            (
+                "openai_api",
+                "application/json",
+                json!({"status":"completed","usage":usage,
+                "output":[{"type":"function_call"}]})
+                .to_string(),
+                Error::UnexpectedTool,
+            ),
+            (
+                "anthropic",
+                "application/json",
+                json!({"type":"message","role":"assistant",
+                "content":[],"stop_reason":"max_tokens","usage":usage})
+                .to_string(),
+                Error::OutputLimit,
+            ),
+            (
+                "anthropic",
+                "text/event-stream",
+                sse(&[
+                    start.clone(),
+                    json!({"type":"message_delta",
+                "delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":30}}),
+                ]),
+                Error::OutputLimit,
+            ),
+            (
+                "anthropic",
+                "text/event-stream",
+                sse(&[
+                    start,
+                    json!({"type":"message_delta",
+                "delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":30}}),
+                ]),
+                Error::UnexpectedTool,
+            ),
+        ] {
+            let (base, server) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let mut settings = compatible_settings(&base, 3);
+            settings.provider = provider.into();
+            let mut counts = RequestUsage::default();
+            let result = loopback_client()
+                .completed_text_with_usage(
+                    &settings,
+                    Some("synthetic"),
+                    probe_request(),
+                    &[],
+                    |_| {},
+                    &mut counts,
+                )
+                .await;
+            server.join().unwrap();
+            assert_eq!(result, Err(expected), "{provider} {ct}");
+            assert_eq!(
+                counts,
+                RequestUsage {
+                    max_output_tokens: Some(settings.max_tokens),
+                    input_tokens: Some(42),
+                    output_tokens: Some(30)
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn every_provider_delivers_text_before_its_terminal_event() {
         const FIRST: &str = r#"{"text":"I have"#;
         const LAST: &str = r#" a question."}"#;
@@ -993,7 +1365,7 @@ pub(crate) mod tests {
                     ack.send(()).unwrap();
                 }
                 raw.push_str(text);
-            })
+            }, &mut ResponseMetadata::default())
             .await;
             worker.join().unwrap();
             assert_eq!(
@@ -1009,27 +1381,32 @@ pub(crate) mod tests {
     fn chat_and_messages_reject_non_successful_stream_endings() {
         let mut chat = ProviderStream::Chat(ChatStream::default());
         let mut no_preview = |_: &str| {};
-        assert_eq!(chat.event("[DONE]", &mut no_preview), Err(Error::Output));
+        let mut metadata = ResponseMetadata::default();
         assert_eq!(
-            chat.event(
-                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#,
-                &mut no_preview
-            ),
-            Err(Error::Output)
+            chat.event("[DONE]", &mut no_preview, &mut metadata),
+            Err(Error::Incomplete)
         );
         assert_eq!(
-            chat.event(r#"{"error":{"code":502},"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}"#, &mut no_preview),
+            chat.event(
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"completion_tokens":98}}"#,
+                &mut no_preview, &mut metadata
+            ),
+            Err(Error::OutputLimit)
+        );
+        assert_eq!(
+            chat.event(r#"{"error":{"code":502},"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}"#, &mut no_preview, &mut metadata),
             Err(Error::Request)
         );
         let mut messages = ProviderStream::Messages(MessagesStream::default());
         assert_eq!(
-            messages.event(r#"{"type":"message_stop"}"#, &mut no_preview),
+            messages.event(r#"{"type":"message_stop"}"#, &mut no_preview, &mut metadata),
             Err(Error::Output)
         );
         assert_eq!(
             messages.event(
                 r#"{"type":"error","error":{"type":"overloaded_error"}}"#,
-                &mut no_preview
+                &mut no_preview,
+                &mut metadata
             ),
             Err(Error::Request)
         );
@@ -1231,7 +1608,7 @@ pub(crate) mod tests {
             if completed {
                 assert_eq!(result, Ok(json!({"text":"I have a question."})));
             } else {
-                assert_eq!(result, Err(Error::Output));
+                assert_eq!(result, Err(Error::Incomplete));
             }
         }
     }
@@ -1257,19 +1634,19 @@ pub(crate) mod tests {
                 "missing completion",
                 "",
                 started.clone(),
-                Err(Error::Output),
+                Err(Error::Incomplete),
             ),
             (
                 "unfinished SSE frame",
                 "",
                 format!("{started}data: {complete}\r\n"),
-                Err(Error::Output),
+                Err(Error::Incomplete),
             ),
             (
                 "unframed JSON",
                 "",
                 complete.to_string(),
-                Err(Error::Output),
+                Err(Error::Incomplete),
             ),
             (
                 "explicit incompatible type",
@@ -1289,7 +1666,7 @@ pub(crate) mod tests {
                 write!(conn, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             });
             let response = client.get(base).send().await.unwrap();
-            let result = read_provider_response(response, "openai_chatgpt", &mut |_| {})
+            let result = read_provider_response(response, "openai_chatgpt", &mut |_| {}, &mut ResponseMetadata::default())
                 .await
                 .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| Error::Output))
                 .and_then(|value| {
@@ -1327,7 +1704,12 @@ pub(crate) mod tests {
             .unwrap();
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            read_provider_response(response, "openai_chatgpt", &mut |_| {}),
+            read_provider_response(
+                response,
+                "openai_chatgpt",
+                &mut |_| {},
+                &mut ResponseMetadata::default(),
+            ),
         )
         .await;
         release.send(()).unwrap();

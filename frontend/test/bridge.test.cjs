@@ -543,6 +543,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
       else this.attributes.delete(name);
     }
     focus() { focused = this; }
+    select() { this.focus(); }
     showModal() { this.open = true; }
     close() { this.open = false; }
     querySelectorAll() { return []; }
@@ -1943,6 +1944,35 @@ test("a native drop preserves separate documents and their warnings alongside an
   assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
 });
 
+test("a required image can only be uploaded or captured through the methods declared alongside text", async () => {
+  for (const methods of [["file"], ["screenshot"], ["file", "screenshot"]]) {
+    for (const method of methods) {
+      const { byId, actions, settle } = await inputFormFixture([
+        { modality: "image", label: "Chart", methods, required: true },
+        { modality: "text", label: "Question", methods: ["typing"], required: true },
+      ], {}, action => action.kind === method ? { name: "chart.png", modality: "image" } : null);
+      const pick = byId("choose");
+      const capture = byId("form-tools").children.find(node => node.id === "form-capture");
+      assert.equal(pick.hidden, !methods.includes("file"));
+      assert.equal(Boolean(capture), methods.includes("screenshot"));
+      const submit = () => byId("form-content").dispatchEvent(new Event("submit", { cancelable: true }));
+      const typed = byId("form-editor").children[0];
+      typed.value = "Which bar is tallest?";
+      typed.dispatchEvent(new Event("input"));
+      assert.equal(byId("form-submit").disabled, true);
+      submit();
+      assert.deepEqual(actions, []);
+      (method === "file" ? pick : capture).dispatchEvent(new Event("click"));
+      await settle();
+      assert.deepEqual(actions, [{ kind: method }]);
+      assert.equal(byId("form-submit").disabled, false);
+      submit();
+      await settle();
+      assert.deepEqual(actions.at(-1), { kind: "submit", text: typed.value });
+    }
+  }
+});
+
 test("multiple documents from the picker coexist with one audio and one visual input", async () => {
   for (const [first, second] of [["audio", "audio"], ["video", "video"], ["image", "video"]]) {
     const fields = ["audio", "video", "image", "document"].map(modality => ({
@@ -2299,6 +2329,123 @@ test("leaving a changed workflow can keep editing, discard or save the launch se
   await reopen();
   assert.equal(choose.value, "open_form");
   assert.equal(byId("workflow-save-state").textContent, "Settings saved");
+});
+
+function renameDraft(byId, name) {
+  const input = byId("workflow-rename-input");
+  if (!byId("workflow-rename-dialog").open) byId("workflow-rename").dispatchEvent(new Event("click"));
+  input.value = name;
+  input.dispatchEvent(new Event("input"));
+  byId("workflow-rename-form").dispatchEvent(new Event("submit", { cancelable: true }));
+}
+
+test("local rename validates custom drafts and keeps the published name until the user publishes", async () => {
+  const builtIn = await openBuiltInPolish();
+  assert.equal(builtIn.byId("workflow-rename").hidden, true);
+  renameDraft(builtIn.byId, "Locked");
+  assert.equal(builtIn.byId("workflow-name").textContent, "Polish text");
+  const original = { ...polishFixture(), name: "Notes" };
+  const { byId, requests, focused, settle } = await openBuiltInPolish(original);
+  const ui = name => byId("workflow-" + name);
+  const click = async name => { ui(name).dispatchEvent(new Event("click")); await settle(); };
+  const listItem = () => ui("list").children[0].children[0];
+  const initial = requests.length;
+  await click("rename");
+  assert.equal(focused(), ui("rename-input"));
+  assert.equal(ui("rename-input").value, original.name);
+  assert.equal(ui("rename-apply").disabled, true);
+  for (const invalid of ["  ", "汉".repeat(81), "a\0b"]) {
+    renameDraft(byId, invalid);
+    assert.equal(ui("rename-dialog").open, true);
+    assert.equal(ui("rename-error").hidden, false);
+  }
+  await click("rename-cancel");
+  assert.equal(ui("freeze").disabled, true);
+  renameDraft(byId, "汉".repeat(80));
+  assert.equal(ui("rename-dialog").open, false);
+  renameDraft(byId, "Notes");
+  assert.equal(ui("freeze").disabled, true);
+  renameDraft(byId, "  <Draft>  ");
+  assert.equal(ui("name").textContent, "<Draft>");
+  assert.equal(listItem().textContent, original.name);
+  assert.equal(ui("freeze").dataset.i18n, "workflowPublishUpdate");
+  assert.equal(requests.length, initial);
+  await click("back");
+  assert.equal(ui("leave-dialog").open, true);
+  await click("leave-discard");
+  listItem().dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(ui("name").textContent, original.name);
+  renameDraft(byId, "Updated");
+  await click("back");
+  await click("leave-save");
+  assert.equal(listItem().textContent, "Updated");
+  const saved = requests.find(r => r.action === "workflow_freeze").value.workflow;
+  assert.deepEqual(structuredClone(saved), { ...original, name: "Updated" });
+  assert.ok(requests.every(r => !["workflow_generate", "workflow_debug"].includes(r.action)));
+});
+
+test("consecutive local renames retain the earlier trial and revision through a failed Agent request", async () => {
+  const draft = { ...polishFixture(), name: "Notes" };
+  const trial = { id: "trial", revision: "r1", report: { nodes: [] } };
+  let step = 0;
+  const { byId, requests, window, settle } = await openBuiltInPolish(draft, (action, value) => {
+    if (action === "workflow_report_view") return { workflow: draft, record: trial };
+    if (action !== "workflow_generate") return;
+    if (++step === 1) return { draft, revision: "r1", trial };
+    if (step === 2) throw "workflowAgentInvalid";
+    return { draft: value.request.draft, revision: "r2" };
+  });
+  const generate = async instruction => {
+    byId("workflow-request").value = instruction;
+    byId("workflow-generate").dispatchEvent(new Event("click"));
+    await settle();
+    return requests.filter(r => r.action === "workflow_generate").at(-1).value;
+  };
+  await generate("Preview");
+  renameDraft(byId, "Short");
+  renameDraft(byId, "Daily");
+  assert.equal(step, 1);
+  assert.equal(byId("workflow-debug-result").children[0].textContent, window.synumiMessages.en.workflowTrialBeforeRename);
+  byId("workflow-debug-result").children.at(-1).dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(byId("workflow-rename").hidden, true);
+  byId("workflow-report-back").dispatchEvent(new Event("click"));
+  assert.equal(byId("workflow-rename").hidden, false);
+  assert.equal(byId("workflow-rename").disabled, false);
+  for (const instruction of ["Rename to Daily and summarize", "Try again"]) {
+    const sent = await generate(instruction);
+    assert.equal(sent.request.instruction, instruction);
+    assert.equal(sent.request.draft.name, "Daily");
+    assert.deepEqual(structuredClone(sent.local_rename), { previous_name: "Notes", revision: "r1" });
+  }
+  assert.ok(!Object.hasOwn(await generate("Preview again"), "local_rename"));
+});
+
+test("a stopped Agent cannot overwrite a local name or consume its pending change", async () => {
+  const draft = { ...polishFixture(), name: "Notes" };
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const { byId, requests, settle } = await openBuiltInPolish(draft, action =>
+    action === "workflow_generate" ? pending : undefined);
+  const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  renameDraft(byId, "Short");
+  byId("workflow-request").value = "Summarize";
+  await click("generate");
+  assert.equal(byId("workflow-rename").disabled, true);
+  await click("rename");
+  assert.equal(byId("workflow-rename-dialog").open, false);
+  await click("agent-cancel");
+  release({ draft, revision: "late" });
+  await settle();
+  assert.equal(byId("workflow-name").textContent, "Short");
+  byId("workflow-request").value = "Try again";
+  await click("generate");
+  const attempts = requests.filter(r => r.action === "workflow_generate");
+  assert.equal(attempts.length, 2);
+  for (const { value } of attempts) {
+    assert.deepEqual(structuredClone(value.local_rename), { previous_name: "Notes", revision: null });
+  }
 });
 
 test("custom workflow parameters render typed controls and retain falsy overrides", async () => {

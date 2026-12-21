@@ -210,6 +210,7 @@
             <header class="workflow-editor-header">
               <div class="workflow-heading">
                 <h2 id="workflow-name"></h2>
+                <button id="workflow-rename" type="button" class="quiet" data-i18n="workflowRename" aria-haspopup="dialog" hidden>Rename</button>
                 <span id="workflow-read-only" class="workflow-read-only" data-i18n="workflowBuiltinDefinition" hidden>Built-in · Read-only</span>
               </div>
               <button id="workflow-tools-toggle" type="button" class="secondary" aria-expanded="true" aria-controls="workflow-tools" data-i18n="workflowDashboardTools">Configuration and tests</button>
@@ -393,6 +394,19 @@
         <button id="save-settings" type="submit" class="primary" hidden disabled data-i18n="saveProvider">Save provider</button>
       </div>
     </form>
+    <dialog id="workflow-rename-dialog" aria-labelledby="workflow-rename-label">
+      <form id="workflow-rename-form">
+        <label class="workflow-field">
+          <span id="workflow-rename-label" data-i18n="workflowRenameLabel">Workflow name</span>
+          <input id="workflow-rename-input" aria-describedby="workflow-rename-error" autocomplete="off" autofocus>
+        </label>
+        <p id="workflow-rename-error" role="alert" data-i18n="workflowRenameInvalid" hidden>Enter a name of up to 240 UTF-8 bytes.</p>
+        <div class="workflow-actions">
+          <button id="workflow-rename-cancel" type="button" class="secondary" data-i18n="workflowRenameCancel">Cancel</button>
+          <button id="workflow-rename-apply" type="submit" class="primary" data-i18n="workflowRename">Rename</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-title" aria-describedby="workflow-leave-description">
       <h2 id="workflow-leave-title" data-i18n="workflowUnsaved">Unsaved changes</h2>
       <p id="workflow-leave-description" class="muted" data-i18n="workflowLeaveDescription">Save your changes before leaving?</p>

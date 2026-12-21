@@ -1,6 +1,8 @@
 # 工作流 Agent 上下文改进开发方案
 
-2026-12-21 · 待开发 · 代码基线 `aff8cac` · [产品设计](2026-12-21-workflow-agent-context-design.md) · [输出上限实现](2026-12-21-workflow-output-token-limits.md) · [八个失败案例](2026-12-21-workflow-repair-cases.md)
+2026-12-21 · 四阶段已执行 · 设计基线 `aff8cac` · [产品设计](2026-12-21-workflow-agent-context-design.md) · [输出上限实现](2026-12-21-workflow-output-token-limits.md) · [八个失败案例](2026-12-21-workflow-repair-cases.md)
+
+下文保留开发前的方案和示意协议。实际接口、检查范围及兼容性见[实现与验证](2026-12-21-workflow-agent-context-implementation.md)。[配对实验](2026-12-21-workflow-agent-context-results.md)记录了 7 对改善、1 对退化及仍未解决的错误。
 
 **交付目标是让用户创建或修复的工作流在换样本后仍满足原始要求。** 开发时先验证模型实际收到哪些信息，再评估它是否利用这些信息改对了流程。正常结束、结构合法和试跑成功分别统计。
 
@@ -217,6 +219,6 @@ git diff --check
 
 发现隐私泄漏、过期修改生效或冻结版本受影响时阻止发布。性能或效果退化时按批次回退相关装包或提示改动，保留既有安全校验、独立输出配置和用户已保存的工作流。新增会话数据随会话结束释放。
 
-## 7. 本文核验范围
+## 7. 设计稿最初的核验范围
 
 本次仅编写开发方案，对照了基线源码、[八案复盘](2026-12-21-workflow-repair-cases.md)、[上下文实验](2026-12-21-simplified-b-state-guidance.md)和[已落地的输出设置](2026-12-21-workflow-output-token-limits.md)。示例属于拟议协议。以上功能、桌面检查与模型复测均未在本次文档任务中执行。

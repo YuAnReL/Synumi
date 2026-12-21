@@ -24,6 +24,9 @@ fn connection_error(error: ProviderError) -> &'static str {
         ProviderError::RateLimited => "providerConnectionRateLimited",
         ProviderError::ServiceUnavailable => "providerConnectionUnavailable",
         ProviderError::Timeout | ProviderError::ResponseTimeout => "providerConnectionTimeout",
+        ProviderError::OutputLimit => "providerConnectionOutputLimit",
+        ProviderError::UnexpectedTool => "providerConnectionUnexpectedTool",
+        ProviderError::Incomplete => "providerConnectionIncomplete",
         ProviderError::Output => "providerConnectionOutput",
         ProviderError::InvalidDraft | ProviderError::Request => "providerConnectionFailed",
     }
@@ -37,6 +40,9 @@ fn author_error(error: ProviderError) -> &'static str {
         ProviderError::BadRequest | ProviderError::NotFound => "workflowAgentModel",
         ProviderError::RateLimited => "workflowAgentRateLimited",
         ProviderError::ServiceUnavailable | ProviderError::Request => "workflowAgentUnavailable",
+        ProviderError::OutputLimit => "workflowAgentOutputLimit",
+        ProviderError::UnexpectedTool => "workflowAgentUnexpectedTool",
+        ProviderError::Incomplete => "workflowAgentIncomplete",
         ProviderError::Output => "workflowAgentInvalid",
         ProviderError::InvalidDraft => "workflowInvalidRequest",
         ProviderError::ContextLimit => "workflowAgentContextLimit",
@@ -164,10 +170,11 @@ impl ModuleHost {
         profile: Option<&str>,
         notes: &Requirements,
         context: &Value,
+        diagnostics: &mut workflow::AuthorDiagnostics,
     ) -> Result<AuthorAction, AuthorError<&'static str>> {
         let (settings, secret) = self.provider().await.map_err(AuthorError::Provider)?;
         let capabilities = self.workflow_capabilities(profile).unwrap_or_default();
-        let reply = workflow::author(
+        let reply = workflow::author_with_diagnostics(
             &self.client,
             &settings,
             secret.as_deref(),
@@ -175,6 +182,7 @@ impl ModuleHost {
             &capabilities,
             notes,
             context,
+            diagnostics,
         )
         .await
         .map_err(|error| match error {

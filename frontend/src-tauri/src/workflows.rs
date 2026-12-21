@@ -171,7 +171,15 @@ struct DebugRun {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LocalRename {
+    previous_name: String,
+    revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Generate {
+    local_rename: Option<LocalRename>,
     request: AuthorRequest,
     #[serde(default)]
     launch_condition: LaunchCondition,
@@ -869,6 +877,9 @@ impl Workflows {
             return Err(error);
         }
         *self.saved.lock().unwrap() = next;
+        if let Some(session) = freeze.session.as_deref() {
+            self.authoring.published(session, &item.id);
+        }
         if let Some(old) = old.filter(|_| changed) {
             let _ = app.global_shortcut().unregister(old);
         }

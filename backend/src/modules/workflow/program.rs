@@ -208,6 +208,48 @@ fn result_images(
     Ok(images)
 }
 
+/// The exception text belongs to the local viewer. Only this classification
+/// crosses the authoring boundary. Never derive it from a script's thrown text
+/// after entering run().
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramStage {
+    Load,
+    Call,
+    Return,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramFault {
+    UnsupportedExport,
+    InvalidReturn,
+    ResultImages,
+    Exception,
+}
+
+pub(super) struct ProgramFailure {
+    pub detail: String,
+    pub stage: ProgramStage,
+    pub fault: ProgramFault,
+}
+
+impl ProgramFailure {
+    fn new(stage: ProgramStage, detail: String) -> Self {
+        let fault = match (stage, detail.as_str()) {
+            (ProgramStage::Load, "unsupported keyword: export") => ProgramFault::UnsupportedExport,
+            (ProgramStage::Return, "workflowResultImagesInvalid") => ProgramFault::ResultImages,
+            (ProgramStage::Return, _) => ProgramFault::InvalidReturn,
+            _ => ProgramFault::Exception,
+        };
+        Self {
+            detail,
+            stage,
+            fault,
+        }
+    }
+}
+
 #[cfg(test)]
 pub async fn run(
     source: String,
@@ -217,7 +259,7 @@ pub async fn run(
     real_actions: bool,
 ) -> (Result<Data, String>, Vec<Action>) {
     let (result, actions) = run_script(source, input, parameters, workspace, real_actions, None).await;
-    (result.map(|output| output.data), actions)
+    (result.map(|output| output.data).map_err(|error| error.detail), actions)
 }
 
 pub(super) async fn run_script(
@@ -227,7 +269,7 @@ pub(super) async fn run_script(
     workspace: PathBuf,
     real_actions: bool,
     module: Option<(ModuleSources, String)>,
-) -> (Result<ProgramOutput, String>, Vec<Action>) {
+) -> (Result<ProgramOutput, ProgramFailure>, Vec<Action>) {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -245,7 +287,10 @@ pub(super) async fn run_script(
             Ok(workspace) => Rc::new(workspace),
             Err(error) => {
                 return (
-                    Err(format!("Could not open the run workspace: {error}")),
+                    Err(ProgramFailure::new(
+                        ProgramStage::Load,
+                        format!("Could not open the run workspace: {error}"),
+                    )),
                     Vec::new(),
                 )
             }
@@ -259,7 +304,8 @@ pub(super) async fn run_script(
             cancelled,
             deadline: Instant::now() + Duration::from_secs(15),
         };
-        let mut output = execute(&source, &input, &parameters, host, module);
+        let mut stage = ProgramStage::Load;
+        let mut output = execute(&source, &input, &parameters, host, module, &mut stage);
         let mut actions = actions.take();
         if input.file.is_some() {
             // Arbitrary exception strings and action targets can include the original document.
@@ -274,10 +320,21 @@ pub(super) async fn run_script(
                 }
             }
         }
-        (output, actions)
+        (
+            output.map_err(|detail| ProgramFailure::new(stage, detail)),
+            actions,
+        )
     })
     .await
-    .unwrap_or_else(|_| (Err("JavaScript worker failed".into()), Vec::new()))
+    .unwrap_or_else(|_| {
+        (
+            Err(ProgramFailure::new(
+                ProgramStage::Load,
+                "JavaScript worker failed".into(),
+            )),
+            Vec::new(),
+        )
+    })
 }
 
 fn execute(
@@ -286,6 +343,7 @@ fn execute(
     parameters: &super::parameters::ParameterValues,
     host: Host,
     module: Option<(ModuleSources, String)>,
+    stage: &mut ProgramStage,
 ) -> Result<ProgramOutput, String> {
     let runtime = Runtime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(64 * 1024 * 1024);
@@ -327,14 +385,20 @@ fn execute(
                 let run: Function = module.get("run")?;
                 let data: Value = ctx.globals().get("__synumiInput")?;
                 let parameters: Value = ctx.globals().get("__synumiParameters")?;
+                *stage = ProgramStage::Call;
                 let result: Value = run.call((data, parameters))?;
+                *stage = ProgramStage::Return;
                 let encode: Function = ctx.eval(
                     "value => { if (typeof value?.then === 'function') throw new TypeError('run must return synchronously'); return JSON.stringify(value); }",
                 )?;
                 encode.call((result,))
             } else {
                 ctx.eval::<(), _>(source)?;
-                ctx.eval::<String, _>("JSON.stringify(run(__synumiInput, __synumiParameters))")
+                *stage = ProgramStage::Call;
+                let result: rquickjs::Value = ctx.eval("run(__synumiInput, __synumiParameters)")?;
+                *stage = ProgramStage::Return;
+                let encode: rquickjs::Function = ctx.eval("value => JSON.stringify(value)")?;
+                encode.call((result,))
             }
         };
         let json = invoke().map_err(|error| {
@@ -348,6 +412,7 @@ fn execute(
             }
             error.to_string()
         })?;
+        *stage = ProgramStage::Return;
         let invalid = "run(input) must return a dictionary with text, audio and/or vision";
         let mut value: serde_json::Value = serde_json::from_str(&json).map_err(|_| invalid)?;
         let files = value.as_object_mut().ok_or(invalid)?.remove("files");

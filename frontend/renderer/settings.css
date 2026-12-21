@@ -266,10 +266,13 @@ input::placeholder { color: var(--muted-text); }
 .workflow-publish .workflow-actions { flex-wrap: wrap; }
 #workflow-save-state { margin: 0; }
 #workflow-save-state[data-unsaved] { color: var(--settings-accent); font-weight: 600; }
-#workflow-leave-dialog { width: min(390px, calc(100% - 32px)); padding: 20px; color: var(--text); border: 1px solid var(--group-border); border-radius: 12px; background: var(--group-surface); }
-#workflow-leave-dialog::backdrop { background: #11182766; }
+:is(#workflow-leave-dialog, #workflow-rename-dialog) { width: min(390px, calc(100% - 32px)); padding: 20px; color: var(--text); border: 1px solid var(--group-border); border-radius: 12px; background: var(--group-surface); }
+:is(#workflow-leave-dialog, #workflow-rename-dialog)::backdrop { background: #11182766; }
 #workflow-leave-dialog h2 { margin: 0; font-size: 17px; }
-#workflow-leave-dialog .workflow-actions { flex-wrap: wrap; margin-top: 16px; }
+:is(#workflow-leave-dialog, #workflow-rename-dialog) .workflow-actions { flex-wrap: wrap; margin-top: 16px; }
+#workflow-rename { padding: 4px 6px; font-size: 12px; }
+#workflow-rename-error { color: var(--error-text); }
+#workflow-rename-dialog .workflow-actions { justify-content: flex-end; }
 .settings-group { border: 1px solid var(--group-border); border-radius: 11px; background: var(--group-surface); }
 .settings-row, .settings-field { padding: 9px 13px; }
 .settings-row[hidden] { display: none; }

@@ -2,8 +2,15 @@ use super::{AuthorKind, Field, Modality, Node, NodeKind, PatchOperation, Route, 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
-/// Only static rules, schema paths and numeric positions may cross the model
-/// boundary. Never include a parser message, script, user text or rejected reply.
+/// Only static rules, schema paths, numeric positions and typed enums may cross
+/// the model boundary. No parser messages, identifiers or proposed content.
+#[derive(Debug, Serialize)]
+struct RejectedGraph {
+    nodes: Vec<(usize, &'static str, Vec<Modality>)>,
+    wires: Vec<(Option<usize>, Option<usize>, Field)>,
+    truncated: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ValidationIssue {
     pub code: &'static str,
@@ -15,6 +22,12 @@ pub struct ValidationIssue {
     target: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<AuthorKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actual: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejected_graph: Option<Box<RejectedGraph>>,
 }
 
 impl ValidationIssue {
@@ -26,7 +39,56 @@ impl ValidationIssue {
             field: None,
             target: None,
             action: None,
+            expected: None,
+            actual: None,
+            rejected_graph: None,
         }
+    }
+
+    pub(super) fn with_type(mut self, expected: &'static str, value: Option<&Value>) -> Self {
+        self.expected = Some(expected);
+        self.actual = Some(match value {
+            None => "missing",
+            Some(Value::Null) => "null",
+            Some(Value::Bool(_)) => "boolean",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+            Some(Value::Array(_)) => "array",
+            Some(Value::Object(_)) => "object",
+        });
+        self
+    }
+
+    pub(super) fn with_graph(mut self, graph: &Workflow) -> Self {
+        let index = |id: &str| graph.nodes.iter().position(|node| node.id == id);
+        let nodes = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .take(32)
+            .map(|(i, node)| {
+                let (kind, modes): (_, &[Modality]) = match &node.kind {
+                    NodeKind::Input { modalities, .. } => ("input", modalities),
+                    NodeKind::Llm { modalities, .. } => ("llm", modalities),
+                    NodeKind::Output { .. } => ("output", &[]),
+                    NodeKind::Branch { .. } => ("branch", &[]),
+                    NodeKind::Program { .. } => ("program", &[]),
+                };
+                (i, kind, modes.iter().take(8).copied().collect())
+            })
+            .collect();
+        let wires = graph
+            .wires
+            .iter()
+            .take(64)
+            .map(|wire| (index(&wire.from), index(&wire.to), wire.field))
+            .collect();
+        self.rejected_graph = Some(Box::new(RejectedGraph {
+            nodes,
+            wires,
+            truncated: graph.nodes.len() > 32 || graph.wires.len() > 64,
+        }));
+        self
     }
 
     pub(super) fn invalid(path: impl Into<String>, hint: &'static str) -> Self {
@@ -63,10 +125,15 @@ fn check_list<T: DeserializeOwned>(
 ) -> Result<(), ValidationIssue> {
     let items = value
         .as_array()
-        .ok_or_else(|| ValidationIssue::invalid(path, "Supply a JSON array."))?;
+        .ok_or_else(|| ValidationIssue::invalid(path, "Supply a JSON array.").with_type("array", Some(value)))?;
     for (index, item) in items.iter().enumerate() {
         if T::deserialize(item).is_err() {
-            return Err(ValidationIssue::invalid(format!("{path}[{index}]"), hint));
+            let issue = ValidationIssue::invalid(format!("{path}[{index}]"), hint);
+            return Err(if item.is_object() {
+                issue
+            } else {
+                issue.with_type("object", Some(item))
+            });
         }
     }
     Ok(())
@@ -199,6 +266,28 @@ mod tests {
             "routes":[{"from":"src","to":"read"},{"from":"read","to":"out"}],
             "wires":[{"from":"src","to":"read","field":"vision"},{"from":"read","to":"out","field":"text"}]
         })
+    }
+
+    #[test]
+    fn rejected_image_graph_exposes_modalities_and_edges_without_model_strings() {
+        let mut graph = image_form();
+        graph["nodes"][1]["modalities"] = json!(["image", "text"]);
+        graph["nodes"][1]["instructions"] = json!("PRIVATE");
+        graph["nodes"][1]["name"] = json!("PRIVATE");
+        let draft: Workflow = serde_json::from_value(graph).unwrap();
+        let issue = draft
+            .validate_candidate_wires()
+            .unwrap_err()
+            .with_graph(&draft);
+        let out = json!(issue);
+        assert_eq!(
+            out["rejected_graph"]["nodes"][1],
+            json!([1, "llm", ["image", "text"]])
+        );
+        assert_eq!(out["rejected_graph"]["wires"][0], json!([0, 1, "vision"]));
+        assert_eq!(out["field"], "text");
+        assert!(!out.to_string().contains("PRIVATE"));
+        assert!(!out.to_string().contains("src"));
     }
 
     #[test]

@@ -14,6 +14,7 @@
   const labels = { input: "Input", llm: "LLM", program: "JavaScript", branch: "Branch", output: "Output" };
   let busy = false, ready = false, session = null, id = null, draft = null;
   let turns = [], history = [], trial = null, attachTrial = false, manualSource = false;
+  let draftRevision = null, localRename = null, trialName = null;
   let activeAgent = null;
   let attachedInputFile = null;
   let testCase = null, caseDirty = false, reportView = null;
@@ -156,6 +157,7 @@
       else open.removeAttribute("aria-current");
     }
     ui("generate").disabled = busy || builtin || invalidParameters || !ui("request").value.trim();
+    ui("rename").disabled = busy;
     ui("attach-input-file").disabled = busy || builtin;
     ui("remove-input-file").disabled = busy;
     ui("remove-input-file").hidden = !attachedInputFile;
@@ -222,6 +224,8 @@
     stopShortcutRecording();
     if (session) void call("session_close", session).catch(() => {});
     activeAgent = null;
+    if (ui("rename-dialog").open) ui("rename-dialog").close();
+    draftRevision = localRename = trialName = null;
     reportView = null;
     session = null;
     graphView?.destroy();
@@ -232,6 +236,40 @@
   function displayName(name, builtIn) {
     return builtIn && name === "Polish text" ? say("workflowPolishText") : name;
   }
+  function validateName() {
+    const input = ui("rename-input");
+    const name = input.value.trim();
+    const valid = Boolean(name) && !/[\r\n\0]/.test(name) && new TextEncoder().encode(name).length <= 240;
+    input.setAttribute("aria-invalid", String(!valid));
+    ui("rename-error").hidden = valid;
+    ui("rename-apply").disabled = !valid || name === draft?.name;
+    return valid ? name : null;
+  }
+  ui("rename").addEventListener("click", () => {
+    if (!session || !draft || builtin || busy || reportView) return;
+    ui("rename-input").value = draft.name;
+    validateName();
+    ui("rename-dialog").showModal();
+    ui("rename-input").select();
+  });
+  ui("rename-input").addEventListener("input", validateName);
+  ui("rename-cancel").addEventListener("click", () => ui("rename-dialog").close());
+  ui("rename-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!ui("rename-dialog").open || !session || !draft || builtin || busy || reportView) return;
+    const name = validateName();
+    if (!name || name === draft.name) return;
+    // Keep the accepted baseline across consecutive local edits, even if a test runs in between.
+    localRename ??= { previous_name: draft.name, revision: draftRevision };
+    if (name === localRename.previous_name) localRename = null;
+    draft = { ...draft, name };
+    ui("name").textContent = name;
+    ui("rename-dialog").close();
+    if (trial) renderReport(ui("debug-result"), trial, true);
+    status(trial && trialName && trialName !== name ? "workflowTrialBeforeRename" : "");
+    update();
+    graphView?.refit();
+  });
   async function loadList() {
     const items = await call("list");
     ui("empty").hidden = items.length > 0;
@@ -711,6 +749,7 @@
   }
   function draw() {
     ui("name").textContent = draft ? displayName(draft.name, builtin) : say("workflowNew");
+    ui("rename").hidden = !draft || builtin || Boolean(reportView);
     ui("no-draft").hidden = Boolean(draft);
     for (const name of ["graph-tools", "publish", "direct-shortcut"]) ui(name).hidden = !draft;
     graph.hidden = !visibleWorkflow();
@@ -981,6 +1020,8 @@
     draw();
   }
   function showTrial(record) {
+    if (!localRename) draftRevision = record.revision ?? null;
+    trialName = draft.name;
     trial = record;
     renderReport(ui("debug-result"), trial, true);
     ui("debug-result").hidden = false;
@@ -991,6 +1032,9 @@
   function renderReport(target, record, isTrial) {
     target.replaceChildren();
     if (!record) return;
+    if (isTrial && trialName !== draft?.name) {
+      target.append(elem("p", say(trialName ? "workflowTrialBeforeRename" : "workflowAgentPreviousTrial")));
+    }
     const report = record.report;
     if (!report) { target.append(elem("p", say("workflowState_cancelled"))); return; }
     if (report.error) target.append(elem("p", say(report.error)));
@@ -1211,6 +1255,10 @@
     if (await perform(saveWorkflow)) void navigate?.();
   });
   window.addEventListener("synumi-dashboard-close", (event) => {
+    if (ui("rename-dialog").open) {
+      event.preventDefault();
+      return;
+    }
     if (!session || !hasUnsavedChanges) return;
     event.preventDefault();
     beforeLeave(event.detail);
@@ -1400,6 +1448,7 @@
           input_modalities: draft && !managedInput() ? checked("input") : [],
           input_source: manualSource && !managedInput() ? ui("source-type").value : null },
         request_id: operation.id, session: currentSession, id, ...executionSettings(),
+        ...(localRename && { local_rename: localRename }),
         launch_condition: ui("launch-condition").value, launch_edited: launchEdited,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
@@ -1409,6 +1458,8 @@
       });
       if (session !== currentSession) return;
       if (operation.cancelled) throw "workflowAgentCancelled";
+      draftRevision = result.revision ?? null;
+      localRename = null;
       if (result.test_case) {
         const showCase = result.test_case.revision !== testCase?.revision;
         fillTestCase(result.test_case);
@@ -1438,11 +1489,12 @@
       }
       if (result.trial) {
         trial = result.trial;
+        trialName = draft?.name;
         renderReport(ui("debug-result"), trial, true);
         ui("debug-result").hidden = false;
       } else if (result.draft && trial) {
+        trialName = null;
         renderReport(ui("debug-result"), trial, true);
-        ui("debug-result").prepend(elem("p", say("workflowAgentPreviousTrial")));
       }
       status(notice || result.verification || (result.draft ? "workflowDraftReady" : ""),
         Boolean(notice || result.verification === "workflowAgentPreviewFailed"));

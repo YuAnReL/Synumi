@@ -16,6 +16,11 @@ use synumi_refinement::modules::workflow::{
 use tauri::Emitter;
 use tokio::sync::watch;
 
+mod evidence;
+mod history;
+use evidence::report_summary;
+use history::History;
+
 const TOOL_LIMIT: usize = 6;
 const REPAIR_LIMIT: usize = 2;
 const TRIAL_LIMIT: usize = 2;
@@ -29,7 +34,9 @@ pub(super) struct AuthorSessions(Mutex<HashMap<String, AuthorSession>>);
 struct AuthorSession {
     notes: Requirements,
     last_trial: Option<String>,
-    activity: Vec<Value>,
+    last_scope: Option<TrialScope>,
+    history: History,
+    owner: Option<Option<String>>,
     active: Option<(String, watch::Sender<bool>)>,
     pending_cancel: Option<String>,
     closed: bool,
@@ -64,6 +71,14 @@ impl Generate {
 }
 
 impl AuthorSessions {
+    pub(super) fn published(&self, session_id: &str, workflow_id: &str) {
+        if let Some(session) = self.0.lock().unwrap().get_mut(session_id) {
+            if session.owner == Some(None) {
+                session.owner = Some(Some(workflow_id.to_owned()));
+            }
+        }
+    }
+
     pub(super) fn cancel(&self, value: &Value) {
         if let (Some(session_id), Some(request_id)) = (
             value["session"].as_str().filter(|id| valid_id(id)),
@@ -139,6 +154,23 @@ impl Limits {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct TrialScope {
+    launch: LaunchCondition,
+    bindings: acquisition::BindingIds,
+    attachment: bool,
+}
+
+impl TrialScope {
+    fn new(generate: &Generate) -> Self {
+        Self {
+            launch: generate.launch_condition,
+            bindings: generate.entry_bindings.clone(),
+            attachment: generate.input_file.is_some(),
+        }
+    }
+}
+
 struct Turn {
     cancel: watch::Receiver<bool>,
     notes: Requirements,
@@ -146,7 +178,9 @@ struct Turn {
     uses_default: bool,
     replay_of: Option<String>,
     previous_trial: Option<String>,
-    previous_activity: Vec<Value>,
+    previous_scope: Option<TrialScope>,
+    trial_scope: Option<TrialScope>,
+    history: History,
     activity: Vec<Value>,
     trial: Option<Value>,
     revision: String,
@@ -166,7 +200,70 @@ impl Turn {
     fn current_trial(&self) -> Option<&Value> {
         self.trial
             .as_ref()
-            .filter(|record| record["revision"] == self.revision.as_str())
+            .filter(|record| record["revision"] == self.revision.as_str() && self.matches_case(record))
+    }
+
+    fn matches_case(&self, record: &Value) -> bool {
+        self.sample.as_ref().is_some_and(|case| {
+            record["sample_id"] == case.id
+                && (record["test_case"]["revision"] == case.revision
+                    || record["test_evaluation"]["case_revision"] == case.revision)
+        })
+    }
+
+    fn snapshot(
+        &self,
+        generate: &Generate,
+        selected_trial: Option<&Value>,
+        selected_run: Option<&Value>,
+        last_result: Value,
+        validation_error: Option<Value>,
+    ) -> Value {
+        let previous_is_current = selected_trial.is_some_and(|record| {
+            self.trial.is_none()
+                && record["revision"] == self.revision
+                && self.matches_case(record)
+                && self.previous_trial.as_deref() == record["id"].as_str()
+                && self.previous_scope.as_ref() == Some(&TrialScope::new(generate))
+                && generate.input_file.is_none()
+                && self.file_alias.is_none()
+        });
+        let applicable = self
+            .current_trial()
+            .or_else(|| selected_trial.filter(|_| previous_is_current));
+        let mut context = self.history.snapshot();
+        context["failure_evidence"] = json!(applicable.and_then(evidence::failure_evidence));
+        context["last_trial"] = json!(applicable.map(|record|json!({
+            "id":record["id"],"revision":record["revision"],
+            "error":record["report"]["error"],"expectation_matched":record["expectation_matched"],
+            "sample_revision":record["test_case"]["revision"],"check_revision":record["test_evaluation"]["case_revision"]})));
+        context["selected_run"] =
+            json!(selected_run.map(|record| self.scoped_report(record, false)));
+        context["selected_trial"] =
+            json!(selected_trial.map(|record| self.scoped_report(record, previous_is_current)));
+        context["dependency_error"] = json!(generate
+            .dependency_error
+            .as_ref()
+            .map(|_| "workflowDependenciesNotPrepared"));
+        context["attached_input_file"] = json!(generate.input_file.as_ref().map(|_| "attached"));
+        context["last_result"] = last_result;
+        if let Some(issue) = validation_error {
+            context["validation_error"] = issue;
+        }
+        context
+    }
+
+    fn scoped_report(&self, record: &Value, current: bool) -> Value {
+        let mut summary = report_summary(record);
+        summary["applies_to_current_draft"] = json!(current);
+        if !current {
+            summary["historical_failure"] = json!(evidence::failure_evidence(record));
+        }
+        summary["re_evaluated"] = json!(
+            record["test_evaluation"]["case_revision"].is_string()
+                && record["test_evaluation"]["case_revision"] != record["test_case"]["revision"]
+        );
+        summary
     }
 }
 
@@ -235,7 +332,7 @@ impl Workflows {
             "sample_available":true,"tool_calls_remaining":1,"trial_runs_remaining":0},
             "test_case":test_case,"last_result":report_summary(record)});
         let reply = host
-            .author_workflow(&request, profile, &notes, &context)
+            .author_workflow(&request, profile, &notes, &context, &mut Default::default())
             .await.map_err(|error| error.code())?;
         if reply.kind != AuthorKind::SetExpectation {
             return Ok(());
@@ -290,6 +387,10 @@ impl Workflows {
             if session.pending_cancel.take().as_deref() == Some(generate.request_id.as_str()) {
                 return Err("workflowAgentCancelled");
             }
+            if session.closed || session.owner.as_ref().is_some_and(|id| id != &generate.id) {
+                return Err("workflowAgentRevisionChanged");
+            }
+            session.owner = Some(generate.id.clone());
             session.active = Some((generate.request_id.clone(), sender));
             Turn {
                 cancel,
@@ -298,7 +399,9 @@ impl Workflows {
                 uses_default,
                 replay_of: None,
                 previous_trial: session.last_trial.clone(),
-                previous_activity: session.activity.clone(),
+                previous_scope: session.last_scope.clone(),
+                trial_scope: None,
+                history: session.history.clone(),
                 activity: Vec::new(),
                 trial: None,
                 revision: draft_revision(
@@ -314,6 +417,8 @@ impl Workflows {
                 limits: Limits::default(),
             }
         };
+        turn.history.local(&generate, &turn.revision);
+        let initial_revision = turn.revision.clone();
         let result = self.author_turn(app, host, &mut generate, &mut turn).await;
         let mut sessions = self.authoring.0.lock().unwrap();
         if let Some(session) = sessions.get_mut(&generate.session) {
@@ -323,17 +428,32 @@ impl Workflows {
                 let _ = fs::remove_dir_all(self.root.join("trials").join(&generate.session));
                 return Err("workflowAgentCancelled");
             }
-            session.active = None;
-            if turn.cancelled() {
+            if !session
+                .active
+                .as_ref()
+                .is_some_and(|(id, _)| id == &generate.request_id)
+            {
                 return Err("workflowAgentCancelled");
             }
-            session.notes = turn.notes;
-            if !turn.activity.is_empty() {
-                session.activity = turn.activity;
+            session.active = None;
+            if turn.cancelled() || session.owner.as_ref() != Some(&generate.id) {
+                return Err("workflowAgentCancelled");
             }
-            if let Some(id) = turn.trial.as_ref().and_then(|report| report["id"].as_str()) {
-                session.last_trial = Some(id.to_owned());
+            turn.history.baseline = Some(if result.is_ok() {
+                turn.revision.clone()
+            } else {
+                initial_revision
+            });
+            session.history = turn.history;
+            if result.is_ok() {
+                session.notes = turn.notes;
+                if let Some(id) = turn.trial.as_ref().and_then(|report| report["id"].as_str()) {
+                    session.last_trial = Some(id.to_owned());
+                    session.last_scope = turn.trial_scope;
+                }
             }
+        } else {
+            return Err("workflowAgentCancelled");
         }
         let mut result = result?;
         if let Some(alias) = turn.file_alias.filter(|alias| file_alias(generate.request.draft.as_ref(), alias)) {
@@ -372,18 +492,14 @@ impl Workflows {
             .or(turn.previous_trial.as_deref())
             .and_then(|id| self.trial_directory(&generate.session, id).ok())
             .and_then(|path| read_report(&path).ok());
-        let mut context = json!({
-            "selected_run":selected_run.as_ref().map(report_summary),
-            "selected_trial":selected_trial.as_ref().map(report_summary),
-            "dependency_error":generate.dependency_error.as_deref().map(|error| clipped(error, 1024)),
-            "previous_activity":(!turn.previous_activity.is_empty()).then_some(&turn.previous_activity),
-            "attached_input_file":generate.input_file.as_deref()
-                .and_then(|path| Path::new(path).file_name()?.to_str()),
-        });
         let mut message = String::new();
         let mut notice = None;
         let mut rejected_change = None;
+        let mut last_result = Value::Null;
+        let mut validation_error = None;
         while !turn.cancelled() {
+            let mut context = turn.snapshot(generate,selected_trial.as_ref(),selected_run.as_ref(),
+                last_result.take(),validation_error.take());
             context["input_bindings"] = self.entries.as_ref().ok().zip(generate.request.draft.as_ref())
                 .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings, turn.file_alias.as_deref()))
                 .unwrap_or_default();
@@ -406,6 +522,9 @@ impl Workflows {
                 "workflow_max_output_tokens":generate.max_output_tokens,
                 "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
                 "trial_runs_remaining":TRIAL_LIMIT - turn.limits.trials,
+                "repairs_remaining":(REPAIR_LIMIT-turn.limits.repairs).min(TOOL_LIMIT.saturating_sub(turn.limits.actions+1)),
+                "draft_present":generate.request.draft.is_some(),
+                "last_trial":context["last_trial"],
                 "sample_available":turn.sample_file.is_some() || turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
                 "sample_source":turn.sample.as_ref().map(|case| case.input_source),
                 "test_case_revision":turn.sample.as_ref().map(|case| &case.revision),
@@ -415,22 +534,37 @@ impl Workflows {
                 "selected_run_id":selected_run.as_ref().map(|record| &record["id"]),
                 "selected_trial_id":selected_trial.as_ref().map(|record| &record["id"]),
                 "actions":turn.activity,
-                "last_trial":turn.current_trial().map(|record| json!({"id":record["id"],
-                    "revision":record["revision"],"error":record["report"]["error"],
-                    "expectation_matched":record["expectation_matched"]})),
             });
+            let mut diagnostics = workflow::AuthorDiagnostics::default();
             let reply = tokio::select! {
                 biased;
                 _ = turn.cancel.changed() => break,
-                reply = host.author_workflow(&generate.request, generate.profile.as_deref(), &turn.notes, &context) => reply,
+                reply = host.author_workflow(&generate.request, generate.profile.as_deref(), &turn.notes,
+                    &context, &mut diagnostics) => reply,
             };
+            if turn.cancelled() {
+                break;
+            }
+            let user_turn = generate.request.turn;
+            if let Err(error) = &reply {
+                let event = match error {
+                    AuthorError::Invalid(issue) => json!({"status":"rejected","base":turn.revision,
+                        "applied":false,"issue":issue,"stage":"author","request":diagnostics}),
+                    AuthorError::Provider(code) => {
+                        json!({"status":"incomplete","base":turn.revision,
+                        "applied":false,"stage":"author","reason":code,"request":diagnostics})
+                    }
+                };
+                turn.history.record(user_turn, event);
+            }
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(AuthorError::Invalid(issue)) if turn.limits.take_repair() => {
                     if matches!(issue.action, Some(AuthorKind::Draft | AuthorKind::Patch)) {
                         rejected_change = Some(issue.code);
                     }
-                    context["validation_error"] = json!(issue);
+                    validation_error = Some(json!(issue));
+                    last_result = context["last_result"].take();
                     progress(app, generate, "workflowAgentRepairing");
                     continue;
                 }
@@ -440,7 +574,7 @@ impl Workflows {
                 }
                 Err(error) => return Err(error.code()),
             };
-            context.as_object_mut().unwrap().remove("validation_error");
+            let prior_trial = turn.trial.as_ref().map(|record| record["id"].clone());
             let kind = reply.kind;
             let args = reply.arguments;
             if kind == AuthorKind::Finish {
@@ -465,12 +599,13 @@ impl Workflows {
             }
             turn.limits.actions += 1;
             let target = args
-                .alias
+                .node
                 .as_ref()
-                .or(args.node.as_ref())
                 .or(args.script.as_ref())
                 .or(args.parameter.as_ref())
                 .or(args.report.as_ref())
+                .or(args.alias.as_ref())
+                .or(args.change_id.as_ref())
                 .map(|name| clipped(name, 128).to_owned());
             if let Some(candidate) = reply.candidate {
                 rejected_change = None;
@@ -493,6 +628,8 @@ impl Workflows {
                 );
                 let revision =
                     draft_revision(Some(&candidate), generate.profile.as_deref(), generate.max_output_tokens);
+                turn.history.record(user_turn,history::change(generate.request.draft.as_ref(),&candidate,
+                    &turn.revision,&revision,launch_changed));
                 if launch_changed || revision != turn.revision {
                     turn.revision = revision;
                     turn.verification = "workflowAgentStructureChecked";
@@ -518,6 +655,8 @@ impl Workflows {
                     json!({"error":"workflowInputBindingFileRequired"})
                 } else if let Some(alias) = args.alias.filter(|alias| file_alias(generate.request.draft.as_ref(), alias)) {
                     turn.file_alias = Some(alias.clone());
+                    turn.trial = None;
+                    turn.verification = "workflowAgentStructureChecked";
                     turn.changed = true;
                     json!({"alias":alias,"bound":true})
                 } else {
@@ -531,7 +670,13 @@ impl Workflows {
                     .as_ref()
                     .or(selected.as_ref().map(|item| &item.workflow));
                 context["last_result"] = self
-                    .read_author_evidence(generate, draft, selected_run.as_ref(), args)
+                    .read_author_evidence(
+                        generate,
+                        draft,
+                        selected_run.as_ref(),
+                        &turn.history,
+                        args,
+                    )
                     .unwrap_or_else(|error| json!({"error":error}));
             } else if kind == AuthorKind::DebugWorkflow {
                 let sample_result = if let Some(report) =
@@ -556,13 +701,31 @@ impl Workflows {
                     .set_test_expectation(generate, turn, args)
                     .unwrap_or_else(|error| json!({"error":error}));
             }
-            let outcome = &context["last_result"];
-            turn.activity.push(json!({
-                "kind":kind,"target":target,"revision":turn.revision,"report":outcome["id"],
-                "error":outcome["error"],"expectation_matched":outcome["expectation_matched"],
-                "evidence":outcome["content"].as_str().or_else(|| outcome["result"].as_str())
-                    .map(|text| clipped(text, 256)),
-            }));
+            last_result = context["last_result"].take();
+            let outcome = &last_result;
+            let executed = turn
+                .trial
+                .as_ref()
+                .is_some_and(|record| Some(&record["id"]) != prior_trial.as_ref());
+            let status = match kind {
+                AuthorKind::ReadWorkflow => "read",
+                AuthorKind::SetExpectation => "evaluation",
+                AuthorKind::BindInput => "binding",
+                _ if executed => "trial",
+                _ => "result",
+            };
+            let activity = json!({
+                "kind":kind,"target":if outcome["error"].is_null() && outcome["available"] != false {
+                    target
+                } else {None},"revision":turn.revision,"report":outcome["id"],
+                "error":outcome["error"],"expectation_matched":outcome["expectation_matched"]
+            });
+            let mut event = activity.clone();
+            event["status"] = json!(status);
+            event["new_execution"] = json!(executed);
+            event["request"] = json!(diagnostics);
+            turn.history.record(user_turn, event);
+            turn.activity.push(activity);
         }
         if turn.cancelled() {
             return Err("workflowAgentCancelled");
@@ -812,6 +975,7 @@ impl Workflows {
                 turn.verification = verification(&record);
                 turn.verification_error = None;
                 let summary = report_summary(&record);
+                turn.trial_scope = Some(TrialScope::new(generate));
                 turn.trial = Some(record);
                 summary
             }
@@ -827,65 +991,97 @@ impl Workflows {
         generate: &Generate,
         draft: Option<&Workflow>,
         selected: Option<&Value>,
+        history: &History,
         args: AuthorArguments,
     ) -> Result<Value, &'static str> {
-        let text = if let Some(id) = args.report {
-            let report = self.author_report(generate, selected, &id)?;
-            if matches!(id.as_str(), "latest" | "latest_failed" | "latest_trial")
-                && args.node.is_none()
-            {
-                return Ok(report_summary(&report));
-            }
-            match args.node {
-                Some(id) => {
-                    let record_id = report["id"].as_str().ok_or("workflowMissing")?;
-                    let trial = self.trial_directory(&generate.session, record_id)?;
-                    let directory = if trial.join(".synumi-run.json").is_file() {
-                        trial
-                    } else {
-                        let workflow = generate.id.as_deref().ok_or("workflowMissing")?;
-                        self.root.join("runs").join(workflow).join(record_id)
-                    };
-                    super::records::node_details(&directory, &report, &id)
-                        .ok_or("workflowMissing")?
-                        .to_string()
-                }
-                None => report.to_string(),
-            }
-        } else {
-            let draft = draft.ok_or("workflowMissing")?;
-            if args.revision.as_deref().is_some_and(|revision| {
-                revision != draft_revision(Some(draft), generate.profile.as_deref(), generate.max_output_tokens)
+        if let Some(id) = args.change_id {
+            let Some(event) = history.read(&id) else {
+                return Ok(json!({"available":false,"reason":"change_unavailable"}));
+            };
+            if args.revision.as_ref().is_some_and(|rev| {
+                !["revision", "to", "base"]
+                    .into_iter()
+                    .any(|key| event[key] == *rev)
             }) {
                 return Err("workflowAgentRevisionChanged");
             }
-            if let Some(id) = args.node {
-                let node = draft
-                    .nodes
-                    .iter()
-                    .find(|node| node.id == id)
-                    .ok_or("workflowMissing")?;
-                let routes = draft
-                    .routes
-                    .iter()
-                    .filter(|item| item.from == id || item.to == id)
-                    .collect::<Vec<_>>();
-                let wires = draft
-                    .wires
-                    .iter()
-                    .filter(|item| item.from == id || item.to == id)
-                    .collect::<Vec<_>>();
-                json!({"node":node,"routes":routes,"wires":wires}).to_string()
-            } else if let Some(path) = args.script {
-                draft.scripts.get(&path).ok_or("workflowMissing")?.clone()
-            } else if let Some(name) = args.parameter {
-                let parameter = draft.parameters.get(&name).ok_or("workflowMissing")?;
-                serde_json::to_string(parameter).map_err(|_| "workflowInvalidRequest")?
-            } else {
-                workflow::workflow_index(draft).to_string()
+            let mut result = chunk(&event.to_string(), args.offset)?;
+            result["change_id"] = json!(id);
+            return Ok(result);
+        }
+        if let Some(id) = args.report {
+            if args.offset > 0 && matches!(id.as_str(), "latest" | "latest_failed" | "latest_trial")
+            {
+                return Err("workflowAgentRevisionChanged");
             }
+            let report = self.author_report(generate, selected, &id)?;
+            let record_id = report["id"]
+                .as_str()
+                .filter(|id| valid_id(id))
+                .ok_or("workflowMissing")?;
+            if args
+                .revision
+                .as_ref()
+                .is_some_and(|rev| report["revision"] != *rev)
+            {
+                return Err("workflowAgentRevisionChanged");
+            }
+            let directory = if report["status"].is_string() {
+                let workflow = generate.id.as_deref().ok_or("workflowMissing")?;
+                self.root.join("runs").join(workflow).join(record_id)
+            } else {
+                self.trial_directory(&generate.session, record_id)?
+            };
+            let view = evidence::read_report_evidence(&directory, &report, args.node.as_deref());
+            let mut result = chunk(&view.to_string(), args.offset)?;
+            result["report"] = json!(record_id);
+            result["revision"] = report["revision"].clone();
+            return Ok(result);
+        }
+        let draft = draft.ok_or("workflowMissing")?;
+        let revision = draft_revision(
+            Some(draft),
+            generate.profile.as_deref(),
+            generate.max_output_tokens,
+        );
+        if args.revision.as_ref().is_some_and(|rev| rev != &revision)
+            || (args.offset > 0 && args.revision.is_none())
+        {
+            return Err("workflowAgentRevisionChanged");
+        }
+        let text = if let Some(id) = args.node {
+            let node = draft
+                .nodes
+                .iter()
+                .find(|node| node.id == id)
+                .ok_or("workflowMissing")?;
+            let routes = draft
+                .routes
+                .iter()
+                .filter(|item| item.from == id || item.to == id)
+                .collect::<Vec<_>>();
+            let wires = draft
+                .wires
+                .iter()
+                .filter(|item| item.from == id || item.to == id)
+                .collect::<Vec<_>>();
+            json!({"node":node,"routes":routes,"wires":wires}).to_string()
+        } else if let Some(path) = args.script {
+            draft.scripts.get(&path).ok_or("workflowMissing")?.clone()
+        } else if let Some(name) = args.parameter {
+            let parameter = draft.parameters.get(&name).ok_or("workflowMissing")?;
+            serde_json::to_string(parameter).map_err(|_| "workflowInvalidRequest")?
+        } else {
+            workflow::workflow_index(draft).to_string()
         };
-        chunk(&text, args.offset)
+        let mut result = chunk(&text, args.offset)?;
+        result["revision"] = json!(revision);
+        result["source"] = json!(if generate.request.draft.is_some() {
+            "current_workflow"
+        } else {
+            "saved_workflow"
+        });
+        Ok(result)
     }
 
     fn author_report(
@@ -970,25 +1166,6 @@ fn chunk(text: &str, start: usize) -> Result<Value, &'static str> {
     let content = clipped(&text[start..], CHUNK_BYTES);
     let next = start + content.len();
     Ok(json!({"offset":start,"content":content,"next_offset":(next < text.len()).then_some(next)}))
-}
-
-fn report_summary(record: &Value) -> Value {
-    let report = &record["report"];
-    let path = report["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|node| node["status"] != "skipped")
-        .map(|node| json!([node["id"], node["status"], node["exit"], node["error"]]))
-        .collect::<Vec<_>>();
-    json!({
-        "id":record["id"],"revision":record["revision"],"sample_id":record["sample_id"],
-        "sample_source":record["sample_source"],"path":path,"delivery":report["delivery"],
-        "error":report["error"],"expectation_matched":record["expectation_matched"],
-        "test_case":record["test_case"]["revision"],"test_evaluation":record["test_evaluation"],
-        "input_acquisition":record["input_acquisition"],"launch_condition":record["launch_condition"],
-        "result":record["result"].as_str().map(|text| clipped(text, 512)),
-    })
 }
 
 fn verification(record: &Value) -> &'static str {
@@ -1096,6 +1273,102 @@ mod tests {
             ..Limits::default()
         };
         assert!(!limits.take_trial(true));
+    }
+
+    #[test]
+    fn rejection_and_read_preserve_failure_until_the_draft_or_execution_scope_changes() {
+        let mut generate: Generate = serde_json::from_value(json!({
+            "session":"s","request_id":"r","request":{"turn":1,"instruction":"fix"}
+        }))
+        .unwrap();
+        let case = TestCase::new(Sample::default(), CaseSource::User);
+        let mut report = json!({"id":"t2","revision":"r4","sample_id":case.id,
+            "test_case":case.snapshot(),
+            "report":{"error":"workflowProgramFailed","nodes":[{"status":"failed","id":"format",
+                "error":"workflowProgramFailed","program_stage":"load","program_fault":"unsupported_export"}]}});
+        let mut turn = Turn {
+            cancel: watch::channel(false).1,
+            notes: Default::default(),
+            sample: Some(Arc::new(case)),
+            uses_default: true,
+            replay_of: None,
+            previous_trial: Some("t2".into()),
+            previous_scope: Some(TrialScope::new(&generate)),
+            trial_scope: None,
+            history: History::default(),
+            activity: vec![],
+            trial: Some(report.clone()),
+            revision: "r4".into(),
+            changed: true,
+            sample_file: None,
+            file_alias: None,
+            verification: "workflowAgentPreviewFailed",
+            verification_error: None,
+            limits: Limits::default(),
+        };
+        let error = json!({"path":"scripts","expected":"array"});
+        turn.history
+            .record(1, json!({"status":"rejected","base":"r4","issue":error}));
+        let rejected = turn.snapshot(&generate, None, None, Value::Null, Some(error));
+        assert_eq!(
+            rejected["failure_evidence"]["detail"],
+            "unsupported keyword: export"
+        );
+        assert_eq!(rejected["validation_error"]["expected"], "array");
+        turn.history
+            .record(1, json!({"status":"read","revision":"r4"}));
+        let read = turn.snapshot(&generate, None, None, json!({"content":"source"}), None);
+        assert_eq!(read["failure_evidence"], rejected["failure_evidence"]);
+        assert!(read.get("validation_error").is_none());
+        assert_eq!(read["changes"][0]["status"], "rejected");
+        turn.revision = "r5".into();
+        assert!(
+            turn.snapshot(&generate, None, None, Value::Null, None)["failure_evidence"].is_null()
+        );
+        turn.trial = None;
+        turn.revision = "r4".into();
+        let previous = |turn: &Turn, g: &Generate, r: &Value| {
+            turn.snapshot(g, Some(r), None, Value::Null, None)
+        };
+        assert_eq!(
+            previous(&turn, &generate, &report)["selected_trial"]["applies_to_current_draft"],
+            true
+        );
+        generate.launch_condition = LaunchCondition::OpenForm;
+        assert!(previous(&turn, &generate, &report)["last_trial"].is_null());
+        generate.launch_condition = LaunchCondition::MatchInput;
+        generate
+            .entry_bindings
+            .insert("file".into(), "different".into());
+        assert!(previous(&turn, &generate, &report)["last_trial"].is_null());
+        generate.entry_bindings.clear();
+        let case = Arc::make_mut(turn.sample.as_mut().unwrap());
+        case.revise();
+        let revision = case.revision.clone();
+        assert!(previous(&turn, &generate, &report)["last_trial"].is_null());
+        report["test_evaluation"] = json!({"case_revision":revision});
+        let checked = previous(&turn, &generate, &report);
+        assert_eq!(checked["selected_trial"]["re_evaluated"], true);
+        assert_eq!(checked["last_trial"]["id"], "t2");
+        assert_eq!(turn.limits.trials, 0);
+    }
+
+    #[test]
+    fn closing_a_session_discards_history_and_cancels_the_matching_request() {
+        let sessions = AuthorSessions::default();
+        let (sender, cancel) = watch::channel(false);
+        let mut session = AuthorSession::default();
+        session.active = Some(("r1".into(), sender));
+        session.history.record(1, json!({"status":"read"}));
+        sessions.0.lock().unwrap().insert("test".into(), session);
+        sessions.cancel(&json!({"session":"test","request_id":"other"}));
+        assert!(!*cancel.borrow());
+        assert!(sessions.close("test"));
+        assert!(*cancel.borrow());
+        assert!(sessions.0.lock().unwrap()["test"].closed);
+        sessions.0.lock().unwrap().get_mut("test").unwrap().active = None;
+        assert!(!sessions.close("test"));
+        assert!(sessions.0.lock().unwrap().is_empty());
     }
 
     #[test]
