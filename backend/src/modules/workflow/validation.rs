@@ -143,6 +143,24 @@ impl Workflow {
     // Authoring can reject impossible connections without changing which
     // historical definitions can be loaded. Path-dependent inputs still need a trial.
     pub(super) fn validate_candidate_wires(&self) -> Result<(), ValidationIssue> {
+        for (index, wire) in self.wires.iter().enumerate() {
+            let source = self.nodes.iter().find(|node| node.id == wire.from);
+            let hint = match source.map(|node| &node.kind) {
+                Some(NodeKind::Input { modalities, .. })
+                    if !modalities.iter().any(|mode| mode.field() == wire.field) =>
+                {
+                    "Input does not declare this field. Wire it from a node that produces it, or remove the wire and the corresponding LLM modality."
+                }
+                Some(NodeKind::Llm { .. }) if wire.field != Field::Text => {
+                    "An LLM only produces text. Wire media directly from its original source."
+                }
+                _ => continue,
+            };
+            return Err(ValidationIssue {
+                field: Some(wire.field),
+                ..ValidationIssue::new("workflowInvalidWire", format!("definition.wires[{index}]"), hint)
+            });
+        }
         for (index, node) in self.nodes.iter().enumerate() {
             let required = match &node.kind {
                 NodeKind::Output { .. } => &[Modality::Text][..],
@@ -161,5 +179,85 @@ impl Workflow {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn image_form() -> Value {
+        json!({
+            "version":6,"name":"Read receipt",
+            "nodes":[
+                {"id":"src","name":"Upload","type":"input","mode":"interactive","modalities":["image"],
+                 "fields":[{"modality":"image","methods":["file"],"required":true,"label":"Image"}]},
+                {"id":"read","name":"Read","type":"llm","instructions":"Read the image","modalities":["image"]},
+                {"id":"out","name":"Show","type":"output","action":"show"}
+            ],
+            "routes":[{"from":"src","to":"read"},{"from":"read","to":"out"}],
+            "wires":[{"from":"src","to":"read","field":"vision"},{"from":"read","to":"out","field":"text"}]
+        })
+    }
+
+    #[test]
+    fn candidate_rejects_an_undeclared_input_field_before_preview() {
+        let mut graph = image_form();
+        graph["nodes"][1]["modalities"] = json!(["image","text"]);
+        graph["wires"].as_array_mut().unwrap().push(json!({"from":"src","to":"read","field":"text"}));
+        let draft: Workflow = serde_json::from_value(graph).unwrap();
+        // Existing definitions still load. The Agent should correct new proposals.
+        draft.validate().unwrap();
+        let issue = draft.validate_candidate_wires().unwrap_err();
+        assert_eq!(issue.code, "workflowInvalidWire");
+        assert_eq!(issue.path, "definition.wires[2]");
+        assert_eq!(issue.field, Some(Field::Text));
+    }
+
+    #[test]
+    fn candidate_allows_optional_script_output_and_branch_forwarding() {
+        let mut graph = image_form();
+        graph["version"] = json!(5);
+        graph["nodes"][0] = json!({"id":"src","name":"Input","type":"input","modalities":["image","text"],
+            "requires":["image"],"sources":{"copy":"clipboard"},"script":"scripts/input.js"});
+        graph["scripts"] = json!({"scripts/input.js":r#"async function run(input) {
+            const image = await input.read("copy", "image");
+            const note = await input.read("copy", "text");
+            return {status: "ready", data: {...image.data, ...note.data}};
+        }"#});
+        graph["nodes"].as_array_mut().unwrap().push(json!({"id":"check","name":"Check","type":"branch",
+            "cases":[{"when":{"op":"present","field":"text"},"exit":"present"}],"default":"missing"}));
+        graph["routes"] = json!([
+            {"from":"src","to":"check"},{"from":"check","to":"read","exit":"missing"},
+            {"from":"check","to":"out","exit":"present"},{"from":"read","to":"out"}
+        ]);
+        graph["wires"].as_array_mut().unwrap().extend([
+            json!({"from":"src","to":"check","field":"text"}),
+            json!({"from":"check","to":"out","field":"text"}),
+        ]);
+        let draft: Workflow = serde_json::from_value(graph).unwrap();
+        draft.validate().unwrap();
+        draft.validate_candidate_wires().unwrap();
+    }
+
+    #[test]
+    fn an_llm_cannot_forward_the_image_it_consumes() {
+        let mut graph = image_form();
+        graph["nodes"].as_array_mut().unwrap().push(json!({"id":"verify","name":"Verify","type":"llm",
+            "instructions":"Verify the result","modalities":["image","text"]}));
+        graph["routes"][1]["to"] = json!("verify");
+        graph["routes"].as_array_mut().unwrap().push(json!({"from":"verify","to":"out"}));
+        graph["wires"][1]["to"] = json!("verify");
+        graph["wires"].as_array_mut().unwrap().extend([
+            json!({"from":"read","to":"verify","field":"vision"}),
+            json!({"from":"verify","to":"out","field":"text"}),
+        ]);
+        let mut draft: Workflow = serde_json::from_value(graph).unwrap();
+        draft.validate().unwrap();
+        let issue = draft.validate_candidate_wires().unwrap_err();
+        assert_eq!(issue.field, Some(Field::Vision));
+        draft.wires[2].from = "src".into();
+        draft.validate_candidate_wires().unwrap();
     }
 }

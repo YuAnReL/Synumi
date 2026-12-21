@@ -43,7 +43,8 @@ const FORM_EXAMPLE: &str = r#"
 Editor response format: return exactly one JSON object, without Markdown or surrounding prose.
 For a new workflow use kind "draft" with the entire graph in definition. Template for a text form with one model step. Fill in the placeholders according to instruction:
 {"kind":"draft","message":"<explain the workflow>","definition":{"version":6,"name":"<workflow name>","nodes":[{"id":"start","name":"Enter text","type":"input","mode":"interactive","modalities":["text"],"fields":[{"modality":"text","label":"Text","required":true,"methods":["typing","paste"]}]},{"id":"process","name":"<task>","type":"llm","modalities":["text"],"instructions":"<specific instructions matching the user's request>"},{"id":"end","name":"Show result","type":"output","action":"show"}],"routes":[{"from":"start","to":"process"},{"from":"process","to":"end"}],"wires":[{"from":"start","to":"process","field":"text"},{"from":"process","to":"end","field":"text"}],"parameters":{}},"scripts":[],"arguments":{}}
-Adapt the graph, scripts, instructions and language to the actual request. Always include all five keys. Use JSON objects for definition and arguments. Unless the user requests adjustable settings, keep parameters empty.
+Adapt the graph, scripts, instructions and language to the actual request. For uploads of existing images, including saved screenshots, include "file" in the image field methods. "screenshot" captures a new image. Use "vision" for image wires and "text" for text wires. An image-only form needs only "image" on the LLM and only a "vision" wire from Input.
+For simple extraction or formatting, have the LLM produce the requested final text directly. Preserve the requested detail and formatting in its instructions. Always include all five keys. Use JSON objects for definition and arguments. Unless the user requests adjustable settings, keep parameters empty.
 "#;
 
 const MISSING_SAMPLE_EXAMPLE: &str = r#"
@@ -949,7 +950,12 @@ mod tests {
             )}],
             "arguments":{"suggested_launch_condition":"open_form"}
         });
-        for streaming in [false, true] {
+        for (provider, format, streaming) in [
+            ("openai_compatible", "prompt", false),
+            ("openai_compatible", "prompt", true),
+            ("openrouter", "prompt", true),
+            ("openrouter", "json_object", true),
+        ] {
             let content = if streaming {
                 format!("```json\r\n{reply}\r\n```")
             } else {
@@ -971,8 +977,11 @@ mod tests {
             req.turn = 1;
             req.input_modalities.clear();
             req.instruction = "Let me take a screenshot and explain it.".into();
+            let mut settings = compatible_settings(&base, 3);
+            settings.provider = provider.into();
+            settings.format = format.into();
             let result = author(
-                &loopback_client(), &compatible_settings(&base, 3), Some("synthetic"),
+                &loopback_client(), &settings, Some("synthetic"),
                 &req, &[], &Requirements::new(), &json!({}),
             ).await;
             worker.join().unwrap();
@@ -980,6 +989,37 @@ mod tests {
             assert_eq!(action.arguments().unwrap().suggested_launch_condition, Some(LaunchCondition::OpenForm));
             let workflow = action.complete_draft(&req).unwrap();
             assert_eq!(json!(workflow.nodes), definition["nodes"]);
+        }
+    }
+
+    #[test]
+    fn openrouter_preserves_string_actions_and_requires_them_in_schema_mode() {
+        let mut settings = Settings::parse(&json!({"provider":"openrouter","model":"synthetic"})).unwrap();
+        let graph = json!({
+            "version":6,"name":"Echo",
+            "nodes":[
+                {"id":"src","name":"Text","type":"input","mode":"interactive","modalities":["text"],
+                 "fields":[{"modality":"text","methods":["typing"],"required":true,"label":"Text"}]},
+                {"id":"out","name":"Show","type":"output","action":"show"}
+            ],
+            "routes":[{"from":"src","to":"out"}],
+            "wires":[{"from":"src","to":"out","field":"text"}]
+        });
+        let args = json!({"suggested_launch_condition":"open_form"});
+        let reply = json!({"kind":"draft","message":"Ready","scripts":[],
+            "definition":graph.to_string(),"arguments":args.to_string()});
+        for format in ["prompt", "json_object", "json_schema"] {
+            settings.format = format.into();
+            let action = decode_reply(&settings, reply.clone()).unwrap()
+                .checked(&request(None), None).unwrap();
+            assert_eq!(action.arguments.suggested_launch_condition, Some(LaunchCondition::OpenForm));
+            assert_eq!(action.candidate.unwrap().name, "Echo");
+        }
+        settings.format = "json_schema".into();
+        for (key, value) in [("definition", graph), ("arguments", args)] {
+            let mut nested = reply.clone();
+            nested[key] = value;
+            assert!(decode_reply(&settings, nested).is_err());
         }
     }
 

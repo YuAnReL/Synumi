@@ -35,7 +35,8 @@ pub(crate) struct MediaPart {
 }
 
 pub(crate) fn compatible_json(settings: &Settings) -> bool {
-    settings.provider == "openai_compatible" && settings.format != "json_schema"
+    matches!(settings.provider.as_str(), "openai_compatible" | "openrouter")
+        && matches!(settings.format.as_str(), "prompt" | "json_object")
 }
 
 pub(crate) fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
@@ -830,7 +831,13 @@ pub(crate) mod tests {
     fn only_compatible_chat_without_a_schema_accepts_one_complete_json_block() {
         let mut settings = compatible_settings("http://127.0.0.1:8000", 3);
         let block = "```json\n{\"text\":\"done\"}\n```";
-        for format in ["prompt", "json_object"] {
+        for (provider, format) in [
+            ("openai_compatible", "prompt"),
+            ("openai_compatible", "json_object"),
+            ("openrouter", "prompt"),
+            ("openrouter", "json_object"),
+        ] {
+            settings.provider = provider.into();
             settings.format = format.into();
             assert_eq!(decode_output(&settings, block), Ok(json!({"text":"done"})));
             for invalid in [
@@ -844,9 +851,9 @@ pub(crate) mod tests {
             ] {
                 assert_eq!(decode_output(&settings, &invalid), Err(Error::Output));
             }
+            settings.format = "json_schema".into();
+            assert_eq!(decode_output(&settings, block), Err(Error::Output));
         }
-        settings.format = "json_schema".into();
-        assert_eq!(decode_output(&settings, block), Err(Error::Output));
         settings.provider = "openai_api".into();
         settings.format = "prompt".into();
         assert_eq!(decode_output(&settings, block), Err(Error::Output));

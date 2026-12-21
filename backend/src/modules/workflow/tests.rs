@@ -232,8 +232,7 @@ fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
     assert!(serde_json::from_value::<Workflow>(local_path).is_err());
 }
 
-#[tokio::test]
-async fn screenshot_example_supplies_the_model_with_or_without_a_question() {
+fn screenshot_workflow() -> Workflow {
     let mut workflow: Workflow = serde_json::from_str(include_str!(
         "../../../../skills/synumi-workflow/assets/screenshot/workflow.json"
     )).unwrap();
@@ -241,6 +240,12 @@ async fn screenshot_example_supplies_the_model_with_or_without_a_question() {
         "../../../../skills/synumi-workflow/assets/screenshot/scripts/input.js"
     ).into());
     workflow.validate().unwrap();
+    workflow
+}
+
+#[tokio::test]
+async fn screenshot_example_supplies_the_model_with_or_without_a_question() {
+    let workflow = screenshot_workflow();
     let workspace = Workspace::new();
     let InputRead::Found(mut input) = acquire_bytes(&workspace.0, b"\x89PNG\r\n\x1a\n".to_vec(), Modality::Image).unwrap()
         else { panic!("expected image") };
@@ -258,6 +263,54 @@ async fn screenshot_example_supplies_the_model_with_or_without_a_question() {
     let missing_image = Data::text("Question alone".into());
     assert!(matches!(submit_form_input(&workflow, &workspace.0, missing_image).await,
         InputOutcome::NoMatch(ref miss) if miss.missing_modalities == [Modality::Image]));
+}
+
+#[tokio::test]
+async fn openrouter_preserves_formatted_results_and_rejects_missing_or_invalid_text_envelopes() {
+    use crate::providers::tests::{compatible_settings, loopback_client, mock_server, read_request};
+    use std::io::Write;
+
+    let workspace = Workspace::new();
+    let mut workflow = screenshot_workflow();
+    let NodeKind::Llm { instructions, .. } = &mut workflow.nodes[1].kind else { panic!() };
+    *instructions = "Output only a Markdown table containing the selected JSON.".into();
+    let InputRead::Found(mut input) = acquire_bytes(&workspace.0, b"\x89PNG\r\n\x1a\n".to_vec(), Modality::Image).unwrap()
+        else { panic!("expected image") };
+    input.text = Some("Which row is selected?".into());
+    let table = "| JSON |\n| --- |\n| {\"path\":\"a\\\\b\"} |";
+    for (reply, accepted) in [
+        (format!("```json\n{}\n```", json!({"text":table})), true),
+        (table.to_owned(), false),
+        (json!({"text":{"path":"a"}}).to_string(), false),
+        (json!({"text":table,"extra":true}).to_string(), false),
+    ] {
+        let (base, worker) = mock_server(move |_, mut stream| {
+            let (_, bytes) = read_request(&mut stream);
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(body.get("response_format").is_none());
+            assert_eq!(body["messages"][1]["content"][1]["type"], "image_url");
+            let chunk = json!({"choices":[{"index":0,"delta":{"content":reply},"finish_reason":"stop"}]});
+            let events = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{events}", events.len()).unwrap();
+        });
+        let mut settings = compatible_settings(&base, 3);
+        settings.provider = "openrouter".into();
+        let run = execute(&workflow, input.clone(), &workspace.0, Some(Model {
+            client: &loopback_client(),
+            settings: &settings,
+            secret: Some("synthetic"),
+            capabilities: &[Modality::Text, Modality::Image],
+        }), false).await;
+        worker.join().unwrap();
+        if accepted {
+            assert_eq!(run.report.error, None);
+            assert_eq!(run.data.unwrap().text.as_deref(), Some(table));
+        } else {
+            assert_eq!(run.report.error, Some("workflowModelFailed"));
+            assert_eq!(run.report.nodes[1].detail.as_deref(), Some("Output"));
+            assert!(run.data.is_none());
+        }
+    }
 }
 
 #[tokio::test]
