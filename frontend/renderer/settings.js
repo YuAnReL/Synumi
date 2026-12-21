@@ -236,7 +236,7 @@ function renderModel(value) {
   byId("model-base-url").value = current.base_url || baseUrls[current.provider] || "";
   byId("model-reasoning").value = current.model_reasoning_effort || "";
   byId("model-timeout").value = current.timeout_seconds || 60;
-  byId("model-max-tokens").value = current.max_output_tokens || 16384;
+  byId("model-max-tokens").value = current.max_output_tokens ?? 32768;
   byId("model-output-format").value = current.response_format || "prompt";
   byId("model-key-env").value = current.api_key_env || keyVariables[current.provider] || "";
   byId("model-api-key").value = "";

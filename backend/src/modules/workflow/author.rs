@@ -724,7 +724,10 @@ pub async fn author(
         })
         .unwrap_or(65_536);
     let mut settings = settings.clone();
-    settings.max_tokens = settings.max_tokens.min((window / 4) as u64);
+    // Keep the existing input allowance on small windows. A 64K window can fit
+    // the default 32K reply and still reserve 32K for the request and framing.
+    let input_reserve = (window - window / 4).min(32_768);
+    settings.max_tokens = settings.max_tokens.min((window - input_reserve) as u64);
     let input_budget = window.saturating_sub(settings.max_tokens as usize + 512);
     let schema = response_schema();
     let instructions = author_instructions(&settings, request, context);
@@ -962,8 +965,10 @@ mod tests {
                 reply.to_string()
             };
             let (base, worker) = mock_server(move |_, mut stream| {
-                let (headers, _) = read_request(&mut stream);
+                let (headers, body) = read_request(&mut stream);
                 assert!(headers.starts_with("POST /v1/chat/completions "));
+                let sent: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(sent["max_tokens"], if streaming { 32_768 } else { 8192 });
                 let (mime, body) = if streaming {
                     let chunk = json!({"choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]});
                     ("text/event-stream", format!("data: {chunk}\n\ndata: [DONE]\n\n"))
@@ -980,6 +985,7 @@ mod tests {
             let mut settings = compatible_settings(&base, 3);
             settings.provider = provider.into();
             settings.format = format.into();
+            settings.context_window = Some(if streaming { 65_536 } else { 32_768 });
             let result = author(
                 &loopback_client(), &settings, Some("synthetic"),
                 &req, &[], &Requirements::new(), &json!({}),

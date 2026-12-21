@@ -50,6 +50,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 - **ChatGPT account.** Connect your account and allow plan usage. Choose a model from the account's list and select **Save provider**. If the list fails to load, save the default model or select **Refresh models** to try again.
 - **API provider.** Enter the model ID and API key, then choose **Save and test connection**.
 
+For API providers, **Model provider → Advanced options** sets the maximum output per workflow Agent reply. **Workflow model configuration** in each workflow sets a separate maximum per model call. Both default to 32,768 tokens. Previews use the edited workflow limit immediately. Save the workflow to apply it to normal runs. The workflow limit stays local. A model or a smaller context window can reduce the effective limit.
+
 For **OpenRouter** and **OpenAI compatible** services, a connection test checks a short reply. Generating a workflow requires a longer JSON response. If Synumi can’t read it, try **Advanced options → JSON output → JSON object** if your service supports it. Check the output token limit if replies are cut short. Review the generated steps and test with a sample before publishing.
 
 If Synumi reports that your ChatGPT sign-in expired, choose **Continue with ChatGPT** under **Dashboard → Model provider** and authorize the selected account again.

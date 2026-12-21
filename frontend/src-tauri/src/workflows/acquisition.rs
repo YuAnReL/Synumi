@@ -640,7 +640,8 @@ impl InputEntries {
         probe: ProbeWorkflow,
     ) -> Result<Value, &'static str> {
         probe.workflow.validate()?;
-        let revision = super::authoring::draft_revision(Some(&probe.workflow), None);
+        // Acquisition probes never invoke workflow model nodes.
+        let revision = super::authoring::draft_revision(Some(&probe.workflow), None, Default::default());
         let bindings = match self.resolve(&probe.workflow, &probe.entry_bindings, true) {
             Ok(bindings) => bindings,
             Err(_) => {

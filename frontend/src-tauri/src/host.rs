@@ -850,7 +850,8 @@ async fn run_workflow_input(
     let processing = async {
         match input {
             Ok(input) => module_host.run_workflow(
-                &item.workflow, input, &record.workspace, &record.directory.join("trace"), item.profile.as_deref(), true,
+                &item.workflow, input, &record.workspace, &record.directory.join("trace"),
+                item.profile.as_deref(), item.max_output_tokens, true,
             ).await,
             Err(error) => Run::input_error(&item.workflow, error),
         }

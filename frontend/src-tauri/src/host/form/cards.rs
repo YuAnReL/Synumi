@@ -124,6 +124,7 @@ pub(super) async fn run(
                     &record.workspace,
                     &trace,
                     item.profile.as_deref(),
+                    item.max_output_tokens,
                     true,
                 )
                 .await;

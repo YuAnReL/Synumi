@@ -1130,6 +1130,58 @@ async function openBuiltInPolish(custom, workflowAction, shortcut = "") {
   return fixture;
 }
 
+test("API Agent and workflow output limits start at 32K and save independently", async () => {
+  const { byId, requests, settle, submit, providerTab, workflowsTab } = await openBuiltInPolish(polishFixture(),
+    (action) => action === "workflow_generate" ? { draft: polishFixture() } : undefined);
+  const agent = byId("model-max-tokens");
+  const limit = byId("workflow-max-tokens");
+  assert.equal(Number(agent.value), 32768);
+  assert.equal(Number(limit.value), 32768);
+  providerTab.dispatchEvent(new Event("click"));
+  byId("model-provider").value = "openrouter";
+  byId("model-provider").dispatchEvent(new Event("change"));
+  agent.valueAsNumber = 16384;
+  submit();
+  await settle();
+  const saved = requests.find(({ action }) => action === "model_save");
+  assert.equal(saved.value.settings.max_output_tokens, 16384);
+  workflowsTab.dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(Number(limit.value), 32768);
+  const edit = (value) => { limit.value = value; limit.dispatchEvent(new Event("input")); };
+  for (const value of ["", "255", "32768.5", "65537"]) {
+    edit(value);
+    assert.equal(byId("workflow-max-tokens-error").hidden, false);
+    assert.equal(byId("workflow-freeze").disabled, true);
+    assert.equal(byId("workflow-debug").disabled, true);
+  }
+  edit("8192");
+  assert.equal(byId("workflow-max-tokens-error").hidden, true);
+  assert.equal(byId("workflow-freeze").textContent, "Save settings");
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  const frozen = requests.find(({ action }) => action === "workflow_freeze").value;
+  assert.equal(frozen.max_output_tokens, 8192);
+  assert.ok(!Object.hasOwn(frozen.workflow, "max_output_tokens"));
+  assert.ok(!requests.some(({ action }) => action === "workflow_generate"));
+  byId("workflow-back").dispatchEvent(new Event("click"));
+  await settle();
+  byId("workflow-new").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(Number(limit.value), 32768);
+  byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(Number(limit.value), 8192);
+  edit("4096");
+  byId("workflow-request").value = "Update the description";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  const sent = requests.find(({ action }) => action === "workflow_generate").value;
+  assert.equal(sent.max_output_tokens, 4096);
+  assert.equal(frozen.max_output_tokens, 8192);
+  assert.equal(Number(agent.value), 16384);
+});
+
 test("the workflow diagram sits between the conversation history and the message box in document order", () => {
   const sections = rendererSource("settings.html").matchAll(/id="(workflow-(?:dialogue|graph|composer))"/g);
   assert.deepEqual(Array.from(sections, ([, id]) => id), ["workflow-dialogue", "workflow-graph", "workflow-composer"]);
@@ -2095,8 +2147,11 @@ test("document workflow displays its required modality and requests a one-off do
   assert.equal(byId("workflow-debug-file").hidden, false);
   assert.equal(byId("workflow-debug").hidden, true);
   assert.equal(byId("workflow-launch-inputs").children[0].textContent, "Document · Required");
+  byId("workflow-max-tokens").value = "12000";
+  byId("workflow-max-tokens").dispatchEvent(new Event("input"));
   await click("debug-file");
   const request = requests.find(({ action }) => action === "workflow_debug").value;
+  assert.equal(request.max_output_tokens, 12000);
   assert.equal(request.choose_file, true);
   assert.equal(request.workflow.nodes[0].modalities[0], "document");
   assert.equal(request.workflow.nodes[0].sources.source, "file");

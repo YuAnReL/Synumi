@@ -74,9 +74,19 @@
     target.dataset.i18n = key;
     target.textContent = say(key);
   }
+  function executionSettings() {
+    return {
+      profile: ui("profile").value || null,
+      max_output_tokens: Number(ui("max-tokens").value),
+    };
+  }
+  function outputLimitValid() {
+    const limit = Number(ui("max-tokens").value);
+    return Number.isInteger(limit) && limit >= 256 && limit <= 65536;
+  }
   function localSettings() {
     return {
-      shortcut: ui("shortcut").value.trim(), profile: ui("profile").value || null,
+      shortcut: ui("shortcut").value.trim(), ...executionSettings(),
       source: managedInput() ? null : ui("source").value.trim() || null,
       launch_condition: ui("launch-condition").value,
       ...(scriptedInput() ? { entry_bindings: Object.fromEntries([...bindings].sort()) } : {}),
@@ -110,7 +120,9 @@
     ui("leave-save").disabled = ui("freeze").disabled = !hasUnsavedChanges || unavailable;
   }
   function update() {
-    let invalidParameters = false;
+    let invalidParameters = !outputLimitValid();
+    ui("max-tokens").setAttribute("aria-invalid", String(invalidParameters));
+    ui("max-tokens-error").hidden = !invalidParameters;
     for (const { input, row, multiline, error } of parameterInputs) {
       const active = parameterEnabled(multiline);
       row.hidden = !active;
@@ -153,7 +165,7 @@
     ui("agent-cancel").hidden = !activeAgent;
     ui("agent-cancel").disabled = Boolean(activeAgent?.cancelled);
     ui("request").disabled = busy || builtin;
-    for (const name of ["launch-condition", "profile", "source", "source-type", "sample", "sample-audio", "sample-vision",
+    for (const name of ["launch-condition", "profile", "max-tokens", "source", "source-type", "sample", "sample-audio", "sample-vision",
       "test-mode", "test-text", "test-add-rule", "test-remove-audio", "test-remove-vision",
       ...Object.keys(modes).map((mode) => "input-" + mode)]) ui(name).disabled = busy;
     for (const input of ruleInputs) input.disabled = busy;
@@ -294,6 +306,7 @@
     draft = saved?.workflow ?? imported;
     launchEdited = Boolean(saved);
     ui("launch-condition").value = saved?.launch_condition ?? defaultLaunch();
+    ui("max-tokens").value = String(saved?.max_output_tokens ?? 32768);
     savedLaunchCondition = saved ? ui("launch-condition").value : null;
     parameterInputs = [];
     bindingControls = [];
@@ -1035,9 +1048,10 @@
     } else if (record.trace_available) {
       target.append(button(say("workflowTestReplay"), () => void perform(async () => {
         if (!draft) return;
+        if (!outputLimitValid()) throw "workflowOutputTokensError";
         const source = reportAddress(record, isTrial);
         leaveReport();
-        showTrial(await call("replay", { record: source, workflow: draft, profile: ui("profile").value || null }));
+        showTrial(await call("replay", { record: source, workflow: draft, ...executionSettings() }));
       })), button(say("workflowTestAdopt"), () => void perform(async () => {
         await saveTestCase();
         fillTestCase(await call("test_case_adopt", { record: reportAddress(record, isTrial),
@@ -1319,6 +1333,7 @@
 
 
   ui("profile").addEventListener("change", draw);
+  ui("max-tokens").addEventListener("input", update);
   ui("profile-save").addEventListener("click", () => void perform(async () => {
     await loadProfiles(await call("profile_save", { name: ui("profile-name").value, verified: checked("profile") }));
     ui("profile-name").value = ""; draw();
@@ -1384,7 +1399,7 @@
         request: { instruction: request, turn: turn.id, recent, draft,
           input_modalities: draft && !managedInput() ? checked("input") : [],
           input_source: manualSource && !managedInput() ? ui("source-type").value : null },
-        request_id: operation.id, session: currentSession, id, profile: ui("profile").value || null,
+        request_id: operation.id, session: currentSession, id, ...executionSettings(),
         launch_condition: ui("launch-condition").value, launch_edited: launchEdited,
         history: ui("include-history").checked ? ui("history").value : null,
         include_trial: attachTrial ? trial?.id : null,
@@ -1469,7 +1484,7 @@
     status("workflowTesting");
     leaveReport();
     const record = await call("debug", {
-      session, workflow_id: id, workflow: draft, profile: ui("profile").value || null, sample: {},
+      session, workflow_id: id, workflow: draft, ...executionSettings(), sample: {},
       source, real_actions: ui("real-actions").checked, ...(chooseFile && { choose_file: true }),
     });
     if (!record) { status(""); return; }

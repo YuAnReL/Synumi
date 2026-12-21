@@ -1,4 +1,5 @@
 use super::test_cases::{CaseAddress, CaseSource, TestCase};
+use synumi_refinement::OutputTokenLimit;
 use super::{acquisition, read_report, reports, valid_id, AppHandle, DebugRun, Generate, LaunchCondition, ModuleHost, Workflows};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
@@ -303,6 +304,7 @@ impl Workflows {
                 revision: draft_revision(
                     generate.request.draft.as_ref(),
                     generate.profile.as_deref(),
+                    generate.max_output_tokens,
                 ),
                 changed: false,
                 sample_file: None,
@@ -401,6 +403,7 @@ impl Workflows {
                 "launch_pinned":generate.launch_pinned(),
                 "revision":turn.revision,
                 "profile":generate.profile,
+                "workflow_max_output_tokens":generate.max_output_tokens,
                 "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
                 "trial_runs_remaining":TRIAL_LIMIT - turn.limits.trials,
                 "sample_available":turn.sample_file.is_some() || turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
@@ -489,7 +492,7 @@ impl Workflows {
                     generate.request.turn,
                 );
                 let revision =
-                    draft_revision(Some(&candidate), generate.profile.as_deref());
+                    draft_revision(Some(&candidate), generate.profile.as_deref(), generate.max_output_tokens);
                 if launch_changed || revision != turn.revision {
                     turn.revision = revision;
                     turn.verification = "workflowAgentStructureChecked";
@@ -783,6 +786,7 @@ impl Workflows {
                 session: generate.session.clone(),
                 workflow_id: generate.id.clone(),
                 profile: generate.profile.clone(),
+                max_output_tokens: generate.max_output_tokens,
                 source: None,
                 workflow: candidate.clone(),
                 sample: sample.sample.clone(),
@@ -851,7 +855,7 @@ impl Workflows {
         } else {
             let draft = draft.ok_or("workflowMissing")?;
             if args.revision.as_deref().is_some_and(|revision| {
-                revision != draft_revision(Some(draft), generate.profile.as_deref())
+                revision != draft_revision(Some(draft), generate.profile.as_deref(), generate.max_output_tokens)
             }) {
                 return Err("workflowAgentRevisionChanged");
             }
@@ -936,8 +940,11 @@ fn case_address(request: &Generate) -> CaseAddress {
     }
 }
 
-pub(super) fn draft_revision(workflow: Option<&Workflow>, profile: Option<&str>) -> String {
-    let bytes = serde_json::to_vec(&(workflow, profile)).expect("serializable workflow revision");
+pub(super) fn draft_revision(
+    workflow: Option<&Workflow>, profile: Option<&str>, max_output_tokens: OutputTokenLimit,
+) -> String {
+    let bytes = serde_json::to_vec(&(workflow, profile, max_output_tokens))
+        .expect("serializable workflow revision");
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
@@ -1103,17 +1110,19 @@ mod tests {
     }
 
     #[test]
-    fn preserves_the_revision_until_the_draft_or_profile_changes() {
+    fn revision_tracks_the_draft_profile_and_execution_limit() {
         let draft = workflow::default_polish(&Value::Null);
-        let revision = draft_revision(Some(&draft), None);
-        assert_eq!(draft_revision(Some(&draft.clone()), None), revision);
+        let limit = OutputTokenLimit::default();
+        let revision = draft_revision(Some(&draft), None, limit);
+        assert_eq!(draft_revision(Some(&draft.clone()), None, limit), revision);
+        assert_ne!(draft_revision(Some(&draft), None, OutputTokenLimit::try_from(4096).unwrap()), revision);
         assert_ne!(
-            draft_revision(Some(&draft), Some("another-profile")),
+            draft_revision(Some(&draft), Some("another-profile"), limit),
             revision
         );
         let mut revised = draft;
         revised.name = "Meeting notes".into();
-        assert_ne!(draft_revision(Some(&revised), None), revision);
+        assert_ne!(draft_revision(Some(&revised), None, limit), revision);
     }
 
     #[test]

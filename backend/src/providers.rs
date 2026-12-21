@@ -747,6 +747,26 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn workflow_output_limits_are_validated_and_do_not_mutate_agent_settings() {
+        let mut config = json!({"provider":"openrouter","model":"test"});
+        let payload = |settings: &Settings| request(settings, probe_request()).1;
+        assert_eq!(payload(&Settings::parse(&config).unwrap())["max_tokens"], 32_768);
+        config["max_output_tokens"] = json!(4096);
+        let agent = Settings::parse(&config).unwrap();
+        for value in [256, 8192, 65_536] {
+            let limit = serde_json::from_value(json!(value)).unwrap();
+            let execution = agent.clone().with_output_limit(limit);
+            assert_eq!(payload(&execution)["max_tokens"], value);
+            assert_eq!(payload(&agent)["max_tokens"], 4096);
+        }
+        for invalid in [json!(255), json!(65537), json!(-1), json!(3.5), json!("1000"), Value::Null] {
+            assert!(serde_json::from_value::<crate::OutputTokenLimit>(invalid.clone()).is_err());
+            config["max_output_tokens"] = invalid;
+            assert!(Settings::parse(&config).is_none());
+        }
+    }
+
     async fn probe(
         client: &Client,
         settings: &Settings,

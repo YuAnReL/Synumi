@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -102,6 +103,25 @@ pub fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 32768 && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "u64")]
+pub struct OutputTokenLimit(u64);
+
+impl Default for OutputTokenLimit {
+    fn default() -> Self {
+        Self(32_768)
+    }
+}
+
+impl TryFrom<u64> for OutputTokenLimit {
+    type Error = &'static str;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        (256..=65_536).contains(&value).then_some(Self(value))
+            .ok_or("Invalid output token limit")
+    }
+}
+
 #[derive(Clone)]
 pub struct Settings {
     pub provider: String,
@@ -126,6 +146,11 @@ fn integer(settings: &Value, field: &str, default: u64, min: u64, max: u64) -> O
 }
 
 impl Settings {
+    pub fn with_output_limit(mut self, limit: OutputTokenLimit) -> Self {
+        self.max_tokens = limit.0;
+        self
+    }
+
     pub fn parse(settings: &Value) -> Option<Self> {
         let provider = settings["provider"].as_str()?;
         let account = provider == "openai_chatgpt";
@@ -162,7 +187,7 @@ impl Settings {
             credential_id: String::new(),
             effort,
             timeout,
-            max_tokens: 16384,
+            max_tokens: OutputTokenLimit::default().0,
             context_window,
             format: "prompt".into(),
             key_env: String::new(),
@@ -205,7 +230,9 @@ impl Settings {
         }
         result.base_url = endpoint(settings)?.into();
         result.credential_id = optional_string(settings, "credential_id", "")?.into();
-        result.max_tokens = integer(settings, "max_output_tokens", 16384, 256, 65536)?;
+        if let Some(value) = settings.get("max_output_tokens") {
+            result = result.with_output_limit(OutputTokenLimit::try_from(value.as_u64()?).ok()?);
+        }
         result.format = format.into();
         result.key_env = key_env.into();
         Some(result)

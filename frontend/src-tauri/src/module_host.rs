@@ -192,6 +192,7 @@ impl ModuleHost {
         workspace: &Path,
         trace_directory: &Path,
         profile: Option<&str>,
+        max_output_tokens: synumi_refinement::OutputTokenLimit,
         real_actions: bool,
     ) -> Run {
         let trace = workflow::RunTrace::start(workspace, trace_directory, workflow, &input).ok();
@@ -210,7 +211,7 @@ impl ModuleHost {
             match self.workflow_profile(profile) {
                 Ok((settings, capabilities)) => {
                     let secret = self.secret(&settings).await.ok().flatten();
-                    Some((settings, capabilities, secret))
+                    Some((settings.with_output_limit(max_output_tokens), capabilities, secret))
                 }
                 Err(_) => None,
             }

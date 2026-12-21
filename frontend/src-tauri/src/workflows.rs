@@ -14,6 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
+use synumi_refinement::OutputTokenLimit;
 use synumi_refinement::modules::workflow::{
     self, AuthorRequest, Input, LaunchCondition, Output, Report, Run, Sample, Workflow,
 };
@@ -39,6 +40,7 @@ pub(crate) struct SavedWorkflow {
     pub revision: String,
     pub source: Option<String>,
     pub profile: Option<String>,
+    pub max_output_tokens: OutputTokenLimit,
     pub workflow: Workflow,
     pub shortcut: String,
     pub input_bindings: acquisition::Bindings,
@@ -83,12 +85,14 @@ impl SavedWorkflow {
     fn value(&self) -> Value {
         let (draft, input_migration) = self.editor_workflow();
         json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":draft,
+            "max_output_tokens":self.max_output_tokens,
             "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,"launch_condition":self.launch_condition,
             "registered":self.registered.is_some(),"builtin":self.is_builtin(),"input_migration":input_migration})
     }
 
     fn stored(&self) -> Value {
         let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile,
+            "max_output_tokens":self.max_output_tokens,
             "launch_condition":self.launch_condition});
         if self.is_builtin() && !self.shortcut.is_empty() {
             value["shortcut_user_set"] = json!(true);
@@ -115,6 +119,8 @@ struct Stored {
     shortcut_user_set: bool,
     revision: Option<String>,
     profile: Option<String>,
+    #[serde(default)]
+    max_output_tokens: OutputTokenLimit,
     source: Option<String>,
     workflow: Option<Workflow>,
     #[serde(default)]
@@ -132,6 +138,8 @@ struct Freeze {
     shortcut: String,
     source: Option<String>,
     profile: Option<String>,
+    #[serde(default)]
+    max_output_tokens: OutputTokenLimit,
     workflow: Workflow,
     launch_condition: Option<LaunchCondition>,
     #[serde(default)]
@@ -144,6 +152,8 @@ struct DebugRun {
     session: String,
     workflow_id: Option<String>,
     profile: Option<String>,
+    #[serde(default)]
+    max_output_tokens: OutputTokenLimit,
     source: Option<String>,
     #[serde(default)]
     choose_file: bool,
@@ -171,6 +181,8 @@ struct Generate {
     request_id: String,
     id: Option<String>,
     profile: Option<String>,
+    #[serde(default)]
+    max_output_tokens: OutputTokenLimit,
     history: Option<String>,
     sample: Option<Sample>,
     #[serde(default)]
@@ -244,6 +256,7 @@ impl Workflows {
                 workflow,
                 revision,
                 profile: record.profile,
+                max_output_tokens: record.max_output_tokens,
                 source: record.source,
                 input_bindings: record.input_bindings,
                 launch_condition,
@@ -598,6 +611,7 @@ impl Workflows {
                     &workspace,
                     &trace,
                     run.profile.as_deref(),
+                    run.max_output_tokens,
                     run.real_actions,
                 )
                 .await
@@ -632,7 +646,8 @@ impl Workflows {
         }
         let output = result.data.and_then(|data|data.text);
         let mut record = json!({"id":id,"started":now(),"report":result.report,"replay_of":run.replay_of,
-            "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref()),
+            "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref(), run.max_output_tokens),
+            "max_output_tokens":run.max_output_tokens,
             "trace_available":trace.join("input.json").is_file(),
             "result":output,"artifacts":artifacts(&workspace)});
         if no_data_diagnostic.is_some() || sample_diagnostic.is_some() {
@@ -771,7 +786,8 @@ impl Workflows {
         }
         let old = next.get(index).and_then(|item| item.registered);
         let previous = next.get(index).filter(|item| {
-            item.launch_condition != launch_condition && item.shortcut == shortcut
+            (item.launch_condition != launch_condition || item.max_output_tokens != freeze.max_output_tokens)
+                && item.shortcut == shortcut
                 && item.source == source && item.profile == freeze.profile && item.input_bindings == input_bindings
                 && json!(item.workflow) == json!(freeze.workflow)
         });
@@ -807,6 +823,7 @@ impl Workflows {
             input_bindings,
             source,
             profile: freeze.profile,
+            max_output_tokens: freeze.max_output_tokens,
             launch_condition,
             registered: binding,
         });
@@ -899,6 +916,7 @@ fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &
         shortcut,
         source: None,
         profile: None,
+        max_output_tokens: OutputTokenLimit::default(),
         launch_condition: LaunchCondition::MatchInput,
         registered: None,
     })
@@ -1037,6 +1055,30 @@ mod shortcut_tests {
     const FORMER_DEFAULTS: &[&str] = &["Ctrl+Alt+R", "Ctrl+Alt+Shift+R"];
     #[cfg(target_os = "macos")]
     const FORMER_DEFAULTS: &[&str] = &["Super+Alt+R"];
+
+    #[test]
+    fn output_limit_is_local_to_each_workflow_and_defaults_for_legacy_records() {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let root = directory.join("modules");
+        fs::create_dir_all(&root).unwrap();
+        let builtin = default_workflow(String::new(), Value::Null).unwrap();
+        let mut legacy = builtin.stored();
+        legacy.as_object_mut().unwrap().remove("max_output_tokens");
+        let mut custom = builtin.clone();
+        custom.id = Uuid::new_v4().to_string();
+        custom.max_output_tokens = OutputTokenLimit::try_from(4096).unwrap();
+        fs::write(root.join("workflows.json"), json!([legacy, custom.stored()]).to_string()).unwrap();
+
+        let store = Workflows::load(&directory, String::new(), Value::Null).unwrap();
+        let first = store.saved(&builtin.id).unwrap();
+        let second = store.saved(&custom.id).unwrap();
+        assert_eq!(first.value()["max_output_tokens"], 32_768);
+        assert_eq!(second.value()["max_output_tokens"], 4096);
+        assert_eq!(second.stored()["max_output_tokens"], 4096);
+        assert_eq!(first.value()["workflow"], second.value()["workflow"]);
+        assert!(second.value()["workflow"].get("max_output_tokens").is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn builtin_is_seeded_without_a_shortcut_for_fresh_and_legacy_default_profiles() {
