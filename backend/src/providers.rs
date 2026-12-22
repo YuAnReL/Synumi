@@ -176,7 +176,7 @@ impl Client {
         media: &[MediaPart],
         usage: &mut RequestUsage,
     ) -> Result<Response, Error> {
-        let (endpoint, payload) = request_with_media(settings, prompt, media);
+        let (endpoint, payload) = request_with_media(settings, prompt, media)?;
         let mut request = self
             .0
             .post(endpoint)
@@ -254,7 +254,7 @@ async fn read_provider_response(
 }
 
 pub(crate) fn structured_request_bytes(settings: &Settings, prompt: StructuredRequest<'_>) -> usize {
-    let (_, payload) = request_with_media(settings, prompt, &[]);
+    let (_, payload) = request(settings, prompt);
     payload.to_string().len()
 }
 
@@ -269,16 +269,24 @@ fn context_limit_error(error: &Value) -> bool {
         || message.starts_with("prompt is too long")
 }
 
-#[cfg(test)]
 fn request(settings: &Settings, prompt: StructuredRequest<'_>) -> (String, Value) {
-    request_with_media(settings, prompt, &[])
+    request_with_media(settings, prompt, &[]).expect("text-only request has no media to reject")
+}
+
+// Choose the envelope and its content blocks together. A model behind a
+// gateway speaks the gateway's protocol, regardless of its model ID.
+#[derive(Clone, Copy)]
+enum RequestProtocol {
+    Responses,
+    Messages,
+    ChatCompletions,
 }
 
 fn request_with_media(
     settings: &Settings,
     prompt: StructuredRequest<'_>,
     media: &[MediaPart],
-) -> (String, Value) {
+) -> Result<(String, Value), Error> {
     let model = &settings.model;
     let maximum = settings.max_tokens;
     let StructuredRequest {
@@ -286,9 +294,14 @@ fn request_with_media(
         input,
         schema,
     } = prompt;
-    let user = json!({"role":"user", "content": model_content(&settings.provider, input, media)});
-    let (path, mut payload) = match settings.provider.as_str() {
-        "openai_chatgpt" | "openai_api" => {
+    let protocol = match settings.provider.as_str() {
+        "openai_chatgpt" | "openai_api" => RequestProtocol::Responses,
+        "anthropic" => RequestProtocol::Messages,
+        _ => RequestProtocol::ChatCompletions,
+    };
+    let user = json!({"role":"user", "content": model_content(protocol, input, media)?});
+    let (path, mut payload) = match protocol {
+        RequestProtocol::Responses => {
             let account = settings.provider == "openai_chatgpt";
             let mut format = schema;
             format["type"] = json!("json_schema");
@@ -297,7 +310,7 @@ fn request_with_media(
             if account {
                 payload["reasoning"] =
                     json!({"effort":settings.effort.as_deref().unwrap_or("none")});
-                return ("https://api.openai.com/v1/responses".into(), payload);
+                return Ok(("https://api.openai.com/v1/responses".into(), payload));
             }
             payload["max_output_tokens"] = json!(maximum);
             if let Some(effort) = &settings.effort {
@@ -305,11 +318,11 @@ fn request_with_media(
             }
             ("/responses", payload)
         }
-        "anthropic" => (
+        RequestProtocol::Messages => (
             "/messages",
             json!({"model":model,"system":instructions,"messages":[user],"max_tokens":maximum}),
         ),
-        _ => {
+        RequestProtocol::ChatCompletions => {
             let mut payload = json!({"model":model,"messages":[{"role":"system","content":instructions},user],
                 "max_tokens":maximum});
             match settings.format.as_str() {
@@ -334,34 +347,42 @@ fn request_with_media(
         }
     };
     payload["stream"] = json!(true);
-    (format!("{}{path}", settings.base_url), payload)
+    Ok((format!("{}{path}", settings.base_url), payload))
 }
 
-fn model_content(provider: &str, text: String, media: &[MediaPart]) -> Value {
+fn model_content(
+    protocol: RequestProtocol,
+    text: String,
+    media: &[MediaPart],
+) -> Result<Value, Error> {
     if media.is_empty() {
-        return json!(text);
+        return Ok(json!(text));
     }
-    let responses = matches!(provider, "openai_api" | "openai_chatgpt");
+    let responses = matches!(protocol, RequestProtocol::Responses);
     let mut parts =
         vec![json!({"type": if responses { "input_text" } else { "text" }, "text": text})];
     for part in media {
         let url = || format!("data:{};base64,{}", part.mime, part.encoded);
-        let value = match provider {
-            "openai_api" | "openai_chatgpt" => json!({"type":"input_image", "image_url":url()}),
-            "anthropic" => json!({"type":"image","source":{
-                "type":"base64", "media_type":part.mime, "data":part.encoded
+        let (kind, format) = part.mime.split_once('/').ok_or(Error::BadRequest)?;
+        let value = match (protocol, kind) {
+            (RequestProtocol::Responses, "image") => json!({"type":"input_image","image_url":url()}),
+            (RequestProtocol::Messages, "image") => json!({"type":"image","source":{
+                "type":"base64","media_type":part.mime,"data":part.encoded
             }}),
-            _ if part.mime.starts_with("audio/") => json!({"type":"input_audio","input_audio":{
-                "data":part.encoded, "format":part.mime.trim_start_matches("audio/"),
-            }}),
-            _ if part.mime.starts_with("video/") => {
+            (RequestProtocol::ChatCompletions, "image") => {
+                json!({"type":"image_url","image_url":{"url":url()}})
+            }
+            (RequestProtocol::ChatCompletions, "audio") => {
+                json!({"type":"input_audio","input_audio":{"data":part.encoded,"format":format}})
+            }
+            (RequestProtocol::ChatCompletions, "video") => {
                 json!({"type":"video_url","video_url":{"url":url()}})
             }
-            _ => json!({"type":"image_url","image_url":{"url":url()}}),
+            _ => return Err(Error::BadRequest),
         };
         parts.push(value);
     }
-    Value::Array(parts)
+    Ok(Value::Array(parts))
 }
 
 fn request_error(error: reqwest::Error) -> Error {
@@ -940,6 +961,56 @@ pub(crate) mod tests {
                 json!({"text":{"type":"string"}}),
                 &["text"],
             ),
+        }
+    }
+
+    #[test]
+    fn image_block_matches_the_endpoint_even_for_the_same_model() {
+        let part = MediaPart { mime: "image/jpeg", encoded: "/9j/".into() };
+        let url = "data:image/jpeg;base64,/9j/";
+        for (provider, suffix, pointer, image) in [
+            ("openai_api", "/responses", "/input/0/content",
+                json!({"type":"input_image","image_url":url})),
+            ("openai_chatgpt", "/responses", "/input/0/content",
+                json!({"type":"input_image","image_url":url})),
+            ("anthropic", "/messages", "/messages/0/content",
+                json!({"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/"}})),
+            ("openrouter", "/chat/completions", "/messages/1/content",
+                json!({"type":"image_url","image_url":{"url":url}})),
+            ("openai_compatible", "/chat/completions", "/messages/1/content",
+                json!({"type":"image_url","image_url":{"url":url}})),
+        ] {
+            let mut settings = compatible_settings("http://127.0.0.1:8000", 3);
+            settings.provider = provider.into();
+            settings.model = "same-model".into();
+            let prompt = probe_request();
+            let text = if suffix == "/responses" { "input_text" } else { "text" };
+            let expected = json!([{"type":text,"text":prompt.input}, image]);
+            let (endpoint, payload) =
+                request_with_media(&settings, prompt, std::slice::from_ref(&part)).unwrap();
+            assert!(endpoint.ends_with(suffix), "{provider}");
+            assert_eq!(payload.pointer(pointer), Some(&expected), "{provider}");
+            let (_, plain) = request(&settings, probe_request());
+            assert_eq!(plain.pointer(pointer), Some(&json!(probe_request().input)));
+        }
+    }
+
+    #[test]
+    fn unsupported_media_cannot_fall_back_to_an_image_block() {
+        let mut settings = compatible_settings("http://127.0.0.1:8000", 3);
+        for provider in ["openai_api", "openai_chatgpt", "anthropic", "openrouter", "openai_compatible"] {
+            settings.provider = provider.into();
+            for mime in ["application/octet-stream", "audio/wav", "video/mp4"] {
+                let part = MediaPart { mime, encoded: "AA==".into() };
+                let result = request_with_media(&settings, probe_request(), &[part]);
+                if matches!(provider, "openrouter" | "openai_compatible") && !mime.starts_with("application/") {
+                    let (_, payload) = result.unwrap();
+                    let kind = if mime == "audio/wav" { "input_audio" } else { "video_url" };
+                    assert_eq!(payload["messages"][1]["content"][1]["type"], kind);
+                } else {
+                    assert_eq!(result, Err(Error::BadRequest));
+                }
+            }
         }
     }
 

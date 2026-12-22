@@ -7,6 +7,8 @@ use std::{fs, path::PathBuf};
 mod file_tests;
 #[path = "document_model_tests.rs"]
 mod document_model_tests;
+#[path = "image_model_tests.rs"]
+mod image_model_tests;
 
 struct Workspace(PathBuf);
 impl Workspace {
