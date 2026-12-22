@@ -101,6 +101,9 @@ impl ValidationIssue {
                 "Wire text from the final text producer to Output. A route alone carries no data."),
             NodeKind::Branch { .. } => ("branch",
                 "A branch testing a file requires v7 and an incoming file wire."),
+            NodeKind::Llm { modalities, .. }
+                if field == Field::Text && modalities.contains(&Modality::Image) => ("llm",
+                "The LLM declares text input but has no text wire. Instructions and text output do not require text input. For an image-only task, remove text from the LLM modalities and keep the vision wire. If the task needs text, wire it from a node that supplies text."),
             _ => ("llm",
                 "Add an incoming wire for the indicated LLM field. A route alone carries no data."),
         };
@@ -288,6 +291,35 @@ mod tests {
         assert_eq!(out["field"], "text");
         assert!(!out.to_string().contains("PRIVATE"));
         assert!(!out.to_string().contains("src"));
+    }
+
+    #[test]
+    fn missing_text_on_image_model_allows_both_input_contracts() {
+        let mut graph = image_form();
+        graph["nodes"][1]["modalities"] = json!(["text", "image"]);
+        let parse = |value: &Value| serde_json::from_value::<Workflow>(value.clone()).unwrap();
+        let issue = parse(&graph).validate_candidate_wires().unwrap_err();
+        assert_eq!(issue.field, Some(Field::Text));
+        assert!(issue.hint.contains("image-only"));
+
+        let image_only = parse(&image_form());
+        image_only.validate().unwrap();
+        image_only.validate_candidate_wires().unwrap();
+
+        graph["nodes"][0]["modalities"] = json!(["image", "text"]);
+        graph["nodes"][0]["fields"].as_array_mut().unwrap().push(json!({
+            "modality":"text","methods":["typing"],"required":true,"label":"Question"
+        }));
+        graph["wires"].as_array_mut().unwrap().push(json!({"from":"src","to":"read","field":"text"}));
+        let mixed = parse(&graph);
+        mixed.validate().unwrap();
+        mixed.validate_candidate_wires().unwrap();
+
+        graph["nodes"][1]["modalities"] = json!(["text"]);
+        graph["wires"].as_array_mut().unwrap().pop();
+        let issue = parse(&graph).validate_candidate_wires().unwrap_err();
+        assert_eq!(issue.field, Some(Field::Text));
+        assert!(!issue.hint.contains("image-only"));
     }
 
     #[test]
