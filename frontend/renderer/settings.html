@@ -157,7 +157,13 @@
                   <button id="account-model-refresh" type="button" class="secondary" disabled data-i18n="refreshModels">Refresh models</button>
                 </div>
               </div>
+              <label id="model-text-label" for="model-name" data-i18n="routerTextModel" hidden>Text model ID</label>
               <input id="model-name" dir="ltr" maxlength="256" required hidden spellcheck="false" aria-labelledby="model-title" placeholder="Model ID from your provider" data-i18n-placeholder="modelId">
+              <div id="model-image-field" class="settings-field" hidden>
+                <label for="model-image-name" data-i18n="routerImageModel">Image and text model ID</label>
+                <input id="model-image-name" dir="ltr" maxlength="256" required disabled spellcheck="false" aria-describedby="model-image-help">
+                <p id="model-image-help" class="muted" data-i18n="routerModelHelp">The Agent and text steps use the text model. Steps that take an image use the image model, with or without text. The connection test checks only the text model.</p>
+              </div>
             </div>
           </section>
           <details id="model-advanced" class="settings-group settings-disclosure">
@@ -325,12 +331,13 @@
                 <details>
                   <summary data-i18n="workflowProvider">Workflow model configuration</summary>
                   <label class="workflow-field"><select id="workflow-profile" aria-label="Workflow model configuration"></select></label>
+                  <p id="workflow-profile-models" class="muted" hidden></p>
                   <label class="workflow-field"><span data-i18n="workflowOutputTokens">Max output tokens per model call</span><input id="workflow-max-tokens" type="number" min="256" max="65536" value="32768" required aria-describedby="workflow-max-tokens-help workflow-max-tokens-error"></label>
                   <p class="muted" id="workflow-max-tokens-help" data-i18n="workflowOutputTokensHelp">Applies to API calls in this workflow during previews and saved runs. Save with the workflow.</p>
                   <p id="workflow-max-tokens-error" role="alert" data-i18n="workflowOutputTokensError" hidden>Enter a whole number from 256 to 65,536.</p>
                   <label class="workflow-field"><span data-i18n="workflowProfileName">Name for a copy of the current global configuration</span><input id="workflow-profile-name" maxlength="120"></label>
                   <div class="workflow-modalities">
-                    <label><input id="workflow-profile-image" type="checkbox"> <span data-i18n="workflowImage">Image</span></label>
+                    <label id="workflow-profile-image-label"><input id="workflow-profile-image" type="checkbox"> <span data-i18n="workflowImage">Image</span></label>
                     <label><input id="workflow-profile-audio" type="checkbox"> <span data-i18n="workflowAudio">Audio</span></label>
                     <label><input id="workflow-profile-video" type="checkbox"> <span data-i18n="workflowVideo">Video</span></label>
                   </div>

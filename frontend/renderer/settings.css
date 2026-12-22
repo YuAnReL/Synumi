@@ -288,6 +288,8 @@ input::placeholder { color: var(--muted-text); }
 .settings-disclosure .settings-row { border-top: 1px solid var(--row-border); }
 .settings-row label, label.settings-row, .settings-field label { font-weight: 600; overflow-wrap: anywhere; }
 .settings-field > label { display: block; margin-bottom: 6px; }
+#model-image-field { padding: 12px 0 0; }
+#workflow-profile-models { overflow-wrap: anywhere; }
 .settings-field .muted { margin-top: 6px; }
 .theme-row { grid-template-columns: minmax(0, 1fr) auto; }
 .theme-label { font-weight: 600; }

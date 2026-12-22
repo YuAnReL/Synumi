@@ -237,13 +237,13 @@ pub fn capabilities(settings: &Settings, verified: &[Modality]) -> Vec<Modality>
                     | "gpt-5-nano"
             ) || model.starts_with("gpt-4o-20")
                 || model.starts_with("gpt-4.1-20")
+                || model.starts_with("gpt-5.")
+                || (model.starts_with("gpt-6-") || model.starts_with("gpt-6."))
+                    && ["-luna", "-sol", "-astra", "-terra"].iter().any(|family| model.contains(family))
         }
-        "anthropic" => {
-            model.starts_with("claude-3")
-                || model.starts_with("claude-sonnet-4")
-                || model.starts_with("claude-opus-4")
-                || model.starts_with("claude-haiku-4")
-        }
+        "anthropic" => ["claude-3", "claude-sonnet-", "claude-opus-", "claude-haiku-"]
+            .iter().any(|prefix| model.starts_with(prefix)),
+        "openrouter" => settings.openrouter_image_model.is_some(),
         _ => false,
     };
     let mut supported = vec![Modality::Text];

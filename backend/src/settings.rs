@@ -14,6 +14,7 @@ const MAX_BYTES: u64 = 65_536;
 const FIELDS: &[&str] = &[
     "provider",
     "model",
+    "openrouter_image_model",
     "model_reasoning_effort",
     "timeout_seconds",
     "base_url",
@@ -126,6 +127,7 @@ impl TryFrom<u64> for OutputTokenLimit {
 pub struct Settings {
     pub provider: String,
     pub model: String,
+    pub openrouter_image_model: Option<String>,
     pub base_url: String,
     pub credential_id: String,
     pub(crate) effort: Option<String>,
@@ -162,6 +164,14 @@ impl Settings {
         if model.trim().is_empty() {
             return None;
         }
+        let valid_id = |id: &str| !id.is_empty() && id.chars().count() <= 256
+            && !id.chars().any(|c| c.is_whitespace() || c.is_control());
+        let openrouter_image_model = match settings.get("openrouter_image_model") {
+            None => None, // Existing single-model profiles keep their original capabilities.
+            Some(value) if provider == "openrouter" && valid_id(model) =>
+                Some(value.as_str().filter(|id| valid_id(id))?.to_owned()),
+            Some(_) => return None,
+        };
         let effort = match settings.get("model_reasoning_effort") {
             Some(value) => {
                 let effort = value.as_str()?;
@@ -183,6 +193,7 @@ impl Settings {
         let mut result = Self {
             provider: provider.into(),
             model: model.into(),
+            openrouter_image_model,
             base_url: String::new(),
             credential_id: String::new(),
             effort,

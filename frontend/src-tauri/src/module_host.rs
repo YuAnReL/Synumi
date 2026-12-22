@@ -173,7 +173,7 @@ impl ModuleHost {
         diagnostics: &mut workflow::AuthorDiagnostics,
     ) -> Result<AuthorAction, AuthorError<&'static str>> {
         let (settings, secret) = self.provider().await.map_err(AuthorError::Provider)?;
-        let capabilities = self.workflow_capabilities(profile).unwrap_or_default();
+        let capabilities = self.workflow_capabilities(profile).map_err(AuthorError::Provider)?;
         let reply = workflow::author_with_diagnostics(
             &self.client,
             &settings,
@@ -293,7 +293,14 @@ impl ModuleHost {
         serde_json::from_slice(&bytes).map_err(|_| "workflowModelRequired")
     }
 
-    pub fn workflow_profiles(&self) -> Result<Value, &'static str> {
+    pub fn workflow_profiles(&self, pin_default: bool, selected: Option<&str>) -> Result<Value, &'static str> {
+        let pinned = if pin_default {
+            self.model_settings.workflow_defaults().ok()
+                .map(|settings| pin_workflow_profile(&self.profile_directory, settings))
+                .transpose()?
+        } else {
+            None
+        };
         let mut profiles = Vec::new();
         if let Ok(files) = fs::read_dir(&self.profile_directory) {
             for entry in files.flatten() {
@@ -307,16 +314,24 @@ impl ModuleHost {
                 let Ok(profile) = self.read_profile(id) else {
                     continue;
                 };
-                let Ok((settings, capabilities)) = self.workflow_profile(Some(id)) else {
+                if profile.pinned && Some(id) != selected && Some(id) != pinned.as_deref() {
+                    continue;
+                }
+                let Some(settings) = ProviderSettings::parse(&profile.settings) else {
                     continue;
                 };
-                profiles.push(json!({"id":id,"name":profile.name,"model":settings.model,"capabilities":capabilities}));
+                let capabilities = workflow::capabilities(&settings, &profile.verified);
+                profiles.push(json!({"id":id,"name":profile.name,"model":settings.model,
+                    "image_model":settings.openrouter_image_model,"pinned":profile.pinned,
+                    "capabilities":capabilities}));
             }
         }
         profiles.sort_by(|first, second| first["name"].as_str().cmp(&second["name"].as_str()));
-        Ok(
-            json!({"default":self.workflow_capabilities(None).unwrap_or_default(),"profiles":profiles}),
-        )
+        let current = self.workflow_profile(None).ok();
+        Ok(json!({"default":current.as_ref().map(|(_, caps)| caps.clone()).unwrap_or_default(),
+            "default_model":current.as_ref().map(|(s, _)| &s.model),
+            "default_image_model":current.as_ref().and_then(|(s, _)| s.openrouter_image_model.as_ref()),
+            "pinned":pinned,"profiles":profiles}))
     }
 
     pub fn save_workflow_profile(&self, value: Value) -> Result<Value, &'static str> {
@@ -331,14 +346,12 @@ impl ModuleHost {
         if verified.iter().any(|mode| matches!(mode, Modality::File | Modality::Document)) {
             return Err("workflowInvalidRequest");
         }
-        let settings = self
-            .model_settings
-            .read()
-            .map_err(|_| "workflowModelRequired")?;
+        let settings = self.model_settings.workflow_defaults().map_err(|_| "workflowModelRequired")?;
         let profile = WorkflowProfile {
             name: name.into(),
-            settings: settings["settings"].clone(),
+            settings,
             verified,
+            pinned: false,
         };
         let bytes = serde_json::to_vec(&profile).map_err(|_| "workflowSaveFailed")?;
         fs::create_dir_all(&self.profile_directory).map_err(|_| "workflowSaveFailed")?;
@@ -354,4 +367,71 @@ struct WorkflowProfile {
     name: String,
     settings: Value,
     verified: Vec<Modality>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+// Reuse an immutable local profile for an identical configuration. The profile
+// ID participates in draft revisions and never enters exported workflow graphs.
+fn pin_workflow_profile(directory: &Path, settings: Value) -> Result<String, &'static str> {
+    use sha2::{Digest, Sha256};
+    let profile = WorkflowProfile { name: String::new(), settings, verified: Vec::new(), pinned: true };
+    let bytes = serde_json::to_vec(&profile).map_err(|_| "workflowSaveFailed")?;
+    let hash = Sha256::digest(&bytes);
+    let mut key = [0; 16];
+    key.copy_from_slice(&hash[..16]);
+    let id = uuid::Builder::from_custom_bytes(key).into_uuid().to_string();
+    let path = directory.join(format!("{id}.json"));
+    if path.exists() {
+        if workflow::read_bounded(&path, 64 * 1024).ok().as_deref() != Some(bytes.as_slice()) {
+            return Err("workflowSaveFailed");
+        }
+    } else {
+        fs::create_dir_all(directory).map_err(|_| "workflowSaveFailed")?;
+        crate::settings::replace(&path, &bytes).map_err(|_| "workflowSaveFailed")?;
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use crate::model_settings::DEFAULT_OPENROUTER_MODEL;
+
+    #[test]
+    fn new_router_profiles_pin_both_ids_across_provider_edits() {
+        let root = env::temp_dir().join(format!("synumi-routing-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("provider.json");
+        let profiles = root.join("profiles");
+        let old = json!({"provider":"openrouter","model":"user/text","private":"excluded"});
+        fs::write(&file, old.to_string()).unwrap();
+        let store = ModelSettings::new(root.clone(), root.clone(), file.clone());
+        let view = store.read().unwrap();
+        assert_eq!(view["default_openrouter_model"], "openai/gpt-6-luna");
+        let first = store.workflow_defaults().unwrap();
+        assert_eq!(first["model"], "user/text");
+        assert_eq!(first["openrouter_image_model"], DEFAULT_OPENROUTER_MODEL);
+        assert!(first.get("private").is_none());
+        assert_eq!(fs::read_to_string(&file).unwrap(), old.to_string());
+        let id = pin_workflow_profile(&profiles, first.clone()).unwrap();
+        assert_eq!(pin_workflow_profile(&profiles, first.clone()).unwrap(), id);
+        let mut next = first.clone();
+        next["openrouter_image_model"] = json!("user/new-vision");
+        let updated = store.save(json!({"settings":next,"revision":view["revision"]})).unwrap();
+        assert_eq!(updated["settings"]["openrouter_image_model"], "user/new-vision");
+        let new_id = pin_workflow_profile(&profiles, store.workflow_defaults().unwrap()).unwrap();
+        assert_ne!(id, new_id);
+        let saved: WorkflowProfile = serde_json::from_slice(
+            &fs::read(profiles.join(format!("{id}.json"))).unwrap()
+        ).unwrap();
+        assert!(saved.pinned);
+        assert_eq!(saved.settings, first);
+        let legacy: WorkflowProfile = serde_json::from_value(json!({
+            "name":"legacy", "settings":old, "verified":["image"]
+        })).unwrap();
+        assert!(!legacy.pinned);
+        assert_eq!(legacy.verified, [Modality::Image]);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

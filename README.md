@@ -52,7 +52,9 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 For API providers, **Model provider → Advanced options** sets the maximum output per workflow Agent reply. **Workflow model configuration** in each workflow sets a separate maximum per model call. Both default to 32,768 tokens. Previews use the edited workflow limit immediately. Save the workflow to apply it to normal runs. The workflow limit stays local. A model or a smaller context window can reduce the effective limit.
 
-For image workflows, confirm the model and endpoint accept images. If image support is missing from the default configuration, open **Workflow model configuration**, name a copy, select **Image**, and choose **Save configuration copy**. Use that copy for the workflow. Synumi sends screenshots, pasted images and uploaded pictures in the selected API’s format. A text connection test does not check image support.
+**OpenRouter** has separate text and image model IDs. Both default to `openai/gpt-6-luna`. The workflow Agent and text-only steps use the text model. A step that takes an image uses the image model even without a text question. The connection test checks only the text model. Choose an image-capable endpoint before creating a workflow.
+
+New workflows keep a local copy of the model settings when you open the draft. Changing the provider later leaves that copy intact. Inspect the models in **Workflow model configuration**. OpenAI and Anthropic use one model ID. For an OpenAI-compatible endpoint whose image support is unknown, confirm it supports images before selecting **Image** and saving a configuration copy.
 
 For **OpenRouter** and **OpenAI compatible** services, a connection test checks a short reply. Generating a workflow requires a longer JSON response. If Synumi can’t read it, try **Advanced options → JSON output → JSON object** if your service supports it. Check the output token limit if replies are cut short. Review the generated steps and test with a sample before publishing.
 

@@ -451,7 +451,9 @@ impl Workflows {
                 let item = self.saved(value.as_str().ok_or("workflowMissing")?)?;
                 Ok(json!(self.input_diagnostics.lock().unwrap().get(&item.id)))
             }
-            "workflow_profiles" => module_host?.workflow_profiles(),
+            "workflow_profiles" => module_host?.workflow_profiles(
+                value["pin_default"] == true, value["selected"].as_str(),
+            ),
             "workflow_profile_save" => module_host?.save_workflow_profile(value),
             "workflow_test_case_get" => {
                 let address = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;

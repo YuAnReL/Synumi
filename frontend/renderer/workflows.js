@@ -21,6 +21,8 @@
   let rules = [], ruleInputs = [];
   let agentChanges = new Map();
   let profiles = { default: [], profiles: [] };
+  let selectedProfileId = "";
+  let providerChanged = false;
   let graphModule, graphView, selectedNode, recordedNode;
   let builtin = false;
   let libraryButtons = [];
@@ -296,11 +298,41 @@
       return row;
     }));
   }
-  async function loadProfiles(selected) {
-    profiles = await call("profiles");
+  function selectedProfile() {
+    const id = ui("profile").value;
+    if (id) return profiles.profiles.find((item) => item.id === id) ?? { capabilities: [] };
+    return {
+      model: profiles.default_model, image_model: profiles.default_image_model, capabilities: profiles.default,
+    };
+  }
+  function showProfileModels() {
+    selectedProfileId = ui("profile").value;
+    const profile = selectedProfile();
+    const summary = ui("profile-models");
+    summary.hidden = !profile.image_model;
+    summary.textContent = profile.image_model
+      ? modeName("text") + " · " + profile.model + " / " + say("workflowImageModel") + " · " + profile.image_model
+      : "";
+  }
+  function renderProfiles(choice) {
+    const options = profiles.profiles.map((item) => new Option(
+      (item.pinned ? say("workflowPinnedModel") : item.name) + " · " + item.model, item.id));
+    if (choice && !profiles.profiles.some((item) => item.id === choice)) {
+      options.push(new Option(say("workflowModelRequired"), choice));
+    }
     ui("profile").replaceChildren(new Option(say("providerDefault"), ""),
-      ...profiles.profiles.map((item) => new Option(item.name + " · " + item.model, item.id)));
-    ui("profile").value = selected ?? "";
+      ...options);
+    ui("profile").value = choice;
+    showProfileModels();
+  }
+  async function loadProfiles(selected, pinDefault = false) {
+    profiles = await call("profiles", { selected: selected || null, pin_default: pinDefault });
+    const automaticImage = profiles.default.includes("image") || Boolean(profiles.pinned &&
+      profiles.profiles.find(item => item.id === profiles.pinned)?.image_model);
+    ui("profile-image-label").hidden = automaticImage;
+    if (automaticImage) ui("profile-image").checked = false;
+    renderProfiles(selected || profiles.pinned || "");
+    providerChanged = false;
   }
   function scriptedInput() {
     return draft?.nodes.find((node) => node.type === "input" && node.sources && node.script);
@@ -372,7 +404,7 @@
     ui("tools-body").scrollTop = 0;
     fillInput();
     fillTestCase(id ? await call("test_case_get", caseAddress()) : null);
-    await loadProfiles(saved?.profile);
+    await loadProfiles(saved?.profile, !saved);
     if (scriptedInput()) {
       await loadEntries();
       await loadInputDiagnostic();
@@ -462,7 +494,10 @@
         facts.push([modeName("document"), say("workflowDocumentBatch")]);
       }
       if (!reportView) {
-        const caps = profiles.profiles.find((item) => item.id === ui("profile").value)?.capabilities ?? profiles.default;
+        const profile = selectedProfile();
+        const caps = profile.capabilities;
+        const model = node.modalities.includes("image") ? profile.image_model ?? profile.model : profile.model;
+        if (model) facts.push([say("model"), model]);
         if (caps.length) facts.push([say("workflowModelCapabilities"), modeNames(caps)]);
         if (node.modalities.some(kind => !caps.includes(kind === "document" ? "text" : kind))) warning = say("workflowModelModality");
       }
@@ -1124,9 +1159,18 @@
     renderHistory();
   }
 
+  window.addEventListener("synumi-provider-saved", () => { providerChanged = true; });
   window.addEventListener("synumi-workflows-open", () => void perform(async () => {
     await loadList();
     ready = true;
+    if (session && providerChanged) {
+      const current = ui("profile").value;
+      const fresh = !id && !draft && !turns.length && (!current || current === profiles.pinned);
+      await loadProfiles(fresh ? null : current, fresh);
+      draw();
+    } else if (session) {
+      renderProfiles(ui("profile").value);
+    }
     if (session && scriptedInput()) drawInputBindings();
     if (!ui("entries-panel").hidden) drawEntryList(ui("entry-id").value);
   }));
@@ -1380,7 +1424,17 @@
   });
 
 
-  ui("profile").addEventListener("change", draw);
+  ui("profile").addEventListener("change", () => void perform(async () => {
+    if (!builtin && !ui("profile").value) {
+      try { await loadProfiles(null, true); }
+      catch (error) {
+        ui("profile").value = selectedProfileId;
+        throw error;
+      }
+    }
+    showProfileModels();
+    draw();
+  }));
   ui("max-tokens").addEventListener("input", update);
   ui("profile-save").addEventListener("click", () => void perform(async () => {
     await loadProfiles(await call("profile_save", { name: ui("profile-name").value, verified: checked("profile") }));

@@ -216,6 +216,11 @@ function providerFields() {
   byId("api-connection").hidden = chatgpt;
   byId("account-models").hidden = !chatgpt;
   byId("model-name").hidden = chatgpt;
+  const router = provider === "openrouter";
+  byId("model-text-label").hidden = !router;
+  byId("model-name").setAttribute("aria-labelledby", router ? "model-text-label" : "model-title");
+  byId("model-image-field").hidden = !router;
+  byId("model-image-name").disabled = !router;
   byId("api-model-options").hidden = chatgpt;
   baseUrl.readOnly = ["openai_api", "openrouter"].includes(provider);
   setMessage(baseUrlHelp.id, helpKey);
@@ -232,6 +237,8 @@ function renderModel(value) {
   const current = value.settings;
   providerPicker.value = current.provider;
   byId("model-name").value = current.provider === "openai_chatgpt" ? "" : current.model || "";
+  byId("model-image-name").value = current.provider === "openrouter"
+    ? current.openrouter_image_model || model.default_openrouter_model : "";
   resetAccountModel();
   byId("model-base-url").value = current.base_url || baseUrls[current.provider] || "";
   byId("model-reasoning").value = current.model_reasoning_effort || "";
@@ -248,7 +255,9 @@ providerPicker.addEventListener("change", (event) => {
   if (provider === model?.settings.provider) {
     renderModel(model);
   } else {
-    byId("model-name").value = "";
+    const defaultId = provider === "openrouter" ? model?.default_openrouter_model ?? "" : "";
+    byId("model-name").value = defaultId;
+    byId("model-image-name").value = defaultId;
     resetAccountModel();
     byId("model-base-url").value = baseUrls[provider] || "";
     byId("model-reasoning").value = "";
@@ -482,6 +491,7 @@ function providerPayload() {
   const provider = providerPicker.value;
   const selectedModel = provider === "openai_chatgpt" ? accountModelPicker.value : byId("model-name").value.trim();
   const settings = { provider, model: selectedModel, timeout_seconds: byId("model-timeout").valueAsNumber };
+  if (provider === "openrouter") settings.openrouter_image_model = byId("model-image-name").value.trim();
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;
   if (provider !== "openai_chatgpt") {
     settings.base_url = byId("model-base-url").value.trim();
@@ -506,6 +516,7 @@ function renderConnectionSuccess() {
 
 async function saveProvider() {
   renderModel(await invoke("model_save", providerPayload()));
+  window.dispatchEvent(new Event("synumi-provider-saved"));
   if (model.settings.provider === "openai_chatgpt") {
     setMessage("model-status", "providerSaved");
     return;

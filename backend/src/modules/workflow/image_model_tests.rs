@@ -109,3 +109,128 @@ fn gateway_image_support_requires_confirmation_and_matching_bytes() {
         assert!(matches!(prepare(&verified), Err("workflowInvalidMedia")));
     }
 }
+
+#[tokio::test]
+async fn openrouter_binds_the_image_reader_and_text_summary_to_different_models() {
+    use crate::providers::tests::accept_mock_peer;
+    let workspace = Workspace::new();
+    for question in [false, true] {
+        let mut graph = json!(image_workflow());
+        if question {
+            graph["nodes"][0]["modalities"] = json!(["image", "text"]);
+            graph["nodes"][0]["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "modality":"text","methods":["typing"],"required":true,"label":"Question"
+                }));
+            graph["nodes"][2]["modalities"] = json!(["text", "image"]);
+            graph["wires"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"from":"src","to":"see","field":"text"}));
+        }
+        graph["nodes"].as_array_mut().unwrap().insert(3,json!({
+            "id":"summarize","name":"Summary","type":"llm","instructions":"Summarize","modalities":["text"]
+        }));
+        graph["routes"][2]["to"] = json!("summarize");
+        graph["routes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"summarize","to":"end"}));
+        graph["wires"][2]["to"] = json!("summarize");
+        graph["wires"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"summarize","to":"end","field":"text"}));
+        let workflow: Workflow = serde_json::from_value(graph).unwrap();
+        workflow.validate().unwrap();
+        let InputRead::Found(mut input) =
+            acquire_bytes(&workspace.0, STANDARD.decode(PNG).unwrap(), Modality::Image).unwrap()
+        else {
+            panic!()
+        };
+        input.text = question.then(|| "What?".into());
+        let (base, worker) = mock_server(move |listener, first| {
+            for (i, mut socket) in std::iter::once(first)
+                .chain(std::iter::once_with(|| accept_mock_peer(&listener)))
+                .enumerate()
+            {
+                let (_, bytes) = read_request(&mut socket);
+                let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(body["max_tokens"], 8192);
+                let content = &body["messages"][1]["content"];
+                if i == 0 {
+                    assert_eq!(body["model"], "vendor/vision");
+                    assert_eq!(content[1]["type"], "image_url");
+                    assert_eq!(
+                        content[0]["text"].as_str().unwrap().contains("What?"),
+                        question
+                    );
+                } else {
+                    assert_eq!(body["model"], "vendor/text");
+                    assert_eq!(content, &json!({"text":"read"}).to_string());
+                    assert!(!body.to_string().contains(PNG));
+                }
+                let result = if i == 0 { "read" } else { "done" };
+                let reply = json!({"choices":[{"finish_reason":"stop",
+                    "message":{"role":"assistant","content":json!({"text": result}).to_string()}}]})
+                .to_string();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        let mut settings = Settings::parse(&json!({"provider":"openrouter","model":"vendor/text",
+            "openrouter_image_model":"vendor/vision","max_output_tokens":8192,"timeout_seconds":3}))
+        .unwrap();
+        settings.base_url = base;
+        let run = execute(
+            &workflow,
+            input,
+            &workspace.0,
+            Some(Model {
+                client: &loopback_client(),
+                settings: &settings,
+                secret: Some("synthetic"),
+                capabilities: &capabilities(&settings, &[]),
+            }),
+            false,
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(run.report.error, None);
+        assert_eq!(run.report.nodes[2].model.as_deref(), Some("vendor/vision"));
+        assert_eq!(run.report.nodes[3].model.as_deref(), Some("vendor/text"));
+        assert_eq!(settings.model, "vendor/text");
+        assert_eq!(run.data.unwrap().text.as_deref(), Some("done"));
+    }
+}
+
+#[test]
+fn single_model_providers_keep_their_own_ids_and_router_ids_are_validated() {
+    for (provider, model) in [
+        ("openai_chatgpt", "gpt-6-luna"),
+        ("openai_api", "gpt-5.4-mini"),
+        ("anthropic", "claude-haiku-5-5"),
+    ] {
+        let mut config = json!({"provider":provider,"model":model});
+        let settings = Settings::parse(&config).unwrap();
+        assert!(capabilities(&settings, &[]).contains(&Modality::Image));
+        config["openrouter_image_model"] = json!("unrelated");
+        assert!(Settings::parse(&config).is_none());
+    }
+    let old = Settings::parse(&json!({"provider":"openrouter","model":"custom"})).unwrap();
+    assert_eq!(capabilities(&old, &[]), [Modality::Text]);
+    assert!(capabilities(&old, &[Modality::Image]).contains(&Modality::Image));
+    for id in [
+        json!(""),
+        json!("bad id"),
+        json!("x".repeat(257)),
+        json!(23),
+        json!(null),
+    ] {
+        assert!(Settings::parse(
+            &json!({"provider":"openrouter","model":"text","openrouter_image_model":id})
+        )
+        .is_none());
+    }
+}

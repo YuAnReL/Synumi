@@ -2,6 +2,8 @@
 
 2026-12-22 · [输入与修改审查](2026-12-22-workflow-input-and-edit-audit.md) · [工作流规范](../skills/synumi-workflow/references/workflow-format.md)
 
+后续更新见 [OpenRouter 工作流模型设置](2026-12-22-openrouter-workflow-models.md)。下文描述当时的单模型实现。新工作流可以在一份本地配置中固定文本和图文两个 ID，各节点按声明的输入类型使用对应模型。
+
 图片的获取方式决定用户能用哪些控件。模型配置决定能否接收图片。请求协议决定图片在 API 中的字段位置。把三者分开，用户就可以更换兼容模型，保留原来的工作流和图片入口。
 
 ## 从输入到模型

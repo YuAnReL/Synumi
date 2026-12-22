@@ -15,9 +15,11 @@ const FILE_CHANGED: &str = "providerFileChanged";
 const KEY_INVALID: &str = "providerKeyInvalid";
 const KEY_UNAVAILABLE: &str = "The selected saved API key is unavailable.";
 const MAX_KEYS: usize = 1000;
+pub(crate) const DEFAULT_OPENROUTER_MODEL: &str = "openai/gpt-6-luna";
 const FIELDS: &[&str] = &[
     "provider",
     "model",
+    "openrouter_image_model",
     "base_url",
     "model_reasoning_effort",
     "timeout_seconds",
@@ -88,6 +90,17 @@ impl ModelSettings {
         self.file()?.settings().ok_or(INVALID)
     }
 
+    // Use only the provider settings allowlist. An API key stays in the vault.
+    pub fn workflow_defaults(&self) -> Result<Value> {
+        let file = self.file()?;
+        file.settings().ok_or(INVALID)?;
+        let mut settings = file.view()["settings"].take();
+        if settings["provider"] == "openrouter" && settings.get("openrouter_image_model").is_none() {
+            settings["openrouter_image_model"] = json!(DEFAULT_OPENROUTER_MODEL);
+        }
+        Ok(settings)
+    }
+
     pub fn configured_at_revision(&self, revision: &str) -> Result<Settings> {
         let file = self.file()?;
         if file.view()["revision"] != revision {
@@ -136,6 +149,7 @@ impl ModelSettings {
             "revision": revision,
             "has_api_key": has_key,
             "default_chatgpt_model": DEFAULT_CHATGPT_MODEL,
+            "default_openrouter_model": DEFAULT_OPENROUTER_MODEL,
         });
         if read["provider_removed"] == true {
             view["provider_removed"] = json!(true);

@@ -525,7 +525,7 @@ test("system language recognizes regional and script variants and falls back to 
 });
 
 function settingsFixture({ savedModel, modelSaveError, testConnection, savedTheme, accountAction, macAction,
-  workflow, workflowAction } = {}) {
+  workflow, workflowAction, workflowProfiles } = {}) {
   const nodes = new Map();
   const requests = [];
   let focused;
@@ -579,7 +579,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
   theme.disabled = true;
 
   const general = { ui_language: "en", ui_theme: savedTheme, platform: macAction ? "macos" : "windows" };
-  let model = { default_chatgpt_model: "default-model",
+  let model = { default_chatgpt_model: "default-model", default_openrouter_model: "openai/gpt-6-luna",
     ...(savedModel ?? { revision: "initial", settings: { provider: "openai_chatgpt", model: "example-model" } }) };
   const window = new EventTarget();
   const tauriEvents = new Map();
@@ -594,7 +594,7 @@ function settingsFixture({ savedModel, modelSaveError, testConnection, savedThem
     if (workflow && action.startsWith("workflow_")) {
       if (action === "workflow_list") return [{ ...workflow, name: workflow.workflow.name }];
       if (action === "workflow_read") return structuredClone(workflow);
-      if (action === "workflow_profiles") return { default: ["text"], profiles: [] };
+      if (action === "workflow_profiles") return workflowProfiles?.(value) ?? { default: ["text"], profiles: [] };
       if (action === "workflow_history") return [];
       if (action === "workflow_session_close") return null;
     }
@@ -1130,6 +1130,90 @@ async function openBuiltInPolish(custom, workflowAction, shortcut = "") {
   await settle();
   return fixture;
 }
+
+test("OpenRouter defaults both IDs to Luna and saves the two choices independently", async () => {
+  const { byId, requests, settle, submit, providerTab } = settingsFixture({ testConnection: async () => {} });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const choose = provider => {
+    byId("model-provider").value = provider;
+    byId("model-provider").dispatchEvent(new Event("change"));
+  };
+  const image = byId("model-image-name");
+  const model = byId("model-name");
+  for (const provider of ["openai_chatgpt", "anthropic", "openai_api", "openai_compatible"]) {
+    choose(provider);
+    assert.equal(byId("model-image-field").hidden, true);
+    assert.equal(image.disabled, true);
+  }
+  choose("openrouter");
+  assert.equal(image.disabled, false);
+  assert.equal(byId("model-image-field").hidden, false);
+  assert.equal(model.value, "openai/gpt-6-luna");
+  assert.equal(image.value, model.value);
+  model.value = "vendor/text";
+  image.value = " vendor/image ";
+  submit();
+  await settle();
+  const saved = requests.find(r => r.action === "model_save").value.settings;
+  assert.equal(saved.model, "vendor/text");
+  assert.equal(saved.openrouter_image_model, "vendor/image");
+  choose("anthropic");
+  choose("openrouter");
+  assert.equal(model.value, "vendor/text");
+  assert.equal(image.value, "vendor/image");
+  choose("openai_api");
+  model.value = "gpt-6-luna";
+  submit();
+  await settle();
+  assert.ok(!Object.hasOwn(requests.filter(r => r.action === "model_save").at(-1).value.settings,
+    "openrouter_image_model"));
+});
+
+test("legacy OpenRouter settings keep the text ID and prefill only the missing image ID", async () => {
+  const { byId, settle } = settingsFixture({ savedModel: {
+    revision: "old", settings: { provider: "openrouter", model: "custom/text" },
+  } });
+  await settle();
+  assert.equal(byId("model-name").value, "custom/text");
+  assert.equal(byId("model-image-name").value, "openai/gpt-6-luna");
+});
+
+test("new drafts bind a local profile before generation and reuse it after freezing", async () => {
+  const profile = { id: "local-copy", model: "vendor/text", image_model: "vendor/image",
+    pinned: true, capabilities: ["text", "image"] };
+  const { byId, requests, settle, workflowsTab } = settingsFixture({
+    workflow: { id: "old", workflow: polishFixture(), builtin: false, shortcut: "" },
+    workflowAction: action => action === "workflow_generate" ? { draft: polishFixture() } : undefined,
+    workflowProfiles: options => ({ profiles: [profile], default: ["text"],
+      pinned: options.pin_default ? profile.id : null }),
+  });
+  await settle();
+  workflowsTab.dispatchEvent(new Event("click"));
+  await settle();
+  const click = async id => { byId("workflow-" + id).dispatchEvent(new Event("click")); await settle(); };
+  const open = async () => {
+    byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
+    await settle();
+  };
+  await open();
+  assert.equal(byId("workflow-profile").value, "");
+  await click("new");
+  assert.equal(byId("workflow-profile").value, profile.id);
+  assert.match(byId("workflow-profile-models").textContent, /vendor\/text.*vendor\/image/);
+  assert.equal(byId("workflow-profile-image-label").hidden, true);
+  byId("workflow-request").value = "Create a workflow";
+  await click("generate");
+  assert.equal(requests.find(r => r.action === "workflow_generate").value.profile, profile.id);
+  await click("freeze");
+  const saved = requests.find(r => r.action === "workflow_freeze").value;
+  assert.equal(saved.profile, profile.id);
+  assert.ok(!JSON.stringify(saved.workflow).includes("vendor/"));
+  await click("back");
+  await open();
+  assert.equal(byId("workflow-profile").value, profile.id);
+  assert.equal(requests.filter(r => r.action === "workflow_profiles").at(-1).value.pin_default, false);
+});
 
 test("API Agent and workflow output limits start at 32K and save independently", async () => {
   const { byId, requests, settle, submit, providerTab, workflowsTab } = await openBuiltInPolish(polishFixture(),

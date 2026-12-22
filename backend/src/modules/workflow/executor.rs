@@ -14,6 +14,19 @@ pub struct Model<'a> {
     pub capabilities: &'a [Modality],
 }
 
+// Node declarations are fixed in the draft. Never inspect a run's attachments
+// or fall back to a different model when a required input is missing.
+fn node_settings<'a>(settings: &'a Settings, modalities: &[Modality]) -> std::borrow::Cow<'a, Settings> {
+    if settings.provider == "openrouter" && modalities.contains(&Modality::Image) {
+        if let Some(id) = &settings.openrouter_image_model {
+            let mut selected = settings.clone();
+            selected.model.clone_from(id);
+            return std::borrow::Cow::Owned(selected);
+        }
+    }
+    std::borrow::Cow::Borrowed(settings)
+}
+
 #[derive(Serialize)]
 pub struct ModelRequest {
     pub configured_max_output_tokens: u64,
@@ -207,8 +220,10 @@ pub async fn execute_recorded(
                     modalities,
                 } => {
                     let model = model.as_ref().ok_or("workflowModelRequired")?;
-                    step.provider = Some(model.settings.provider.clone());
-                    step.model = Some(model.settings.model.clone());
+                    let settings = node_settings(model.settings, modalities);
+                    let model = Model { settings: settings.as_ref(), ..*model };
+                    step.provider = Some(settings.provider.clone());
+                    step.model = Some(settings.model.clone());
                     let (text, parts) =
                         media::for_model(workspace, &incoming, modalities, model.capabilities)?;
                     let with_documents = modalities.contains(&Modality::Document);
@@ -224,7 +239,7 @@ pub async fn execute_recorded(
                     };
                     let mut usage = RequestUsage::default();
                     let result = llm(
-                        model,
+                        &model,
                         instructions,
                         input,
                         parts,
