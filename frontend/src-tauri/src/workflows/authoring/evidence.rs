@@ -107,6 +107,16 @@ fn check_summary(record: &Value) -> Value {
                 view["expected_count"] = json!(rule["count"].as_u64());
                 view["actual_count"] = json!(check["actual"].as_u64());
             }
+            if check["passed"] == false && view["detail"].is_null() {
+                view["detail"] = json!(match view["kind"].as_str() {
+                    Some("branch_exit") if check["actual"].is_null() => "exit_not_observed",
+                    Some("branch_exit") => "exit_mismatch",
+                    Some("json_length") => "count_mismatch",
+                    Some("json_equals" | "text_equals") => "value_mismatch",
+                    Some("text_contains") => "missing_text",
+                    _ => "check_failed",
+                });
+            }
             view
         })
         .collect::<Vec<_>>();
@@ -181,6 +191,11 @@ pub(super) fn report_summary(record: &Value) -> Value {
         "check_status":evaluation_status, "test_evaluation":check,
         "launch_condition":one_of(&record["launch_condition"], &["open_form","match_input"])
     });
+    // Formal runs can legitimately deliver a copy or review result, which is
+    // outside the authoring preview's completion contract.
+    if record["status"].is_null() {
+        result["verification_scope"] = json!(super::verification_scope(record));
+    }
     if !requests.is_empty() {
         result["model_requests"] = json!(requests);
     }
@@ -332,6 +347,9 @@ fn projected_node(record: &Value, node: &Value) -> Value {
         out["runtime"] = json!(runtime);
     }
     if let Some(stage) = one_of(&node["program_stage"], &["load", "call", "return"]) {
+        // The current runtime reports the phase, not a trusted source line.
+        // Never reconstruct a position from a script-controlled exception.
+        out["line"] = Value::Null;
         out["stage"] = json!(stage);
         let fault = one_of(
             &node["program_fault"],
@@ -369,8 +387,24 @@ pub(super) fn failure_evidence(record: &Value) -> Option<Value> {
     } else if record["expectation_matched"] == false {
         json!({"stage":"evaluation","code":"expectation_mismatch","evaluation":check_summary(record)})
     } else {
-        return None;
+        match super::verification_scope(record) {
+            reason @ ("skipped_nodes" | "simulated_action" | "expectation_not_checked" |
+                "delivery_unverified") if record["status"].is_null() => {
+                json!({"stage":"verification","reason":reason,
+                    "skipped":nodes(record).iter().filter(|n| status(n)==Some("skipped"))
+                        .filter_map(|n|identifier(&n["id"])).collect::<Vec<_>>()})
+            }
+            _ => return None,
+        }
     };
+    if out["stage"].is_null() {
+        out["stage"] = json!("node");
+    }
+    if let Some(sample) = record["input_acquisition"].get("sample") {
+        if sample["status"] == "no_match" || sample["status"] == "error" {
+            out["sample_acquisition"] = acquisition(sample);
+        }
+    }
     out["source"] = json!(if record["status"].is_string() {
         "run"
     } else {
@@ -471,6 +505,7 @@ mod tests {
         let record = failed_record();
         let failure = failure_evidence(&record).unwrap();
         assert_eq!(failure["stage"], "load");
+        assert_eq!(failure.get("line"), Some(&Value::Null));
         assert_eq!(failure["detail"], "unsupported keyword: export");
         assert_eq!(failure["upstream_status"], "ok");
         assert_eq!(failure["upstream"][0]["node"], "source");
@@ -550,6 +585,21 @@ mod tests {
     }
 
     #[test]
+    fn sample_failure_projects_modalities_and_does_not_grade_a_formal_delivery_as_preview() {
+        let mut record = json!({"report":{"error":"workflowInputNoMatch","nodes":[]},
+            "input_acquisition":{"sample":{"status":"no_match","missingModalities":["image","PRIVATE"],
+                "failedChecks":[{"source":"PRIVATE"}]}}});
+        let failure = failure_evidence(&record).unwrap();
+        assert_eq!(failure["sample_acquisition"]["missingModalities"],json!(["image"]));
+        assert!(!failure.to_string().contains("PRIVATE"));
+        assert_eq!(report_summary(&record)["verification_scope"],"execution_failed");
+        record["status"]=json!("ok");
+        record["report"]=json!({"delivery":"copied","nodes":[]});
+        assert!(failure_evidence(&record).is_none());
+        assert!(report_summary(&record).get("verification_scope").is_none());
+    }
+
+    #[test]
     fn request_and_evaluation_evidence_keep_distinct_limits_and_revisions() {
         let mut record = json!({"id":"t1","revision":"r1","test_case":{"revision":"s1"},
             "report":{"error":"workflowModelOutputLimit","nodes":[{"id":"extract",
@@ -582,6 +632,11 @@ mod tests {
         let summary = check_summary(&record);
         assert_eq!(summary["result"]["checks"][0]["expected_count"], 3);
         assert_eq!(summary["result"]["checks"][0]["actual_count"], 4);
+        assert_eq!(summary["result"]["checks"][0]["detail"],"count_mismatch");
+        record["test_evaluation"]["result"]["checks"][0] =
+            json!({"kind":"branch_exit","actual":"PRIVATE","passed":false});
+        let summary = check_summary(&record);
+        assert_eq!(summary["result"]["checks"][0]["detail"],"exit_mismatch");
         assert!(!summary.to_string().contains("PRIVATE"));
     }
 }

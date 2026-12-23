@@ -42,6 +42,8 @@ impl AuthorRuntime for ScriptedAuthor {
         let (kind, args) = match next {
             "read" => ("read_workflow", json!({"node":"process"})),
             "stale" => ("patch", json!({"revision":"old","operations":[]})),
+            "malformed" => ("patch", json!({"revision":revision,"operations":[
+                {"op":"set_name","name":"PRIVATE"},{"op":"set_script","path":"scripts/test.js"}]})),
             "fix" | "retry" | "last" => (
                 "patch",
                 json!({"revision":revision,
@@ -77,6 +79,10 @@ impl AuthorRuntime for ScriptedAuthor {
             "result":"done","report":{"delivery":"displayed","error":null,"nodes":[]}});
         match outcome {
             "passed" => {}
+            "checked" => {
+                record["test_case"]["expectation"] = json!({"kind":"text","text":"done"});
+                record["expectation_matched"] = json!(true);
+            }
             "failed" => record["report"]["error"] = json!("workflowProgramFailed"),
             "partial" => record["report"]["delivery"] = json!("preview"),
             "stale" => record["revision"] = json!("older"),
@@ -90,6 +96,10 @@ impl AuthorRuntime for ScriptedAuthor {
 }
 
 async fn replay(actions: &[&'static str], outcomes: &[&'static str]) -> (Value, Vec<Value>) {
+    replay_with_sample(actions, outcomes, true).await
+}
+
+async fn replay_with_sample(actions: &[&'static str], outcomes: &[&'static str], with_sample: bool) -> (Value, Vec<Value>) {
     let runtime = ScriptedAuthor {
         replies: RefCell::new(actions.iter().copied().collect()),
         outcomes: RefCell::new(outcomes.iter().copied().collect()),
@@ -99,6 +109,9 @@ async fn replay(actions: &[&'static str], outcomes: &[&'static str]) -> (Value, 
     let store = Workflows::load(&directory, String::new(), Value::Null).unwrap();
     let mut request = json!({"session":Uuid::new_v4().to_string(),"request_id":Uuid::new_v4().to_string(),
         "request":{"turn":1,"instruction":"Check my notes"},"sample":{"text":"notes"}});
+    if !with_sample {
+        request.as_object_mut().unwrap().remove("sample");
+    }
     if actions[0] != "draft" {
         request["request"]["draft"] = graph("baseline");
     }
@@ -133,10 +146,35 @@ async fn successful_preview_returns_without_a_finish_request() {
         let (result, calls) = replay(&[action], &["passed"]).await;
         assert_eq!(calls.len(), 1);
         assert_eq!(result["verification"], "workflowAgentPreviewPassed");
+        assert_eq!(result["verification_scope"], "execution_only");
         assert_eq!(result["trial"]["revision"], result["revision"]);
         assert!(result["notice"].is_null());
         assert_eq!(result["draft"].is_object(), action == "draft");
     }
+}
+
+#[tokio::test]
+async fn two_rejections_preserve_the_current_fault_and_only_consume_repairs() {
+    let (result,calls) = replay(&["draft","malformed","stale","fix"], &["failed","checked"]).await;
+    assert_eq!(calls[2]["validation_error"]["path"],"arguments.operations[1].source");
+    assert_eq!(calls[3]["validation_error"]["reason"],"stale_revision");
+    assert_eq!(calls[3]["failure_evidence"]["code"],"workflowProgramFailed");
+    assert_eq!(calls[3]["failure_evidence"],calls[1]["failure_evidence"]);
+    assert_eq!(calls[3]["state"]["edits_remaining"],2);
+    assert_eq!(calls[3]["state"]["trial_runs_remaining"],2);
+    assert_eq!(calls[3]["state"]["repairs_remaining"],0);
+    assert_eq!(result["draft"]["name"],"Notes");
+    assert_eq!(result["verification_scope"],"expectation_matched");
+    assert!(!result.to_string().contains("PRIVATE"));
+}
+
+#[tokio::test]
+async fn missing_sample_names_the_required_field_without_spending_a_run() {
+    let (result,calls)=replay_with_sample(&["draft","finish"],&[],false).await;
+    assert_eq!(calls[1]["state"]["sample_gap"]["missing_sample_fields"],json!(["text"]));
+    assert_eq!(calls[1]["state"]["trial_runs_remaining"],3);
+    assert_eq!(result["verification_scope"],"not_run");
+    assert_eq!(result["verification_error"],"workflowSampleRequired");
 }
 
 #[tokio::test]
@@ -230,6 +268,7 @@ async fn exhausted_preview_budget_does_not_discard_the_last_valid_edit() {
     assert_eq!(calls[3]["state"]["trial_runs_remaining"], 0);
     assert_eq!(result["verification"], "workflowAgentStructureChecked");
     assert_eq!(result["verification_error"], "workflowAgentTrialLimit");
+    assert_eq!(result["verification_scope"], "not_run");
     assert_eq!(result["draft"]["nodes"][1]["instructions"], "last");
     assert!(result["trial"].is_null());
 }

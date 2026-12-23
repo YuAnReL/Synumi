@@ -296,6 +296,29 @@ impl Turn {
                 .is_some_and(|alias| file_alias(generate.request.draft.as_ref(), alias)))
     }
 
+    fn verification_scope(&self, generate: &Generate) -> &'static str {
+        if self.trial_scope.as_ref() != Some(&TrialScope::new(generate)) {
+            return "not_run";
+        }
+        self.current_trial().map(verification_scope).unwrap_or("not_run")
+    }
+
+    fn sample_gap(&self, generate: &Generate) -> Value {
+        let Some(draft) = &generate.request.draft else { return Value::Null };
+        let sample = self.sample.as_ref().map(|case| &case.sample);
+        let present = |mode: &Modality| match mode {
+            Modality::Text => sample.is_some_and(|s| s.text.is_some()),
+            Modality::Audio => sample.is_some_and(|s| s.audio.is_some()),
+            Modality::Image | Modality::Video => sample.is_some_and(|s| s.vision.is_some()),
+            Modality::File | Modality::Document => self.sample_file.is_some(),
+        };
+        let required = draft.required_input_modalities();
+        let absent = required.iter().filter(|mode| !present(mode)).collect::<Vec<_>>();
+        json!({"required":required,"missing_sample_fields":absent,
+            "attachment_pending":generate.input_file.is_some()
+                && !self.file_alias.as_deref().is_some_and(|alias| file_alias(Some(draft),alias))})
+    }
+
     fn snapshot(
         &self,
         generate: &Generate,
@@ -630,6 +653,15 @@ impl Workflows {
             if let Value::Object(counts) = turn.limits.remaining() {
                 context["state"].as_object_mut().unwrap().extend(counts);
             }
+            if turn.trial.is_some() || turn.verification_error.is_some() {
+                context["state"]["verification_scope"] = json!(turn.verification_scope(generate));
+            }
+            if let Some(code) = turn.verification_error {
+                context["state"]["verification_error"] = json!(code);
+                if code == "workflowSampleRequired" {
+                    context["state"]["sample_gap"] = turn.sample_gap(generate);
+                }
+            }
             let mut diagnostics = prior_request.unwrap_or_default();
             let reply = tokio::select! {
                 biased;
@@ -758,6 +790,7 @@ impl Workflows {
                     turn.file_alias = Some(alias.clone());
                     turn.trial = None;
                     turn.verification = "workflowAgentStructureChecked";
+                    turn.verification_error = None;
                     turn.changed = true;
                     json!({"alias":alias,"bound":true})
                 } else {
@@ -826,6 +859,9 @@ impl Workflows {
             event["new_execution"] = json!(executed);
             event["request"] = json!(diagnostics);
             let completed = executed && rejected_change.is_none() && turn.preview_passed(generate);
+            if executed {
+                event["verification_scope"] = json!(turn.verification_scope(generate));
+            }
             if completed {
                 event["completed_by_preview"] = json!(true);
             }
@@ -844,6 +880,7 @@ impl Workflows {
             "launch_condition":generate.launch_condition,
             "verification": if turn.changed || turn.trial.is_some() { Some(turn.verification) } else { None },
             "verification_error":turn.verification_error,
+            "verification_scope":turn.verification_scope(generate),
             "revision":turn.revision, "trial":turn.current_trial(),
             "test_case":self.load_test_case(&case_address(generate))?.map(|case| case.view()),
         }))
@@ -1002,6 +1039,9 @@ impl Workflows {
             return Ok(report_summary(record));
         }
         turn.sample = Some(Arc::new(updated));
+        if turn.current_trial().is_none() {
+            turn.verification = "workflowAgentStructureChecked";
+        }
         Ok(json!({"test_case_revision":turn.sample.as_ref().map(|case| &case.revision)}))
     }
 
@@ -1273,28 +1313,38 @@ fn chunk(text: &str, start: usize) -> Result<Value, &'static str> {
 }
 
 fn verification(record: &Value) -> &'static str {
-    if !record["report"]["error"].is_null() || record["expectation_matched"] == false {
-        "workflowAgentPreviewFailed"
-    } else if !matches!(record["report"]["delivery"].as_str(), Some("displayed" | "executed"))
-        || ((!record["test_case"]["expectation"].is_null() || !record["test_evaluation"].is_null())
-            && record["expectation_matched"] != true)
-        || record["report"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|node| {
-                node["status"] == "skipped"
-                    || node["actions"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|action| action["status"] == "preview")
-            })
-    {
-        "workflowAgentPreviewPartial"
-    } else {
-        "workflowAgentPreviewPassed"
+    match verification_scope(record) {
+        "execution_failed" | "expectation_mismatch" => "workflowAgentPreviewFailed",
+        "execution_only" | "expectation_matched" => "workflowAgentPreviewPassed",
+        _ => "workflowAgentPreviewPartial",
     }
+}
+
+// Scope describes the report. Only a fresh execution matched to the current
+// request, revision, sample and bindings can actually complete a turn.
+fn verification_scope(record: &Value) -> &'static str {
+    if !record["report"]["error"].is_null() {
+        return "execution_failed";
+    }
+    if record["expectation_matched"] == false {
+        return "expectation_mismatch";
+    }
+    let expected = !record["test_case"]["expectation"].is_null() || !record["test_evaluation"].is_null();
+    if expected && record["expectation_matched"] != true {
+        return "expectation_not_checked";
+    }
+    for node in record["report"]["nodes"].as_array().into_iter().flatten() {
+        if node["status"] == "skipped" {
+            return "skipped_nodes";
+        }
+        if node["actions"].as_array().into_iter().flatten().any(|a| a["status"] == "preview") {
+            return "simulated_action";
+        }
+    }
+    if !matches!(record["report"]["delivery"].as_str(), Some("displayed" | "executed")) {
+        return "delivery_unverified";
+    }
+    if expected { "expectation_matched" } else { "execution_only" }
 }
 
 #[cfg(test)]
@@ -1505,16 +1555,26 @@ mod tests {
     #[test]
     fn a_preview_or_uncovered_path_is_partial_and_an_assertion_failure_is_reported() {
         let mut report = json!({"report":{"delivery":"preview","nodes":[],"error":null}});
+        assert_eq!(verification_scope(&report), "delivery_unverified");
         assert_eq!(verification(&report), "workflowAgentPreviewPartial");
         report["report"]["delivery"] = json!("displayed");
+        assert_eq!(verification_scope(&report), "execution_only");
         assert_eq!(verification(&report), "workflowAgentPreviewPassed");
         report["test_case"]["expectation"] = json!({"kind":"text","text":"done"});
+        assert_eq!(verification_scope(&report), "expectation_not_checked");
         assert_eq!(verification(&report), "workflowAgentPreviewPartial");
         report["expectation_matched"] = json!(true);
+        assert_eq!(verification_scope(&report), "expectation_matched");
         assert_eq!(verification(&report), "workflowAgentPreviewPassed");
+        report["report"]["nodes"] = json!([{"status":"ok","actions":[{"status":"preview","target":"PRIVATE"}]}]);
+        assert_eq!(verification_scope(&report), "simulated_action");
+        assert_eq!(verification(&report), "workflowAgentPreviewPartial");
+        assert!(!evidence::failure_evidence(&report).unwrap().to_string().contains("PRIVATE"));
         report["report"]["nodes"] = json!([{"status":"skipped"}]);
+        assert_eq!(verification_scope(&report), "skipped_nodes");
         assert_eq!(verification(&report), "workflowAgentPreviewPartial");
         report["expectation_matched"] = json!(false);
+        assert_eq!(verification_scope(&report), "expectation_mismatch");
         assert_eq!(verification(&report), "workflowAgentPreviewFailed");
     }
 }
