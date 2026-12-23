@@ -214,7 +214,15 @@ impl AuthorError<&'static str> {
 fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, ValidationIssue> {
     let fields = reply.as_object_mut().ok_or_else(|| ValidationIssue::invalid(
         "reply", "Return one JSON object with kind, message, definition, scripts and arguments."))?;
-    if compatible_json(settings) {
+    let action = fields.get("kind").and_then(|kind| AuthorKind::deserialize(kind).ok())
+        .ok_or_else(|| ValidationIssue::invalid("kind", "Choose one supported editor action. Use draft for a new graph and patch for changes."))?;
+    let nested = compatible_json(settings);
+    if nested {
+        // Patches use the accepted graph and arguments.operations. Only the unused
+        // placeholder may be absent. Explicit values still go through type checks.
+        if action == AuthorKind::Patch {
+            fields.entry("definition").or_insert_with(|| json!({}));
+        }
         // Keep both representations on the same typed arguments and graph
         // validation paths, including script references and revision checks.
         for key in ["definition", "arguments"] {
@@ -224,8 +232,6 @@ fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Va
         }
         fields.entry("scripts").or_insert_with(|| json!([]));
     }
-    let action = fields.get("kind").and_then(|kind| AuthorKind::deserialize(kind).ok())
-        .ok_or_else(|| ValidationIssue::invalid("kind", "Choose one supported editor action. Use draft for a new graph and patch for changes."))?;
     let invalid = |key, hint| {
         let mut issue = ValidationIssue::invalid(key, hint);
         issue.action = Some(action);
@@ -236,6 +242,10 @@ fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Va
             continue;
         }
         if !fields.get(key).is_some_and(Value::is_string) {
+            if nested && matches!(key, "definition" | "arguments") {
+                return Err(invalid(key, "Supply a JSON object. Use {} when unused.")
+                    .with_type("object", fields.get(key)));
+            }
             return Err(invalid(
                 key,
                 "Supply the required string field. Use an empty string when unused.",
@@ -884,6 +894,42 @@ mod tests {
                 assert!(matches!(error, AuthorError::Provider(Error::Incomplete)));
             }
         }
+    }
+
+    #[test]
+    fn compatible_patches_can_omit_the_unused_graph_but_still_require_valid_changes() {
+        let mut settings = Settings::parse(&json!({"provider":"openrouter","model":"synthetic"})).unwrap();
+        let req = request(Some(super::super::default_polish(&Value::Null)));
+        let patch = json!({"kind":"patch","message":"Edited","scripts":[],
+            "arguments":{"revision":"r1","operations":[{"op":"set_name","name":"Edited"}]}});
+        for format in ["prompt", "json_object"] {
+            settings.format = format.into();
+            let checked = |reply, revision| decode_reply(&settings, reply)
+                .and_then(|action| action.checked(&req, Some(revision)));
+            let result = checked(patch.clone(), "r1").unwrap();
+            assert_eq!(result.candidate.unwrap().name, "Edited");
+            assert_eq!(checked(patch.clone(), "r2").err().unwrap().code, "workflowAgentRevisionChanged");
+            let mut empty = patch.clone();
+            empty["arguments"]["operations"] = json!([]);
+            assert!(checked(empty, "r1").is_err());
+            for key in ["definition", "arguments"] {
+                let mut malformed = patch.clone();
+                malformed[key] = json!([]);
+                let issue = json!(decode_reply(&settings, malformed).err().unwrap());
+                assert_eq!(issue["path"], key);
+                assert_eq!(issue["expected"], "object");
+                assert_eq!(issue["actual"], "array");
+            }
+            let mut draft = patch.clone();
+            draft["kind"] = json!("draft");
+            let issue = json!(decode_reply(&settings, draft).err().unwrap());
+            assert_eq!(issue["actual"], "missing");
+            assert_eq!(issue["expected"], "object");
+        }
+        settings.format = "json_schema".into();
+        let mut strict = patch;
+        strict["arguments"] = json!(strict["arguments"].to_string());
+        assert!(decode_reply(&settings, strict).is_err());
     }
 
     #[test]
