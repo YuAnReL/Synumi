@@ -212,10 +212,13 @@ impl AuthorError<&'static str> {
 }
 
 fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, ValidationIssue> {
-    let fields = reply.as_object_mut().ok_or_else(|| ValidationIssue::invalid(
-        "reply", "Return one JSON object with kind, message, definition, scripts and arguments."))?;
+    if !reply.is_object() {
+        return Err(ValidationIssue::invalid("reply", "Return one JSON object with kind, message, definition, scripts and arguments.")
+            .with_type("object", Some(&reply)));
+    }
+    let fields = reply.as_object_mut().unwrap();
     let action = fields.get("kind").and_then(|kind| AuthorKind::deserialize(kind).ok())
-        .ok_or_else(|| ValidationIssue::invalid("kind", "Choose one supported editor action. Use draft for a new graph and patch for changes."))?;
+        .ok_or_else(|| super::validation::action_error(fields.get("kind")))?;
     let nested = compatible_json(settings);
     if nested {
         // Patches use the accepted graph and arguments.operations. Only the unused
@@ -243,7 +246,7 @@ fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Va
         }
         if !fields.get(key).is_some_and(Value::is_string) {
             if nested && matches!(key, "definition" | "arguments") {
-                return Err(invalid(key, "Supply a JSON object. Use {} when unused.")
+                return Err(invalid(key, "Supply a JSON object. Encoded JSON strings are also accepted. Use {} when unused.")
                     .with_type("object", fields.get(key)));
             }
             return Err(invalid(
@@ -260,8 +263,7 @@ fn decode_reply(settings: &Settings, mut reply: Value) -> Result<AuthorReply, Va
         )
         .with_type("array", fields.get("scripts")));
     }
-    serde_json::from_value(reply).map_err(|_| invalid("reply",
-        "Remove unexpected keys. Each scripts entry must contain only path and source strings."))
+    AuthorReply::deserialize(&reply).map_err(|_| super::validation::envelope_error(&reply, action))
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -350,10 +352,17 @@ impl AuthorReply {
                 || arguments.parameter.is_some()
                 || arguments.report.is_some())
         {
-            return Err(ValidationIssue::invalid(
+            let mut issue = ValidationIssue::invalid(
                 "arguments.change_id",
                 "Read one change by itself.",
-            ));
+            ).reason("conflicting_fields");
+            for (field, present) in [("node",arguments.node.is_some()), ("script",arguments.script.is_some()),
+                ("parameter",arguments.parameter.is_some()), ("report",arguments.report.is_some())] {
+                if present {
+                    issue = issue.related(format!("arguments.{field}"));
+                }
+            }
+            return Err(issue);
         }
         let message = std::mem::take(&mut self.message);
         let candidate = match kind {
@@ -458,17 +467,15 @@ fn patch_candidate(
                 draft.scripts.remove(&path);
             }
             PatchOperation::SetRoutes { from, routes } => {
-                if routes.iter().any(|route| route.from != from) {
-                    return Err(ValidationIssue::invalid(format!("arguments.operations[{index}].routes"),
-                        "Each route's from must equal this set_routes operation's from."));
+                if let Some(i) = routes.iter().position(|route| route.from != from) {
+                    return Err(ValidationIssue::outgoing(index, i, "set_routes", "routes"));
                 }
                 draft.routes.retain(|route| route.from != from);
                 draft.routes.extend(routes);
             }
             PatchOperation::SetWires { from, wires } => {
-                if wires.iter().any(|wire| wire.from != from) {
-                    return Err(ValidationIssue::invalid(format!("arguments.operations[{index}].wires"),
-                        "Each wire's from must equal this set_wires operation's from."));
+                if let Some(i) = wires.iter().position(|wire| wire.from != from) {
+                    return Err(ValidationIssue::outgoing(index, i, "set_wires", "wires"));
                 }
                 draft.wires.retain(|wire| wire.from != from);
                 draft.wires.extend(wires);
@@ -624,7 +631,7 @@ fn response_schema() -> Value {
     schema(
         "synumi_workflow",
         json!({
-            "kind":{"type":"string","enum":["draft","patch","bind_input","question","read_workflow","debug_workflow","set_expectation","finish"]},
+            "kind":{"type":"string","enum":super::validation::ACTIONS},
             "message":{"type":"string"},
             "definition":{"type":"string"},
             "scripts":{"type":"array","items":{"type":"object","properties":{
@@ -799,7 +806,7 @@ pub async fn author_with_diagnostics(
                 });
                 let text = completed.text.as_str();
                 let body = output_json_body(&settings, text).map_err(|_| AuthorError::Invalid(
-                    ValidationIssue::invalid("reply", "Remove the invalid Markdown wrapper and return one JSON object.")))?;
+                    ValidationIssue::invalid("reply", "Remove the invalid Markdown wrapper and return one JSON object.").syntax("invalid_wrapper")))?;
                 let value = serde_json::from_str(body).map_err(|error| AuthorError::Invalid(
                     ValidationIssue::json_syntax("reply", text, body, error)))?;
                 let mut reply = decode_reply(&settings, value).map_err(AuthorError::Invalid)?;
@@ -906,9 +913,11 @@ mod tests {
         assert_eq!(check("stale", rename.clone()).err().unwrap().code, "workflowAgentRevisionChanged");
         let issue = check("current", json!({"op":"set_routes","from":"input",
             "routes":[{"from":"different","to":"output"}]})).err().unwrap();
-        assert_eq!(json!(issue)["path"], "arguments.operations[0].routes");
+        assert_eq!(json!(issue)["path"], "arguments.operations[0].routes[0].from");
+        assert_eq!(json!(issue)["related_paths"][0], "arguments.operations[0].from");
         let issue = check("current", json!({"op":"private-invalid"})).err().unwrap();
-        assert_eq!(json!(issue)["path"], "arguments.operations[0]");
+        assert_eq!(json!(issue)["path"], "arguments.operations[0].op");
+        assert_eq!(json!(issue)["reason"], "unsupported_value");
         assert!(!json!(issue).to_string().contains("private-invalid"));
         assert_eq!(check("current", rename).unwrap().candidate.unwrap().name, "Updated");
         assert_eq!(json!(request.draft), before);
@@ -993,7 +1002,8 @@ mod tests {
             let (_, body) = read_request(&mut next);
             let payload: Value = serde_json::from_slice(&body).unwrap();
             let input: Value = serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
-            assert_eq!(input["validation_error"]["path"], "arguments.operations[1]");
+            assert_eq!(input["validation_error"]["path"], "arguments.operations[1].op");
+            assert_eq!(input["validation_error"]["reason"], "unsupported_value");
             assert_eq!(input["previous_reply"]["content"], SECOND);
             assert_eq!(input["tool_context"]["revision"], "r1");
             assert_ne!(input["current_workflow"]["name"], "wrong");
@@ -1054,7 +1064,7 @@ mod tests {
         let req = request(None);
         let bad = json!({"op":"set_script","path":"bad.js"});
         let arguments = json!({"operations":[{"op":"set_name","name":"x".repeat(15000)},bad]});
-        let context = json!({"validation_error":{"path":"arguments.operations[1]"}});
+        let context = json!({"validation_error":{"path":"arguments.operations[1].source","actual":"missing"}});
         for args in [json!(arguments.to_string()), arguments] {
             let previous = CompletedReply {
                 text: json!({"kind":"patch","arguments":args}).to_string(),
@@ -1099,6 +1109,38 @@ mod tests {
             let minimal = pack(base, Some(&previous));
             assert!(minimal.get("previous_reply").is_none());
             assert_eq!(minimal["validation_error"], json!(issue));
+        }
+    }
+
+    #[test]
+    fn invalid_envelopes_report_safe_paths_and_choices_in_both_formats() {
+        let mut settings = crate::providers::tests::compatible_settings("http://127.0.0.1:8000", 3);
+        for format in ["prompt","json_schema"] {
+            settings.format = format.into();
+            let issue = |value| json!(decode_reply(&settings,value).err().unwrap());
+            for (v,reason) in [(json!({}),"missing_field"),(json!({"kind":1}),"wrong_type"),
+                (json!({"kind":"PRIVATE"}),"unsupported_value")] {
+                let info = issue(v);
+                assert_eq!(info["stage"],"schema");
+                assert_eq!(info["path"],"kind");
+                assert_eq!(info["reason"],reason);
+                assert_eq!(info["allowed"],response_schema()["schema"]["properties"]["kind"]["enum"]);
+                assert!(!info.to_string().contains("PRIVATE"));
+            }
+            for name in super::super::validation::ACTIONS {
+                assert!(AuthorKind::deserialize(json!(name)).is_ok());
+            }
+            let mut v = json!({"kind":"patch","message":"","definition":"{}","arguments":"{}","scripts":[],"PRIVATE":true});
+            let unknown = issue(v.clone());
+            assert_eq!(unknown["reason"],"unexpected_field");
+            assert!(!unknown.to_string().contains("PRIVATE"));
+            v.as_object_mut().unwrap().remove("PRIVATE");
+            v["scripts"] = json!([{"path":"p","source":"ok"},{"path":"PRIVATE"}]);
+            let missing = issue(v.clone());
+            assert_eq!(missing["path"],"scripts[1].source");
+            assert_eq!(missing["actual"],"missing");
+            v["scripts"] = json!([{"path":"p","source":false}]);
+            assert_eq!(issue(v)["actual"],"boolean");
         }
     }
 

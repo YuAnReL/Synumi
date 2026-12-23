@@ -157,11 +157,8 @@ fn add_graph(
 // string-encoded and nested replies. A rejected patch is never applied here.
 fn rejected_field(previous: &CompletedReply, path: &str) -> Option<Value> {
     let body = output_json_body(&previous.settings, &previous.text).ok()?;
-    let mut reply: Value = serde_json::from_str(body).ok()?;
-    let mut parts = path.split('.');
-    let root = parts.next()?;
-    let mut field = reply.get_mut(root)?.take();
-    for part in parts {
+    let mut field: Value = serde_json::from_str(body).ok()?;
+    for part in path.split('.') {
         if let Some(raw) = field.as_str() {
             field = serde_json::from_str(raw).ok()?;
         }
@@ -185,10 +182,35 @@ fn add_previous_reply(input: &mut Value, previous: &CompletedReply, fits: &impl 
 
     let issue = &input["validation_error"];
     let pos = issue["json_error"]["pos"].as_u64().unwrap_or(0) as usize;
-    let path = issue["path"].as_str().unwrap_or("reply").to_owned();
-    let field = (path != "reply").then(|| rejected_field(previous, &path)).flatten();
+    let syntax = issue["json_error"].is_object();
+    let target = if issue["scope"] == "candidate" {
+        issue["origin_path"].as_str()
+    } else {
+        issue["path"].as_str()
+    };
+    let mut path = target.unwrap_or("reply").to_owned();
+    let mut field = (path != "reply").then(|| rejected_field(previous, &path)).flatten();
+    // Missing values have no excerpt. Include the nearest containing operation
+    // or node for scalar errors too, without discarding a useful smaller value.
+    if !syntax && field.as_ref().is_none_or(|v| !v.is_object() && !v.is_array()) {
+        while let Some((parent, _)) = path.rsplit_once('.') {
+            let Some(value) = rejected_field(previous, parent) else {
+                path = parent.to_owned();
+                continue;
+            };
+            input["previous_reply"] = json!({"path":parent,"complete":false,"value":value});
+            if fits(input) {
+                return;
+            }
+            if field.is_none() {
+                path = parent.to_owned();
+                field = Some(value);
+            }
+            break;
+        }
+    }
     if let Some(value) = &field {
-        if !issue["json_error"].is_object() {
+        if !syntax {
             input["previous_reply"] = json!({"path":path,"complete":false,"value":value});
             if fits(input) {
                 return;

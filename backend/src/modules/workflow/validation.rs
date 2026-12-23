@@ -1,6 +1,9 @@
 use super::{AuthorKind, Field, Modality, Node, NodeKind, PatchOperation, Route, Wire, Workflow};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
+
+mod schema;
+pub(super) use schema::{action_error, envelope_error, ACTIONS};
 
 /// Only static rules, schema paths, numeric positions and typed enums belong
 /// in persisted issues. The one-use reply for correction is carried separately.
@@ -16,6 +19,17 @@ pub struct ValidationIssue {
     pub code: &'static str,
     path: String,
     hint: &'static str,
+    stage: &'static str,
+    scope: &'static str,
+    reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    related_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     json_error: Option<JsonDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,10 +85,18 @@ fn syntax_reason(error: &serde_json::Error) -> (&'static str, &'static str) {
 
 impl ValidationIssue {
     pub(super) fn new(code: &'static str, path: impl Into<String>, hint: &'static str) -> Self {
+        let revision = code == "workflowAgentRevisionChanged";
         Self {
             code,
             path: path.into(),
             hint,
+            stage: if revision { "revision" } else { "schema" },
+            scope: "reply",
+            reason: if revision { "stale_revision" } else { "invalid_value" },
+            op: None,
+            allowed: Vec::new(),
+            related_paths: Vec::new(),
+            origin_path: None,
             json_error: None,
             field: None,
             target: None,
@@ -83,6 +105,30 @@ impl ValidationIssue {
             actual: None,
             rejected_graph: None,
         }
+    }
+
+    pub(super) fn reason(mut self, reason: &'static str) -> Self {
+        self.reason = reason;
+        self
+    }
+
+    pub(super) fn related(mut self, path: String) -> Self {
+        self.related_paths.push(path);
+        self
+    }
+
+    pub(super) fn outgoing(index: usize, item: usize, op: &'static str, field: &'static str) -> Self {
+        let parent = format!("arguments.operations[{index}]");
+        let mut issue = Self::invalid(format!("{parent}.{field}[{item}].from"),
+            "Each outgoing edge must use the source of its enclosing operation.")
+            .reason("source_mismatch").related(format!("{parent}.from"));
+        issue.op = Some(op);
+        issue
+    }
+
+    pub(super) fn syntax(mut self, reason: &'static str) -> Self {
+        self.stage = "syntax";
+        self.reason(reason)
     }
 
     pub(super) fn json_syntax(
@@ -100,7 +146,7 @@ impl ValidationIssue {
         };
         let prefix = &source[..source.floor_char_boundary(start + offset)];
         let (reason, hint) = syntax_reason(&error);
-        let mut issue = Self::invalid(path, hint);
+        let mut issue = Self::invalid(path, hint).syntax(reason);
         issue.json_error = Some(JsonDiagnostic {
             reason,
             line: 1 + prefix.bytes().filter(|&b| b == b'\n').count(),
@@ -112,6 +158,7 @@ impl ValidationIssue {
 
     pub(super) fn with_type(mut self, expected: &'static str, value: Option<&Value>) -> Self {
         self.expected = Some(expected);
+        self.reason = if value.is_none() { "missing_field" } else { "wrong_type" };
         self.actual = Some(match value {
             None => "missing",
             Some(Value::Null) => "null",
@@ -125,6 +172,8 @@ impl ValidationIssue {
     }
 
     pub(super) fn with_graph(mut self, graph: &Workflow) -> Self {
+        self.scope = "candidate";
+        self.stage = "graph";
         let index = |id: &str| graph.nodes.iter().position(|node| node.id == id);
         let nodes = graph
             .nodes
@@ -179,7 +228,7 @@ impl ValidationIssue {
                 "workflowInvalidWire",
                 format!("definition.nodes[{index}]"),
                 hint,
-            )
+            ).reason("missing_wire")
         }
     }
 }
@@ -246,28 +295,7 @@ pub(super) fn arguments_error(raw: &str) -> ValidationIssue {
         Ok(value) => value,
         Err(error) => return ValidationIssue::json_syntax("arguments", raw, raw, error),
     };
-    if let Some(operations) = value.get("operations") {
-        if let Err(issue) = check_list::<PatchOperation>(
-            operations,
-            "arguments.operations",
-            "Use a supported op with its exact fields. Supply the entire node for set_node.",
-        ) {
-            return issue;
-        }
-    }
-    if let Some(condition) = value
-        .get("suggested_launch_condition")
-        .filter(|v| !v.is_null())
-    {
-        if super::LaunchCondition::deserialize(condition).is_err() {
-            return ValidationIssue::invalid(
-                "arguments.suggested_launch_condition",
-                "Choose open_form or match_input.",
-            );
-        }
-    }
-    ValidationIssue::invalid("arguments",
-        "Use only documented action fields. Revisions must be strings. Check sample, expectation and requirements types.")
+    schema::arguments(&value)
 }
 
 impl Workflow {
@@ -338,7 +366,8 @@ mod tests {
             assert!(!issue.to_string().contains("PRIVATE"));
         }
         let schema = json!(arguments_error(r#"{"operations":[{"op":"PRIVATE"}]}"#));
-        assert_eq!(schema["path"], "arguments.operations[0]");
+        assert_eq!(schema["path"], "arguments.operations[0].op");
+        assert_eq!(schema["reason"], "unsupported_value");
         assert!(schema.get("json_error").is_none());
         assert!(!schema.to_string().contains("PRIVATE"));
     }
