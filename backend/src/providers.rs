@@ -77,7 +77,7 @@ pub(crate) fn compatible_json(settings: &Settings) -> bool {
         && matches!(settings.format.as_str(), "prompt" | "json_object")
 }
 
-pub(crate) fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
+pub(crate) fn output_json_body<'a>(settings: &Settings, text: &'a str) -> Result<&'a str, Error> {
     // Some compatible chat models wrap their entire response in a Markdown
     // block. Only unwrap one complete block after the provider confirms success.
     let mut body = text;
@@ -92,7 +92,11 @@ pub(crate) fn decode_output(settings: &Settings, text: &str) -> Result<Value, Er
             }
         }
     }
-    serde_json::from_str(body).map_err(|_| Error::Output)
+    Ok(body)
+}
+
+pub(crate) fn decode_output(settings: &Settings, text: &str) -> Result<Value, Error> {
+    serde_json::from_str(output_json_body(settings, text)?).map_err(|_| Error::Output)
 }
 
 impl Client {

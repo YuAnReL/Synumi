@@ -3,7 +3,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
 /// Only static rules, schema paths, numeric positions and typed enums may cross
-/// the model boundary. No parser messages, identifiers or proposed content.
+/// the model boundary. Never send raw parser messages or rejected source text.
 #[derive(Debug, Serialize)]
 struct RejectedGraph {
     nodes: Vec<(usize, &'static str, Vec<Modality>)>,
@@ -16,6 +16,8 @@ pub struct ValidationIssue {
     pub code: &'static str,
     path: String,
     hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    json_error: Option<JsonDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<Field>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,12 +32,50 @@ pub struct ValidationIssue {
     rejected_graph: Option<Box<RejectedGraph>>,
 }
 
+#[derive(Debug, Serialize)]
+struct JsonDiagnostic {
+    reason: &'static str,
+    line: usize,
+    column: usize,
+    pos: usize,
+}
+
+// serde_json exposes locations but not its internal syntax error enum. Map only
+// known messages to fixed diagnostics. Never forward a deserializer's data.
+fn syntax_reason(error: &serde_json::Error) -> (&'static str, &'static str) {
+    let message = error.to_string();
+    let reason = message.split(" at line ").next().unwrap_or_default();
+    match reason {
+        "expected `:`" => ("expected_colon", "Insert a colon after the property name."),
+        "expected `,` or `}`" => ("object_separator", "Expected a comma between properties or } to close the object."),
+        "expected `,` or `]`" => ("array_separator", "Expected a comma between items or ] to close the array."),
+        "key must be a string" => ("unquoted_key", "Enclose each property name in double quotes."),
+        "expected value" => ("expected_value", "Supply a JSON value at this position. Remove any introductory prose."),
+        "expected ident" => ("invalid_literal", "Check the spelling of true, false or null."),
+        "trailing comma" => ("trailing_comma", "Remove the comma before the closing bracket or brace."),
+        "trailing characters" => ("extra_content", "Remove everything after the first complete JSON value."),
+        "invalid escape" => ("invalid_escape", r#"Use a valid JSON escape. Encode a literal backslash as \\."#),
+        "invalid number" | "number out of range" => ("invalid_number", "Use a finite number in JSON notation."),
+        "invalid unicode code point" | "lone leading surrogate in hex escape" | "unexpected end of hex escape" =>
+            ("invalid_unicode", "Check the four hex digits in each Unicode escape and any surrogate pair."),
+        "recursion limit exceeded" => ("nesting_limit", "Reduce the nesting depth of the JSON."),
+        "EOF while parsing a string" => ("unterminated_string", "Close the string with a double quote and check escapes."),
+        "EOF while parsing an object" => ("incomplete_object", "Complete the object and close it with }."),
+        "EOF while parsing a list" => ("incomplete_array", "Complete the array and close it with ]."),
+        "EOF while parsing a value" => ("incomplete_value", "Finish the missing or incomplete JSON value."),
+        s if s.starts_with("control character ") =>
+            ("control_character", r#"Escape control characters inside strings. Use \n for a newline."#),
+        _ => ("invalid_json", "Check the JSON syntax near this location."),
+    }
+}
+
 impl ValidationIssue {
     pub(super) fn new(code: &'static str, path: impl Into<String>, hint: &'static str) -> Self {
         Self {
             code,
             path: path.into(),
             hint,
+            json_error: None,
             field: None,
             target: None,
             action: None,
@@ -43,6 +83,31 @@ impl ValidationIssue {
             actual: None,
             rejected_graph: None,
         }
+    }
+
+    pub(super) fn json_syntax(
+        path: &'static str, source: &str, body: &str, error: serde_json::Error,
+    ) -> Self {
+        // The parser counts UTF-8 bytes within the extracted JSON. Report Unicode
+        // positions in the original response, including leading lines and fences.
+        let start = if body.is_empty() { source.len() } else { source.find(body).unwrap_or(0) };
+        let offset = if error.is_eof() {
+            body.len()
+        } else {
+            let line_start = body.split_inclusive('\n').take(error.line().saturating_sub(1))
+                .map(str::len).sum::<usize>();
+            (line_start + error.column()).saturating_sub(1).min(body.len())
+        };
+        let prefix = &source[..source.floor_char_boundary(start + offset)];
+        let (reason, hint) = syntax_reason(&error);
+        let mut issue = Self::invalid(path, hint);
+        issue.json_error = Some(JsonDiagnostic {
+            reason,
+            line: 1 + prefix.bytes().filter(|&b| b == b'\n').count(),
+            column: 1 + prefix.rsplit('\n').next().unwrap_or_default().chars().count(),
+            pos: prefix.chars().count(),
+        });
+        issue
     }
 
     pub(super) fn with_type(mut self, expected: &'static str, value: Option<&Value>) -> Self {
@@ -143,11 +208,9 @@ fn check_list<T: DeserializeOwned>(
 }
 
 pub(super) fn definition_error(raw: &str) -> ValidationIssue {
-    let Ok(value) = serde_json::from_str::<Value>(raw) else {
-        return ValidationIssue::invalid(
-            "definition",
-            "Return a complete JSON graph. Check quotes, escapes and closing brackets.",
-        );
+    let value = match serde_json::from_str::<Value>(raw) {
+        Ok(value) => value,
+        Err(error) => return ValidationIssue::json_syntax("definition", raw, raw, error),
     };
     if !value["version"]
         .as_u64()
@@ -179,11 +242,9 @@ pub(super) fn definition_error(raw: &str) -> ValidationIssue {
 }
 
 pub(super) fn arguments_error(raw: &str) -> ValidationIssue {
-    let Ok(value) = serde_json::from_str::<Value>(raw) else {
-        return ValidationIssue::invalid(
-            "arguments",
-            "Return valid JSON for arguments, with no prose or trailing commas.",
-        );
+    let value = match serde_json::from_str::<Value>(raw) {
+        Ok(value) => value,
+        Err(error) => return ValidationIssue::json_syntax("arguments", raw, raw, error),
     };
     if let Some(operations) = value.get("operations") {
         if let Err(issue) = check_list::<PatchOperation>(
@@ -256,6 +317,31 @@ impl Workflow {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn json_syntax_reports_safe_unicode_positions_and_distinguishes_schema_errors() {
+        for (raw, reason, line, column, pos) in [
+            ("{\"a\":1,}", "trailing_comma", 1, 8, 7),
+            ("{\"a\":1} {}", "extra_content", 1, 9, 8),
+            ("{\"a\":\"x\\q\"}", "invalid_escape", 1, 9, 8),
+            ("{\"a\":\"中🙂", "unterminated_string", 1, 9, 8),
+            ("{\"a\":\"中🙂\n\"}", "control_character", 1, 9, 8),
+            ("{\"a\":\n", "incomplete_value", 2, 1, 6),
+            ("{\"a\":1", "incomplete_object", 1, 7, 6),
+            ("{\"a\": [1", "incomplete_array", 1, 9, 8),
+            ("{\"secret\":\"PRIVATE\",\n\"kind\" 0}", "expected_colon", 2, 8, 28),
+            ("{\"a\":}", "expected_value", 1, 6, 5),
+            ("", "incomplete_value", 1, 1, 0),
+        ] {
+            let issue = json!(definition_error(raw));
+            assert_eq!(issue["json_error"], json!({ "reason":reason,"line":line,"column":column,"pos":pos }), "{reason}");
+            assert!(!issue.to_string().contains("PRIVATE"));
+        }
+        let schema = json!(arguments_error(r#"{"operations":[{"op":"PRIVATE"}]}"#));
+        assert_eq!(schema["path"], "arguments.operations[0]");
+        assert!(schema.get("json_error").is_none());
+        assert!(!schema.to_string().contains("PRIVATE"));
+    }
 
     fn image_form() -> Value {
         json!({

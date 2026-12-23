@@ -3,7 +3,7 @@ use super::{
     TestExpectation, ValidationIssue, Workflow,
 };
 use crate::{
-    providers::{compatible_json, decode_output, StructuredRequest},
+    providers::{compatible_json, output_json_body, StructuredRequest},
     Client, Error, Settings,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ fn author_instructions(settings: &Settings, request: &AuthorRequest, context: &V
     };
     let repair = if context.get("validation_error").is_some() {
         r#"
-Your previous action was rejected. No change was applied. validation_error uses zero-based positions in that proposal or its resulting graph. Use tool_context.revision for a patch against the accepted draft. A route controls execution. A wire carries data. Compare declared modalities and incoming wires with the user's requested inputs."#
+Your previous action was rejected. No change was applied. Array indices in validation_error.path start at zero. For JSON syntax errors, json_error.line and column start at one and pos starts at zero, counting Unicode characters in the previous reply or the decoded string named by path. Correct the syntax and return one complete JSON object. Use tool_context.revision for a patch against the accepted draft. A route controls execution. A wire carries data. Compare declared modalities and incoming wires with the user's requested inputs."#
     } else {
         ""
     };
@@ -758,8 +758,10 @@ pub async fn author_with_diagnostics(
             Err(Error::ContextLimit) if !compact => continue,
             Err(error) => return Err(AuthorError::Provider(error)),
             Ok(text) => {
-                let value = decode_output(&settings, &text).map_err(|_| AuthorError::Invalid(
-                    ValidationIssue::invalid("reply", "Return exactly one complete JSON object. Remove prose and Markdown and check escaping.")))?;
+                let body = output_json_body(&settings, &text).map_err(|_| AuthorError::Invalid(
+                    ValidationIssue::invalid("reply", "Remove the invalid Markdown wrapper and return one JSON object.")))?;
+                let value = serde_json::from_str(body).map_err(|error| AuthorError::Invalid(
+                    ValidationIssue::json_syntax("reply", &text, body, error)))?;
                 let mut reply = decode_reply(&settings, value).map_err(AuthorError::Invalid)?;
                 reply.requires_patch = input.get("workflow_index").is_some();
                 return Ok(reply);
@@ -890,10 +892,72 @@ mod tests {
             if complete {
                 let AuthorError::Invalid(issue) = error else { panic!("expected repair feedback") };
                 assert_eq!(json!(issue)["path"], "reply");
+                assert_eq!(json!(issue)["json_error"], json!({
+                    "reason":"unquoted_key","line":1,"column":2,"pos":1
+                }));
             } else {
                 assert!(matches!(error, AuthorError::Provider(Error::Incomplete)));
             }
         }
+    }
+
+    #[test]
+    fn syntax_locations_in_string_fields_are_relative_to_the_decoded_field() {
+        let req = request(Some(super::super::default_polish(&Value::Null)));
+        for (kind, path, body) in [
+            ("patch", "arguments", "{\n  \"operations\": [1 2]}"),
+            ("draft", "definition", "{\n  \"nodes\": [1 2]}"),
+        ] {
+            let mut value = json!({"kind":kind,"message":"","definition":"","scripts":[],"arguments":"{}"});
+            value[path] = json!(body);
+            let reply: AuthorReply = serde_json::from_value(value).unwrap();
+            let issue = json!(reply.checked(&req, Some("current")).err().unwrap());
+            assert_eq!(issue["action"], kind);
+            assert_eq!(issue["path"], path);
+            let pos = body.find('2').unwrap();
+            assert_eq!(issue["json_error"], json!({
+                "reason":"array_separator","line":2,"column":pos-1,"pos":pos
+            }));
+        }
+    }
+
+    #[tokio::test]
+    async fn repair_request_carries_original_unicode_location_without_rejected_text() {
+        use crate::providers::tests::{accept_mock_peer, compatible_settings, loopback_client, mock_server, read_request};
+        use std::io::Write;
+        let (base, server) = mock_server(|listener, mut stream| {
+            let respond = |stream: &mut std::net::TcpStream, content: &str| {
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]});
+                let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            };
+            read_request(&mut stream);
+            respond(&mut stream, "\n```json\r\n{\r\n  \"名称\":\"票🙂\" \"PRIVATE\":1}\r\n```");
+            let mut next = accept_mock_peer(&listener);
+            let (_, body) = read_request(&mut next);
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            let input: Value = serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+            let issue = &input["validation_error"];
+            assert_eq!(issue["path"], "reply");
+            assert_eq!(issue["json_error"], json!({
+                "reason":"object_separator","line":4,"column":13,"pos":25
+            }));
+            assert!(!input.to_string().contains("PRIVATE"));
+            let reply = json!({"kind":"patch","message":"Updated","definition":{},"scripts":[],
+                "arguments":{"revision":"r1","operations":[{"op":"set_name","name":"Updated"}]}});
+            respond(&mut next, &reply.to_string());
+        });
+        let client = loopback_client();
+        let settings = compatible_settings(&base, 3);
+        let req = request(Some(super::super::default_polish(&Value::Null)));
+        let mut context = json!({"state":{"revision":"r1"}});
+        let notes = Requirements::new();
+        let rejected = author(&client, &settings, Some("synthetic"), &req, &[], &notes, &context).await;
+        let Err(AuthorError::Invalid(issue)) = rejected else { panic!("expected invalid JSON") };
+        context["validation_error"] = json!(issue);
+        let reply = author(&client, &settings, Some("synthetic"), &req, &[], &notes, &context).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(reply.checked(&req, Some("r1")).unwrap().candidate.unwrap().name, "Updated");
     }
 
     #[test]
