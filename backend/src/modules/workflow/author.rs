@@ -3,7 +3,7 @@ use super::{
     TestExpectation, ValidationIssue, Workflow,
 };
 use crate::{
-    providers::{compatible_json, output_json_body, StructuredRequest},
+    providers::{compatible_json, output_json_body, RequestLimits, StructuredRequest},
     Client, Error, Settings,
 };
 use serde::{Deserialize, Serialize};
@@ -731,6 +731,34 @@ pub async fn author_with_diagnostics(
     context: &Value,
     diagnostics: &mut AuthorDiagnostics,
 ) -> Result<AuthorReply, AuthorError> {
+    author_for(
+        AuthorPurpose::Draft, client, settings, secret, request, capabilities, notes, context, diagnostics,
+    )
+    .await
+}
+
+/// Selected by the caller, independent of the prompt or the action the model returns.
+#[derive(Clone, Copy)]
+pub enum AuthorPurpose {
+    Draft,
+    SuggestTestExpectation,
+}
+
+pub async fn author_for(
+    purpose: AuthorPurpose,
+    client: &Client,
+    settings: &Settings,
+    secret: Option<&str>,
+    request: &AuthorRequest,
+    capabilities: &[Modality],
+    notes: &Requirements,
+    context: &Value,
+    diagnostics: &mut AuthorDiagnostics,
+) -> Result<AuthorReply, AuthorError> {
+    let limits = match purpose {
+        AuthorPurpose::Draft => RequestLimits::WORKFLOW_DRAFT,
+        AuthorPurpose::SuggestTestExpectation => RequestLimits::standard(settings),
+    };
     let previous = diagnostics.reply.take()
         .filter(|reply| reply.matches(settings, request, context));
     diagnostics.configured_max_output_tokens = settings.max_tokens;
@@ -795,6 +823,7 @@ pub async fn author_with_diagnostics(
                 &[],
                 |_| {},
                 &mut diagnostics.usage,
+                limits,
             )
             .await;
         match response {

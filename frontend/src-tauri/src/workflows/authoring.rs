@@ -65,7 +65,10 @@ impl AuthorRuntime for DesktopAuthor<'_> {
         &self, generate: &Generate, notes: &Requirements, context: &Value,
         diagnostics: &mut workflow::AuthorDiagnostics,
     ) -> Result<workflow::AuthorAction, AuthorError<&'static str>> {
-        self.host.author_workflow(&generate.request, generate.profile.as_deref(), notes, context, diagnostics).await
+        self.host.author_workflow(
+            workflow::AuthorPurpose::Draft, &generate.request, generate.profile.as_deref(),
+            notes, context, diagnostics,
+        ).await
     }
 
     async fn debug(&self, store: &Workflows, run: DebugRun) -> Result<Value, &'static str> {
@@ -440,7 +443,10 @@ impl Workflows {
             "sample_available":true,"expectations_remaining":1,"reads_remaining":0,"trial_runs_remaining":0},
             "test_case":test_case,"last_result":report_summary(record)});
         let reply = host
-            .author_workflow(&request, profile, &notes, &context, &mut Default::default())
+            .author_workflow(
+                workflow::AuthorPurpose::SuggestTestExpectation, &request, profile, &notes,
+                &context, &mut Default::default(),
+            )
             .await.map_err(|error| error.code())?;
         if reply.kind != AuthorKind::SetExpectation {
             return Ok(());

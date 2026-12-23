@@ -3,7 +3,27 @@ use reqwest::{header::CONTENT_TYPE, Response};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, env, time::Duration};
 
-const LIMIT: usize = 2 * 1024 * 1024;
+const STANDARD_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub(crate) struct RequestLimits {
+    timeout: Duration,
+    response_bytes: usize,
+}
+
+impl RequestLimits {
+    pub(crate) const WORKFLOW_DRAFT: Self = Self {
+        timeout: Duration::from_secs(600),
+        response_bytes: 32 * 1024 * 1024,
+    };
+
+    pub(crate) fn standard(settings: &Settings) -> Self {
+        Self {
+            timeout: Duration::from_secs(settings.timeout),
+            response_bytes: STANDARD_RESPONSE_BYTES,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -123,7 +143,9 @@ impl Client {
         usage: &mut RequestUsage,
     ) -> Result<Value, Error> {
         let text = self
-            .completed_text_with_usage(settings, secret, prompt, media, on_text, usage)
+            .completed_text_with_usage(
+                settings, secret, prompt, media, on_text, usage, RequestLimits::standard(settings),
+            )
             .await?;
         decode_output(settings, &text)
     }
@@ -137,6 +159,7 @@ impl Client {
         media: &[MediaPart],
         mut on_text: impl FnMut(&str) + Send,
         usage: &mut RequestUsage,
+        limits: RequestLimits,
     ) -> Result<String, Error> {
         *usage = RequestUsage::default();
         let account = settings.provider == "openai_chatgpt";
@@ -149,14 +172,16 @@ impl Client {
             .or(environment_key.as_deref())
             .filter(|key| valid_key(key))
             .ok_or(Error::Authorization)?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(settings.timeout);
+        let deadline = tokio::time::Instant::now() + limits.timeout;
         let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media, usage))
             .await
             .map_err(|_| Error::Timeout)??;
         let mut metadata = ResponseMetadata { usage: *usage, rejected: None };
         let result = tokio::time::timeout_at(
             deadline,
-            read_provider_response(response, &settings.provider, &mut on_text, &mut metadata),
+            read_provider_response(
+                response, &settings.provider, &mut on_text, &mut metadata, limits.response_bytes,
+            ),
         )
         .await;
         *usage = metadata.usage;
@@ -208,7 +233,9 @@ impl Client {
         match response.status().as_u16() {
             200..=299 => {}
             status @ (400 | 413 | 422) => {
-                let context_limit = tokio::time::timeout(Duration::from_secs(2), read_json(response))
+                let context_limit = tokio::time::timeout(
+                    Duration::from_secs(2), read_json(response, STANDARD_RESPONSE_BYTES),
+                )
                     .await.ok().and_then(Result::ok)
                     .is_some_and(|body| {
                         usage.record(&body["usage"]);
@@ -233,6 +260,7 @@ async fn read_provider_response(
     provider: &str,
     on_text: &mut impl FnMut(&str),
     metadata: &mut ResponseMetadata,
+    max_bytes: usize,
 ) -> Result<String, Error> {
     let content_type_header = response.headers().get(CONTENT_TYPE);
     let content_type = content_type_header
@@ -243,12 +271,12 @@ async fn read_provider_response(
         || (provider == "openai_chatgpt"
             && (content_type_header.is_none() || content_type.as_deref() == Some("text/plain")))
     {
-        return read_event_stream(response, provider, on_text, metadata).await;
+        return read_event_stream(response, provider, on_text, metadata, max_bytes).await;
     }
     if provider == "openai_chatgpt" || content_type.as_deref() != Some("application/json") {
         return Err(Error::Output);
     }
-    let result = read_json(response).await?;
+    let result = read_json(response, max_bytes).await?;
     metadata.usage.record(&result["usage"]);
     if context_limit_error(&result["error"]) {
         return Err(Error::ContextLimit);
@@ -413,17 +441,17 @@ fn json_error(error: serde_json::Error) -> Error {
     }
 }
 
-fn check_size(current: usize, added: usize) -> Result<(), Error> {
-    if added > LIMIT.saturating_sub(current) {
+fn check_size(current: usize, added: usize, max_bytes: usize) -> Result<(), Error> {
+    if added > max_bytes.saturating_sub(current) {
         return Err(Error::Output);
     }
     Ok(())
 }
 
-async fn read_json(mut response: Response) -> Result<Value, Error> {
+async fn read_json(mut response: Response, max_bytes: usize) -> Result<Value, Error> {
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(response_error)? {
-        check_size(data.len(), chunk.len())?;
+        check_size(data.len(), chunk.len(), max_bytes)?;
         data.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&data).map_err(json_error)
@@ -909,6 +937,7 @@ async fn read_event_stream(
     provider: &str,
     on_text: &mut impl FnMut(&str),
     metadata: &mut ResponseMetadata,
+    max_bytes: usize,
 ) -> Result<String, Error> {
     let mut stream = match provider {
         "openai_chatgpt" | "openai_api" => ProviderStream::Responses(EventStream::default()),
@@ -920,7 +949,7 @@ async fn read_event_stream(
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(response_error)? {
         for segment in chunk.split_inclusive(|byte| *byte == b'\n') {
-            check_size(total, segment.len())?;
+            check_size(total, segment.len(), max_bytes)?;
             total += segment.len();
             partial.extend_from_slice(segment);
             if segment.ends_with(b"\n") {
@@ -1207,6 +1236,100 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn only_draft_generation_can_read_large_responses_on_the_shared_client() {
+        use crate::modules::workflow::{
+            author_for, AuthorDiagnostics, AuthorError, AuthorKind, AuthorPurpose, AuthorRequest,
+            Requirements,
+        };
+
+        let client = loopback_client();
+        let request = AuthorRequest {
+            instruction: "Create a workflow".into(), turn: 1, draft: None, recent: vec![],
+            input_modalities: vec![], input_source: None,
+        };
+        let action = json!({"kind":"finish","message":"Ready","definition":"","scripts":[],"arguments":""}).to_string();
+        let stream = sse(&[json!({"choices":[{"index":0,"finish_reason":"stop",
+            "delta":{"content":action}}]})]) + "data: [DONE]\r\n\r\n";
+        let json = json!({"choices":[{"index":0,"finish_reason":"stop",
+            "message":{"role":"assistant","content":action}}]}).to_string();
+        let mib = 1024 * 1024;
+        for (streaming, size, purpose, accepted) in [
+            (true, 32 * mib, AuthorPurpose::Draft, true),
+            (true, 32 * mib + 1, AuthorPurpose::Draft, false),
+            (false, 2 * mib + 1, AuthorPurpose::Draft, true),
+            (false, 2 * mib + 1, AuthorPurpose::SuggestTestExpectation, false),
+            (true, 2 * mib, AuthorPurpose::SuggestTestExpectation, true),
+            (true, 2 * mib + 1, AuthorPurpose::SuggestTestExpectation, false),
+        ] {
+            let body = if streaming { stream.clone() } else { json.clone() };
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let _ = read_request(&mut conn);
+                let ct = if streaming { "text/event-stream" } else { "application/json" };
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n").unwrap();
+                let mut padding = size - body.len();
+                if streaming {
+                    // Keep the action small while the stream crosses multiple read boundaries.
+                    let comment = ":".to_owned() + &"x".repeat(8190) + "\n";
+                    while padding >= comment.len() + 2 {
+                        conn.write_all(comment.as_bytes()).unwrap();
+                        padding -= comment.len();
+                    }
+                    write!(conn, ":{}\n", "x".repeat(padding - 2)).unwrap();
+                } else {
+                    conn.write_all(&vec![b' '; padding]).unwrap();
+                }
+                conn.write_all(body.as_bytes()).unwrap();
+            });
+            let settings = compatible_settings(&base, 5);
+            let reply = author_for(
+                purpose, &client, &settings, Some("synthetic"), &request, &[],
+                &Requirements::new(), &json!({}), &mut AuthorDiagnostics::default(),
+            ).await;
+            worker.join().unwrap();
+            if accepted {
+                assert_eq!(reply.unwrap().kind, AuthorKind::Finish);
+            } else {
+                assert!(matches!(reply, Err(AuthorError::Provider(Error::Output))));
+            }
+        }
+
+        // A subsequent ordinary model call on this client still has the standard cap.
+        let (base, worker) = mock_server(move |_, mut conn| {
+            let _ = read_request(&mut conn);
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", 2 * mib + 1).unwrap();
+            conn.write_all(&vec![b' '; 2 * mib + 1 - json.len()]).unwrap();
+            conn.write_all(json.as_bytes()).unwrap();
+        });
+        assert_eq!(probe(&client, &compatible_settings(&base, 5), "synthetic", |_| {}).await, Err(Error::Output));
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_draft_can_outlast_the_configured_timeout_without_changing_settings() {
+        use crate::modules::workflow::{author, AuthorKind, AuthorRequest, Requirements};
+
+        let (base, worker) = mock_server(|_, mut conn| {
+            let _ = read_request(&mut conn);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+            thread::sleep(Duration::from_millis(1100));
+            let action = json!({"kind":"finish","message":"Done","definition":"","scripts":[],"arguments":""});
+            let frame = json!({"choices":[{"index":0,"finish_reason":"stop","delta":{"content":action.to_string()}}]});
+            write!(conn, "data: {frame}\n\ndata: [DONE]\n\n").unwrap();
+        });
+        let settings = compatible_settings(&base, 1);
+        let request = AuthorRequest {
+            instruction: "Create a workflow".into(), turn: 1, draft: None, recent: vec![],
+            input_modalities: vec![], input_source: None,
+        };
+        let reply = author(&loopback_client(), &settings, Some("synthetic"), &request, &[],
+            &Requirements::new(), &json!({})).await.unwrap();
+        worker.join().unwrap();
+        assert_eq!(reply.kind, AuthorKind::Finish);
+        assert_eq!(RequestLimits::WORKFLOW_DRAFT.timeout, Duration::from_secs(600));
+        assert_eq!(settings.timeout, 1);
+    }
+
+    #[tokio::test]
     async fn author_never_applies_or_repairs_a_provider_interruption() {
         use crate::modules::workflow::{
             author_with_diagnostics, AuthorDiagnostics, AuthorError, AuthorRequest, Requirements,
@@ -1360,6 +1483,7 @@ pub(crate) mod tests {
                     &[],
                     |_| {},
                     &mut counts,
+                    RequestLimits::standard(&settings),
                 )
                 .await;
             server.join().unwrap();
@@ -1440,7 +1564,7 @@ pub(crate) mod tests {
                     ack.send(()).unwrap();
                 }
                 raw.push_str(text);
-            }, &mut ResponseMetadata::default())
+            }, &mut ResponseMetadata::default(), STANDARD_RESPONSE_BYTES)
             .await;
             worker.join().unwrap();
             assert_eq!(
@@ -1741,7 +1865,7 @@ pub(crate) mod tests {
                 write!(conn, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             });
             let response = client.get(base).send().await.unwrap();
-            let result = read_provider_response(response, "openai_chatgpt", &mut |_| {}, &mut ResponseMetadata::default())
+            let result = read_provider_response(response, "openai_chatgpt", &mut |_| {}, &mut ResponseMetadata::default(), STANDARD_RESPONSE_BYTES)
                 .await
                 .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| Error::Output))
                 .and_then(|value| {
@@ -1784,6 +1908,7 @@ pub(crate) mod tests {
                 "openai_chatgpt",
                 &mut |_| {},
                 &mut ResponseMetadata::default(),
+                STANDARD_RESPONSE_BYTES,
             ),
         )
         .await;

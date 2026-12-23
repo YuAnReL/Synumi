@@ -52,6 +52,8 @@ Synumi can apply directly in supported fields such as native text boxes, compati
 
 For API providers, **Model provider → Advanced options** sets the maximum output per workflow Agent reply. **Workflow model configuration** in each workflow sets a separate maximum per model call. Both default to 32,768 tokens. Previews use the edited workflow limit immediately. Save the workflow to apply it to normal runs. The workflow limit stays local. A model or a smaller context window can reduce the effective limit.
 
+Each Dashboard Agent request to create, edit, or repair a draft has a separate 10-minute timeout and a 32 MiB response limit including streaming events. A turn can make several requests. You can stop generation earlier. The standard timeout (60 seconds by default, configurable from 1 to 120 seconds) and 2 MiB response limit still apply to preview and normal workflow nodes, connection tests, and test expectation suggestions after a manual preview.
+
 **OpenRouter** has separate text and image model IDs. Both default to `openai/gpt-6-luna`. The workflow Agent and text-only steps use the text model. A step that takes an image uses the image model even without a text question. The connection test checks only the text model. Choose an image-capable endpoint before creating a workflow.
 
 New workflows keep a local copy of the model settings when you open the draft. Changing the provider later leaves that copy intact. Inspect the models in **Workflow model configuration**. OpenAI and Anthropic use one model ID. For an OpenAI-compatible endpoint whose image support is unknown, confirm it supports images before selecting **Image** and saving a configuration copy.

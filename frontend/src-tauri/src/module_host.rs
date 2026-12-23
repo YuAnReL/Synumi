@@ -166,6 +166,7 @@ impl ModuleHost {
 
     pub async fn author_workflow(
         &self,
+        purpose: workflow::AuthorPurpose,
         request: &AuthorRequest,
         profile: Option<&str>,
         notes: &Requirements,
@@ -174,7 +175,8 @@ impl ModuleHost {
     ) -> Result<AuthorAction, AuthorError<&'static str>> {
         let (settings, secret) = self.provider().await.map_err(AuthorError::Provider)?;
         let capabilities = self.workflow_capabilities(profile).map_err(AuthorError::Provider)?;
-        let reply = workflow::author_with_diagnostics(
+        let reply = workflow::author_for(
+            purpose,
             &self.client,
             &settings,
             secret.as_deref(),
