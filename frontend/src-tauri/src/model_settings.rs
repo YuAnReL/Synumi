@@ -22,6 +22,7 @@ const FIELDS: &[&str] = &[
     "openrouter_image_model",
     "base_url",
     "model_reasoning_effort",
+    "workflow_agent_reasoning_effort",
     "timeout_seconds",
     "max_output_tokens",
     "response_format",
@@ -95,6 +96,9 @@ impl ModelSettings {
         let file = self.file()?;
         file.settings().ok_or(INVALID)?;
         let mut settings = file.view()["settings"].take();
+        if let Some(fields) = settings.as_object_mut() {
+            fields.remove("workflow_agent_reasoning_effort");
+        }
         if settings["provider"] == "openrouter" && settings.get("openrouter_image_model").is_none() {
             settings["openrouter_image_model"] = json!(DEFAULT_OPENROUTER_MODEL);
         }

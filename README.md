@@ -56,6 +56,8 @@ Each Dashboard Agent request to create, edit, or repair a draft has a separate 1
 
 **OpenRouter** has separate text and image model IDs. Both default to `openai/gpt-6-luna`. The workflow Agent and text-only steps use the text model. A step that takes an image uses the image model even without a text question. The connection test checks only the text model. Choose an image-capable endpoint before creating a workflow.
 
+For **OpenRouter**, **Advanced options → Workflow Agent · Reasoning** follows the general reasoning setting unless you choose a different level or **Provider default**. This choice only affects draft creation, editing and repair. It stays out of workflow profiles, previews and normal runs. For `z-ai/glm-5.3-flash`, the Agent offers Low, High and Max. Other models may support only some of the listed levels.
+
 New workflows keep a local copy of the model settings when you open the draft. Changing the provider later leaves that copy intact. Inspect the models in **Workflow model configuration**. OpenAI and Anthropic use one model ID. For an OpenAI-compatible endpoint whose image support is unknown, confirm it supports images before selecting **Image** and saving a configuration copy.
 
 For **OpenRouter** and **OpenAI compatible** services, a connection test checks a short reply. Generating a workflow requires a longer JSON response. If Synumi can’t read it, try **Advanced options → JSON output → JSON object** if your service supports it. Check the output token limit if replies are cut short. Review the generated steps and test with a sample before publishing.

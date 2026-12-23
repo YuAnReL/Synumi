@@ -206,7 +206,32 @@ function keyHint() {
   setMessage("api-key-status", savedAtSameEndpoint ? "storedKeyHint" : "apiKeyHint");
 }
 
-function providerFields() {
+function renderAgentReasoning(selected) {
+  const control = byId("agent-reasoning");
+  const router = providerPicker.value === "openrouter";
+  byId("agent-reasoning-label").hidden = !router;
+  control.disabled = !router;
+  if (!router) {
+    control.replaceChildren();
+    control.value = "";
+    return;
+  }
+  const modelId = byId("model-name").value.trim().split(":")[0];
+  const levels = modelId === "z-ai/glm-5.3-flash"
+    ? ["low", "high", "max"]
+    : ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const keys = { "": "inheritReasoning", default: "providerDefault", none: "off", xhigh: "extraHigh" };
+  const choices = ["", "default", ...levels];
+  control.replaceChildren(...choices.map(value => {
+    const key = keys[value] || value;
+    const option = new Option(text(key), value);
+    option.dataset.i18n = key;
+    return option;
+  }));
+  control.value = choices.includes(selected) ? selected : "";
+}
+
+function providerFields(agentEffort = "") {
   const provider = providerPicker.value;
   const chatgpt = provider === "openai_chatgpt";
   const baseUrl = byId("model-base-url");
@@ -229,6 +254,7 @@ function providerFields() {
   else baseUrl.removeAttribute("aria-describedby");
   byId("output-format-label").hidden = !["openrouter", "openai_compatible"].includes(provider);
   byId("reasoning-label").hidden = provider === "anthropic";
+  renderAgentReasoning(agentEffort);
   keyHint();
 }
 
@@ -247,7 +273,7 @@ function renderModel(value) {
   byId("model-output-format").value = current.response_format || "prompt";
   byId("model-key-env").value = current.api_key_env || keyVariables[current.provider] || "";
   byId("model-api-key").value = "";
-  providerFields();
+  providerFields(current.workflow_agent_reasoning_effort);
 }
 
 providerPicker.addEventListener("change", (event) => {
@@ -270,6 +296,7 @@ providerPicker.addEventListener("change", (event) => {
   showTab(tab);
 });
 byId("model-base-url").addEventListener("input", keyHint);
+byId("model-name").addEventListener("input", () => renderAgentReasoning(byId("agent-reasoning").value));
 byId("model-panel").addEventListener("input", () => {
   if (modelStatus.dataset.i18n === "providerConnected") setMessage("model-status", "saveProviderHint");
 });
@@ -492,6 +519,9 @@ function providerPayload() {
   const selectedModel = provider === "openai_chatgpt" ? accountModelPicker.value : byId("model-name").value.trim();
   const settings = { provider, model: selectedModel, timeout_seconds: byId("model-timeout").valueAsNumber };
   if (provider === "openrouter") settings.openrouter_image_model = byId("model-image-name").value.trim();
+  if (provider === "openrouter" && byId("agent-reasoning").value) {
+    settings.workflow_agent_reasoning_effort = byId("agent-reasoning").value;
+  }
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;
   if (provider !== "openai_chatgpt") {
     settings.base_url = byId("model-base-url").value.trim();

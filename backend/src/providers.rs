@@ -1236,6 +1236,60 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn openrouter_agent_reasoning_only_changes_draft_requests() {
+        use crate::modules::workflow::{
+            author_for, AuthorDiagnostics, AuthorPurpose, AuthorRequest, Requirements,
+        };
+        let client = loopback_client();
+        let request = AuthorRequest {
+            instruction: "Create a workflow".into(), turn: 1, draft: None, recent: vec![],
+            input_modalities: vec![], input_source: None,
+        };
+        let mut config = json!({"provider":"openrouter","model":"z-ai/glm-5.3-flash",
+            "model_reasoning_effort":"high"});
+        for (purpose, level, expected) in [
+            (AuthorPurpose::Draft, None, Some("high")),
+            (AuthorPurpose::Draft, Some("low"), Some("low")),
+            (AuthorPurpose::SuggestTestExpectation, Some("low"), Some("high")),
+            (AuthorPurpose::Draft, Some("max"), Some("max")),
+            (AuthorPurpose::Draft, Some("default"), None),
+        ] {
+            if let Some(level) = level {
+                config["workflow_agent_reasoning_effort"] = json!(level);
+            }
+            let mut settings = Settings::parse(&config).unwrap();
+            let (base, worker) = mock_server(move |_, mut conn| {
+                let (_, body) = read_request(&mut conn);
+                let payload: Value = serde_json::from_slice(&body).unwrap();
+                if let Some(effort) = expected {
+                    assert_eq!(payload["reasoning"], json!({"effort":effort,"exclude":true}));
+                } else {
+                    assert!(payload.get("reasoning").is_none());
+                }
+                let action = json!({"kind":"finish","message":"Ready","definition":"","scripts":[],"arguments":""});
+                let reply = json!({"choices":[{"index":0,"finish_reason":"stop",
+                    "message":{"role":"assistant","content":action.to_string()}}]}).to_string();
+                write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+            });
+            settings.base_url = base;
+            let reply = author_for(
+                purpose, &client, &settings, Some("synthetic"), &request, &[],
+                &Requirements::new(), &json!({}), &mut AuthorDiagnostics::default(),
+            ).await;
+            worker.join().unwrap();
+            reply.unwrap();
+            assert_eq!(settings.effort.as_deref(), Some("high"));
+        }
+        for invalid in ["none", "medium", "minimal", "xhigh", "ultra", "unknown"] {
+            config["workflow_agent_reasoning_effort"] = json!(invalid);
+            assert!(Settings::parse(&config).is_none());
+        }
+        config["workflow_agent_reasoning_effort"] = json!("low");
+        config["provider"] = json!("openai_api");
+        assert!(Settings::parse(&config).is_none());
+    }
+
+    #[tokio::test]
     async fn only_draft_generation_can_read_large_responses_on_the_shared_client() {
         use crate::modules::workflow::{
             author_for, AuthorDiagnostics, AuthorError, AuthorKind, AuthorPurpose, AuthorRequest,

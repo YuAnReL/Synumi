@@ -16,6 +16,7 @@ const FIELDS: &[&str] = &[
     "model",
     "openrouter_image_model",
     "model_reasoning_effort",
+    "workflow_agent_reasoning_effort",
     "timeout_seconds",
     "base_url",
     "api_key_env",
@@ -131,6 +132,7 @@ pub struct Settings {
     pub base_url: String,
     pub credential_id: String,
     pub(crate) effort: Option<String>,
+    pub(crate) workflow_agent_effort: Option<String>,
     pub(crate) timeout: u64,
     pub(crate) max_tokens: u64,
     pub(crate) context_window: Option<usize>,
@@ -185,6 +187,22 @@ impl Settings {
             }
             None => None,
         };
+        let workflow_agent_effort = match settings.get("workflow_agent_reasoning_effort") {
+            None => None,
+            Some(value) if provider == "openrouter" => {
+                let level = value.as_str()?;
+                let allowed = if model.split(':').next() == Some("z-ai/glm-5.3-flash") {
+                    matches!(level, "default" | "low" | "high" | "max")
+                } else {
+                    matches!(level, "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+                };
+                if !allowed {
+                    return None;
+                }
+                Some(level.to_owned())
+            }
+            Some(_) => return None,
+        };
         let timeout = integer(settings, "timeout_seconds", 60, 1, 120)?;
         let context_window = settings.get("context_window_tokens")
             .and_then(Value::as_u64)
@@ -197,6 +215,7 @@ impl Settings {
             base_url: String::new(),
             credential_id: String::new(),
             effort,
+            workflow_agent_effort,
             timeout,
             max_tokens: OutputTokenLimit::default().0,
             context_window,

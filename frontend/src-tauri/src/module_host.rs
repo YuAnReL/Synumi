@@ -420,8 +420,14 @@ mod profile_tests {
         assert_eq!(pin_workflow_profile(&profiles, first.clone()).unwrap(), id);
         let mut next = first.clone();
         next["openrouter_image_model"] = json!("user/new-vision");
+        next["model_reasoning_effort"] = json!("high");
+        next["workflow_agent_reasoning_effort"] = json!("low");
         let updated = store.save(json!({"settings":next,"revision":view["revision"]})).unwrap();
         assert_eq!(updated["settings"]["openrouter_image_model"], "user/new-vision");
+        assert_eq!(store.read().unwrap()["settings"]["workflow_agent_reasoning_effort"], "low");
+        let defaults = store.workflow_defaults().unwrap();
+        assert_eq!(defaults["model_reasoning_effort"], "high");
+        assert!(defaults.get("workflow_agent_reasoning_effort").is_none());
         let new_id = pin_workflow_profile(&profiles, store.workflow_defaults().unwrap()).unwrap();
         assert_ne!(id, new_id);
         let saved: WorkflowProfile = serde_json::from_slice(

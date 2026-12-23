@@ -772,6 +772,11 @@ pub async fn author_for(
         })
         .unwrap_or(65_536);
     let mut settings = settings.clone();
+    if matches!(purpose, AuthorPurpose::Draft) {
+        if let Some(level) = settings.workflow_agent_effort.take() {
+            settings.effort = (level != "default").then_some(level);
+        }
+    }
     // Keep the existing input allowance on small windows. A 64K window can fit
     // the default 32K reply and still reserve 32K for the request and framing.
     let input_reserve = (window - window / 4).min(32_768);

@@ -1170,6 +1170,51 @@ test("OpenRouter defaults both IDs to Luna and saves the two choices independent
     "openrouter_image_model"));
 });
 
+test("OpenRouter Agent reasoning follows the text model and stays independent of general reasoning", async () => {
+  const { byId, requests, settle, submit, providerTab } = settingsFixture({
+    savedModel: { revision: "initial", settings: {
+      provider: "openrouter", model: "z-ai/glm-5.3-flash", openrouter_image_model: "other/vision",
+      model_reasoning_effort: "high",
+    } },
+    testConnection: async () => {},
+  });
+  await settle();
+  providerTab.dispatchEvent(new Event("click"));
+  const agent = byId("agent-reasoning");
+  const model = byId("model-name");
+  const provider = byId("model-provider");
+  const saved = () => requests.filter(r => r.action === "model_save").at(-1).value.settings;
+  assert.equal(agent.value, "");
+  assert.equal(agent.disabled, false);
+  assert.equal(byId("agent-reasoning-label").hidden, false);
+  assert.deepEqual(agent.children.map(o => o.value), ["", "default", "low", "high", "max"]);
+  agent.value = "low";
+  submit();
+  await settle();
+  assert.equal(saved().workflow_agent_reasoning_effort, "low");
+  assert.equal(saved().model_reasoning_effort, "high");
+  assert.equal(agent.value, "low");
+  model.value = "another/model";
+  model.dispatchEvent(new Event("input"));
+  assert.ok(agent.children.some(o => o.value === "medium"));
+  agent.value = "medium";
+  model.value = "z-ai/glm-5.3-flash:nitro";
+  model.dispatchEvent(new Event("input"));
+  assert.equal(agent.value, "");
+  submit();
+  await settle();
+  assert.ok(!Object.hasOwn(saved(), "workflow_agent_reasoning_effort"));
+  agent.value = "max";
+  provider.value = "openai_api";
+  provider.dispatchEvent(new Event("change"));
+  assert.equal(byId("agent-reasoning-label").hidden, true);
+  assert.equal(agent.disabled, true);
+  model.value = "gpt-6-luna";
+  submit();
+  await settle();
+  assert.ok(!Object.hasOwn(saved(), "workflow_agent_reasoning_effort"));
+});
+
 test("legacy OpenRouter settings keep the text ID and prefill only the missing image ID", async () => {
   const { byId, settle } = settingsFixture({ savedModel: {
     revision: "old", settings: { provider: "openrouter", model: "custom/text" },
