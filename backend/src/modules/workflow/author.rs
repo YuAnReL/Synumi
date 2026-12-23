@@ -423,7 +423,7 @@ impl AuthorReply {
                 }
             }
         }
-        validate_candidate(workflow, request)
+        validate_candidate(workflow, request, None)
     }
 }
 
@@ -443,6 +443,7 @@ fn patch_candidate(
     if operations.is_empty() || operations.len() > 128 {
         return Err(ValidationIssue::invalid("arguments.operations", "Provide 1 to 128 patch operations."));
     }
+    let origins = super::validation::PatchOrigins::new(&operations);
     for (index, operation) in operations.into_iter().enumerate() {
         match operation {
             PatchOperation::SetName { name } => draft.name = name,
@@ -524,12 +525,13 @@ fn patch_candidate(
             .filter(|current| &current.manifest.dependencies == declared)
             .and_then(|current| current.lock.clone());
     }
-    validate_candidate(draft, request)
+    validate_candidate(draft, request, Some(&origins))
 }
 
 fn validate_candidate(
     mut workflow: Workflow,
     request: &AuthorRequest,
+    origins: Option<&super::validation::PatchOrigins>,
 ) -> Result<Workflow, ValidationIssue> {
     if workflow.version == super::FILE_INPUT_VERSION
         && !request.draft.as_ref().is_some_and(|prior| prior.version == super::FILE_INPUT_VERSION)
@@ -560,10 +562,9 @@ fn validate_candidate(
             }
         }
     }
-    workflow
-        .validate_detailed()
+    workflow.validate_detailed()
         .and_then(|_| workflow.validate_candidate_wires())
-        .map_err(|issue| issue.with_graph(&workflow))?;
+        .map_err(|issue| issue.with_graph(&workflow).locate_origin(&workflow, origins))?;
     Ok(workflow)
 }
 
@@ -894,7 +895,36 @@ mod tests {
         assert_eq!(issue["path"], "definition.routes[1].to");
         assert!(!issue.to_string().contains("private-"));
         graph["nodes"][1]["type"] = json!("private-invalid");
-        assert_eq!(json!(check(&graph).err().unwrap())["path"], "definition.nodes[1]");
+        let invalid = json!(check(&graph).err().unwrap());
+        assert_eq!(invalid["path"], "definition.nodes[1].type");
+        assert_eq!(invalid["reason"], "unsupported_value");
+        assert!(!invalid.to_string().contains("private-invalid"));
+    }
+
+    #[test]
+    fn graph_indices_do_not_stand_in_for_patch_indices() {
+        let workflow = super::super::default_polish(&Value::Null);
+        let mut node = workflow.nodes[1].clone();
+        node.name.clear();
+        let removed = workflow.nodes[0].id.clone();
+        let original = json!(workflow);
+        let req = request(Some(workflow));
+        let change = || PatchOperation::SetNode{node:node.clone()};
+        let mut ops = vec![PatchOperation::RemoveNode{id:removed},change()];
+        let issue = json!(patch_candidate(&req, std::mem::take(&mut ops)).err().unwrap());
+        assert_eq!(issue["path"],"definition.nodes[0].name");
+        assert_eq!(issue["origin_path"],"arguments.operations[1].node");
+        let issue = json!(patch_candidate(&req,vec![change(),change()]).err().unwrap());
+        assert!(issue.get("origin_path").is_none());
+        let route = req.draft.as_ref().unwrap().routes[0].clone();
+        let mut bad = route.clone();
+        bad.to = "PRIVATE".into();
+        let issue = json!(patch_candidate(&req,vec![PatchOperation::SetRoutes{
+            from:route.from,routes:vec![bad]}]).err().unwrap());
+        assert_eq!(issue["reason"],"invalid_reference");
+        assert_eq!(issue["origin_path"],"arguments.operations[0].routes");
+        assert!(!issue.to_string().contains("PRIVATE"));
+        assert_eq!(json!(req.draft),original);
     }
 
     #[test]

@@ -111,6 +111,22 @@ async fn replay(actions: &[&'static str], outcomes: &[&'static str]) -> (Value, 
     (result.unwrap(), runtime.contexts.into_inner())
 }
 
+#[test]
+fn required_input_changes_are_reported_without_rejecting_optional_fields() {
+    let before = graph("baseline");
+    let mut after = before.clone();
+    after["nodes"][0]["fields"][0]["required"] = json!(false);
+    let draft: Workflow = serde_json::from_value(before).unwrap();
+    let candidate: Workflow = serde_json::from_value(after).unwrap();
+    candidate.validate().unwrap();
+    let event = history::change(Some(&draft), &candidate, "r1", "r2", false);
+    assert_eq!(event["required_input_change"], json!({"removed":["text"],"added":[]}));
+    assert_eq!(event["status"], "applied");
+    assert_eq!(draft.required_input_modalities(), [Modality::Text]);
+    assert!(history::change(Some(&draft), &draft, "r1", "r1", false)
+        .get("required_input_change").is_none());
+}
+
 #[tokio::test]
 async fn successful_preview_returns_without_a_finish_request() {
     for action in ["draft", "debug_workflow"] {

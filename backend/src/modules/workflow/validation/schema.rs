@@ -3,6 +3,8 @@
 use super::{AuthorKind, PatchOperation, ValidationIssue as Issue};
 use serde::Deserialize;
 use serde_json::Value;
+mod node;
+pub(super) use node::{definition, methods};
 
 pub(in crate::modules::workflow) const ACTIONS: &[&str] = &[
     "draft",
@@ -127,6 +129,7 @@ fn operation(v: &Value, path: &str) -> Issue {
     let mut issue = fields(v, path, spec)
         .or_else(|| extra(v, path, &allowed))
         .or_else(|| match op {
+            "set_node" => node::node(&v["node"], &format!("{path}.node")),
             "set_routes" => edges(v, path, "routes"),
             "set_wires" => edges(v, path, "wires"),
             "set_parameter" => parameter(&v["parameter"], &format!("{path}.parameter")),

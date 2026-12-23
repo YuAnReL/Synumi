@@ -1,8 +1,10 @@
-use super::{AuthorKind, Field, Modality, Node, NodeKind, PatchOperation, Route, Wire, Workflow};
-use serde::{de::DeserializeOwned, Serialize};
+use super::{AuthorKind, Field, Modality, NodeKind, PatchOperation, Workflow};
+use serde::Serialize;
 use serde_json::Value;
 
 mod schema;
+mod graph;
+pub(super) use graph::PatchOrigins;
 pub(super) use schema::{action_error, envelope_error, ACTIONS};
 
 /// Only static rules, schema paths, numeric positions and typed enums belong
@@ -174,6 +176,7 @@ impl ValidationIssue {
     pub(super) fn with_graph(mut self, graph: &Workflow) -> Self {
         self.scope = "candidate";
         self.stage = "graph";
+        self.locate_conflict(graph);
         let index = |id: &str| graph.nodes.iter().position(|node| node.id == id);
         let nodes = graph
             .nodes
@@ -233,29 +236,6 @@ impl ValidationIssue {
     }
 }
 
-// Serde's untagged legacy readers intentionally hide the nested failure.
-// On rejection only, locate a malformed element using the same typed readers.
-fn check_list<T: DeserializeOwned>(
-    value: &Value,
-    path: &str,
-    hint: &'static str,
-) -> Result<(), ValidationIssue> {
-    let items = value
-        .as_array()
-        .ok_or_else(|| ValidationIssue::invalid(path, "Supply a JSON array.").with_type("array", Some(value)))?;
-    for (index, item) in items.iter().enumerate() {
-        if T::deserialize(item).is_err() {
-            let issue = ValidationIssue::invalid(format!("{path}[{index}]"), hint);
-            return Err(if item.is_object() {
-                issue
-            } else {
-                issue.with_type("object", Some(item))
-            });
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn definition_error(raw: &str) -> ValidationIssue {
     let value = match serde_json::from_str::<Value>(raw) {
         Ok(value) => value,
@@ -279,13 +259,7 @@ pub(super) fn definition_error(raw: &str) -> ValidationIssue {
             "Supply the workflow name as a string.",
         );
     }
-    check_list::<Node>(&value["nodes"], "definition.nodes",
-        "Check id, name, type and required fields for this node type. Use the specified Input format for the graph version.")
-        .and_then(|_| check_list::<Route>(&value["routes"], "definition.routes",
-            "Use from and to node IDs and an optional branch exit."))
-        .and_then(|_| check_list::<Wire>(&value["wires"], "definition.wires",
-            "Use from, to and field. Use vision for images or video."))
-        .err()
+    schema::definition(&value)
         .unwrap_or_else(|| ValidationIssue::invalid("definition",
             "Check parameter and dependency types. Keep script sources, launch settings and extra keys outside the graph."))
 }
@@ -384,6 +358,67 @@ mod tests {
             "routes":[{"from":"src","to":"read"},{"from":"read","to":"out"}],
             "wires":[{"from":"src","to":"read","field":"vision"},{"from":"read","to":"out","field":"text"}]
         })
+    }
+
+    #[test]
+    fn node_diagnostics_distinguish_bad_encoding_from_unsupported_input_methods() {
+        let mut v = image_form();
+        let load = |graph:&Value| serde_json::from_value::<Workflow>(graph.clone()).unwrap();
+        let old = load(&v);
+        assert_eq!(old.form_fields()[0].methods.len(),3);
+        old.validate().unwrap();
+        let p = "definition.nodes[0].fields[0].methods";
+        v["nodes"][0]["fields"][0]["methods"] = json!("screenshot");
+        assert!(serde_json::from_value::<Workflow>(v.clone()).is_err());
+        let bad = json!(definition_error(&v.to_string()));
+        assert_eq!(bad["path"],p);
+        assert_eq!(bad["expected"],"array");
+        v["nodes"][0]["fields"][0]["methods"] = json!(["file","PRIVATE"]);
+        let unknown = json!(definition_error(&v.to_string()));
+        assert_eq!(unknown["path"],format!("{p}[1]"));
+        assert_eq!(unknown["allowed"],json!(["file","paste","screenshot"]));
+        assert!(!unknown.to_string().contains("PRIVATE"));
+        for (method,reason) in [("typing","unsupported_value"),("file","duplicate_method")] {
+            v["nodes"][0]["fields"][0]["methods"][1] = json!(method);
+            let draft = load(&v);
+            let issue = json!(draft.validate_detailed().unwrap_err().with_graph(&draft));
+            assert_eq!(issue["stage"],"graph");
+            assert_eq!(issue["reason"],reason);
+            assert_eq!(issue["path"],format!("{p}[1]"));
+            assert_eq!(issue["allowed"],unknown["allowed"]);
+        }
+        v["nodes"][0]["fields"][0]["required"] = json!("yes");
+        let patch = json!({"operations":[{"op":"set_node","node":v["nodes"][0]}]});
+        assert_eq!(json!(arguments_error(&patch.to_string()))["path"],
+            "arguments.operations[0].node.fields[0].required");
+    }
+
+    #[test]
+    fn links_duplicate_nodes_branches_scripts_and_edges_without_ids() {
+        let check = |graph:Value| {
+            let draft:Workflow = serde_json::from_value(graph).unwrap();
+            let issue = json!(draft.validate_detailed().unwrap_err().with_graph(&draft));
+            assert_eq!(issue["scope"],"candidate");
+            assert!(!issue.to_string().contains("PRIVATE"));
+            issue
+        };
+        let mut graph=image_form();
+        graph["nodes"][1]["id"]=json!("src");
+        assert_eq!(check(graph)["related_paths"][0],"definition.nodes[0].id");
+        let mut graph=image_form();
+        graph["nodes"][1]=json!({"id":"read","name":"read","type":"branch","default":"PRIVATE",
+            "cases":[{"exit":"PRIVATE","when":{"op":"empty_text"}}]});
+        let issue=check(graph);
+        assert_eq!(issue["path"],"definition.nodes[1].cases[0].exit");
+        assert_eq!(issue["related_paths"][0],"definition.nodes[1].default");
+        let mut graph=image_form();
+        graph["nodes"][0]["script"]=json!("scripts/PRIVATE.js");
+        graph["nodes"][1]=json!({"id":"read","name":"read","type":"program","script":"scripts/PRIVATE.js"});
+        assert_eq!(check(graph)["related_paths"][0],"definition.nodes[1].script");
+        let mut graph=image_form();
+        let first = graph["wires"][0].clone();
+        graph["wires"].as_array_mut().unwrap().push(first);
+        assert_eq!(check(graph)["related_paths"][0],"definition.wires[0]");
     }
 
     #[test]

@@ -72,7 +72,7 @@ pub(super) struct FormCapability {
 }
 
 impl Modality {
-    fn form(self) -> &'static FormCapability {
+    pub(super) fn form(self) -> &'static FormCapability {
         INPUT_CAPABILITIES.forms.iter().find(|form| form.modality == self)
             .expect("missing built-in form capability")
     }

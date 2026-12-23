@@ -121,6 +121,13 @@ pub(super) fn change(
         return event;
     };
     let mut diff = Vec::new();
+    let old = before.required_input_modalities();
+    let new = after.required_input_modalities();
+    let removed = old.iter().filter(|m| !new.contains(m)).collect::<Vec<_>>();
+    let added = new.iter().filter(|m| !old.contains(m)).collect::<Vec<_>>();
+    if !removed.is_empty() || !added.is_empty() {
+        event["required_input_change"] = json!({"removed":removed,"added":added});
+    }
     if before.name != after.name {
         diff.push(json!({"field":"name","before":before.name,"after":after.name}));
     }
