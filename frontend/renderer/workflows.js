@@ -1519,11 +1519,12 @@
         fillTestCase(result.test_case);
         if (showCase) ui("debug-options").open = true;
       }
-      turn.assistant = result.message || null;
+      const verified = result.verification && say(result.verification);
+      turn.assistant = result.message || verified || null;
       if (turn.assistant && new TextEncoder().encode(turn.assistant).length > 8192) turn.assistant = null;
       const notice = result.draft && result.notice === "workflowAgentInvalid"
         ? "workflowAgentFollowupInvalid" : result.notice;
-      const resultDetails = [result.message, result.verification && say(result.verification),
+      const resultDetails = [result.message, verified,
         result.verification_error && say(result.verification_error), notice && say(notice)].filter(Boolean);
       operation.progress.textContent = resultDetails.join("\n") || say("workflowAgentDone");
       ui("include-history").checked = false;

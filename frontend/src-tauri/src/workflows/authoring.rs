@@ -18,14 +18,60 @@ use tokio::sync::watch;
 
 mod evidence;
 mod history;
+#[cfg(test)]
+mod turn_tests;
 use evidence::report_summary;
 use history::History;
 
-const TOOL_LIMIT: usize = 6;
+const EDIT_LIMIT: usize = 3;
+const TRIAL_LIMIT: usize = 3;
+const READ_LIMIT: usize = 6;
+const BIND_LIMIT: usize = 2;
+const EXPECTATION_LIMIT: usize = 2;
 const REPAIR_LIMIT: usize = 2;
-const TRIAL_LIMIT: usize = 2;
 const CHUNK_BYTES: usize = 6 * 1024;
 const SAMPLE_BYTES: usize = 8192;
+
+// Keep the turn, quotas and stop decision identical for the desktop and scripted tests.
+trait AuthorRuntime {
+    fn progress(&self, generate: &Generate, key: &'static str);
+    fn dependencies_ready(&self, draft: &Workflow) -> bool;
+    async fn author(
+        &self, generate: &Generate, notes: &Requirements, context: &Value,
+        diagnostics: &mut workflow::AuthorDiagnostics,
+    ) -> Result<workflow::AuthorAction, AuthorError<&'static str>>;
+    async fn debug(&self, store: &Workflows, run: DebugRun) -> Result<Value, &'static str>;
+}
+
+struct DesktopAuthor<'a> {
+    app: &'a AppHandle,
+    host: &'a ModuleHost,
+}
+
+impl AuthorRuntime for DesktopAuthor<'_> {
+    fn progress(&self, generate: &Generate, key: &'static str) {
+        let _ = self.app.emit_to(
+            crate::settings::WINDOW,
+            "workflow-agent-progress",
+            json!({"session":generate.session,"request_id":generate.request_id,"key":key}),
+        );
+    }
+
+    fn dependencies_ready(&self, draft: &Workflow) -> bool {
+        self.host.dependencies_ready(draft)
+    }
+
+    async fn author(
+        &self, generate: &Generate, notes: &Requirements, context: &Value,
+        diagnostics: &mut workflow::AuthorDiagnostics,
+    ) -> Result<workflow::AuthorAction, AuthorError<&'static str>> {
+        self.host.author_workflow(&generate.request, generate.profile.as_deref(), notes, context, diagnostics).await
+    }
+
+    async fn debug(&self, store: &Workflows, run: DebugRun) -> Result<Value, &'static str> {
+        store.debug(self.app, self.host, run).await
+    }
+}
 
 #[derive(Default)]
 pub(super) struct AuthorSessions(Mutex<HashMap<String, AuthorSession>>);
@@ -128,29 +174,59 @@ impl AuthorSessions {
 
 #[derive(Default)]
 struct Limits {
-    actions: usize,
+    edits: usize,
     trials: usize,
+    debug_requests: usize,
+    reads: usize,
+    bindings: usize,
+    expectations: usize,
     repairs: usize,
 }
 
 impl Limits {
+    fn take_action(&mut self, kind: AuthorKind) -> Result<(), &'static str> {
+        let (used, limit, error) = match kind {
+            AuthorKind::Draft | AuthorKind::Patch => (&mut self.edits, EDIT_LIMIT, "workflowAgentEditLimit"),
+            AuthorKind::ReadWorkflow => (&mut self.reads, READ_LIMIT, "workflowAgentReadLimit"),
+            AuthorKind::BindInput => (&mut self.bindings, BIND_LIMIT, "workflowAgentBindLimit"),
+            AuthorKind::SetExpectation => (&mut self.expectations, EXPECTATION_LIMIT, "workflowAgentExpectationLimit"),
+            // Explicit requests can return a cached report or fail before a run starts.
+            AuthorKind::DebugWorkflow => (&mut self.debug_requests, TRIAL_LIMIT, "workflowAgentDebugLimit"),
+            AuthorKind::Question | AuthorKind::Finish => return Ok(()),
+        };
+        if *used >= limit {
+            return Err(error);
+        }
+        *used += 1;
+        Ok(())
+    }
+
     fn take_repair(&mut self) -> bool {
-        // Charge the rejected action and reserve room for its replacement.
-        if self.repairs == REPAIR_LIMIT || self.actions + 1 >= TOOL_LIMIT {
+        if self.repairs >= REPAIR_LIMIT {
             return false;
         }
         self.repairs += 1;
-        self.actions += 1;
         true
     }
 
-    fn take_trial(&mut self, automatic: bool) -> bool {
-        if self.trials == TRIAL_LIMIT || (automatic && self.actions == TOOL_LIMIT) {
+    fn take_trial(&mut self) -> bool {
+        if self.trials >= TRIAL_LIMIT {
             return false;
         }
         self.trials += 1;
-        self.actions += usize::from(automatic);
         true
+    }
+
+    fn remaining(&self) -> Value {
+        json!({
+            "edits_remaining":EDIT_LIMIT-self.edits,
+            "trial_runs_remaining":TRIAL_LIMIT-self.trials,
+            "debug_requests_remaining":TRIAL_LIMIT-self.debug_requests,
+            "reads_remaining":READ_LIMIT-self.reads,
+            "bindings_remaining":BIND_LIMIT-self.bindings,
+            "expectations_remaining":EXPECTATION_LIMIT-self.expectations,
+            "repairs_remaining":REPAIR_LIMIT-self.repairs,
+        })
     }
 }
 
@@ -209,6 +285,15 @@ impl Turn {
                 && (record["test_case"]["revision"] == case.revision
                     || record["test_evaluation"]["case_revision"] == case.revision)
         })
+    }
+
+    fn preview_passed(&self, generate: &Generate) -> bool {
+        self.current_trial().is_some()
+            && self.verification == "workflowAgentPreviewPassed"
+            && self.verification_error.is_none()
+            && self.trial_scope.as_ref() == Some(&TrialScope::new(generate))
+            && (generate.input_file.is_none() || self.file_alias.as_deref()
+                .is_some_and(|alias| file_alias(generate.request.draft.as_ref(), alias)))
     }
 
     fn snapshot(
@@ -329,7 +414,7 @@ impl Workflows {
         let mut test_case = case.snapshot();
         test_case["text"] = json!(case.sample.text.as_deref().map(|text| clipped(text, 4096)));
         let context = json!({"state":{"test_case_revision":case.revision,"has_expectation":false,
-            "sample_available":true,"tool_calls_remaining":1,"trial_runs_remaining":0},
+            "sample_available":true,"expectations_remaining":1,"reads_remaining":0,"trial_runs_remaining":0},
             "test_case":test_case,"last_result":report_summary(record)});
         let reply = host
             .author_workflow(&request, profile, &notes, &context, &mut Default::default())
@@ -358,6 +443,14 @@ impl Workflows {
         &self,
         app: &AppHandle,
         host: &ModuleHost,
+        generate: Generate,
+    ) -> Result<Value, &'static str> {
+        self.generate_with(&DesktopAuthor { app, host }, generate).await
+    }
+
+    async fn generate_with(
+        &self,
+        runtime: &impl AuthorRuntime,
         mut generate: Generate,
     ) -> Result<Value, &'static str> {
         generate.request.validate()?;
@@ -419,7 +512,7 @@ impl Workflows {
         };
         turn.history.local(&generate, &turn.revision);
         let initial_revision = turn.revision.clone();
-        let result = self.author_turn(app, host, &mut generate, &mut turn).await;
+        let result = self.author_turn(runtime, &mut generate, &mut turn).await;
         let mut sessions = self.authoring.0.lock().unwrap();
         if let Some(session) = sessions.get_mut(&generate.session) {
             if session.closed {
@@ -471,8 +564,7 @@ impl Workflows {
 
     async fn author_turn(
         &self,
-        app: &AppHandle,
-        host: &ModuleHost,
+        runtime: &impl AuthorRuntime,
         generate: &mut Generate,
         turn: &mut Turn,
     ) -> Result<Value, &'static str> {
@@ -495,6 +587,7 @@ impl Workflows {
         let mut message = String::new();
         let mut notice = None;
         let mut rejected_change = None;
+        let mut exhausted = HashSet::new();
         let mut last_result = Value::Null;
         let mut validation_error = None;
         while !turn.cancelled() {
@@ -520,9 +613,6 @@ impl Workflows {
                 "revision":turn.revision,
                 "profile":generate.profile,
                 "workflow_max_output_tokens":generate.max_output_tokens,
-                "tool_calls_remaining":TOOL_LIMIT - turn.limits.actions,
-                "trial_runs_remaining":TRIAL_LIMIT - turn.limits.trials,
-                "repairs_remaining":(REPAIR_LIMIT-turn.limits.repairs).min(TOOL_LIMIT.saturating_sub(turn.limits.actions+1)),
                 "draft_present":generate.request.draft.is_some(),
                 "last_trial":context["last_trial"],
                 "sample_available":turn.sample_file.is_some() || turn.sample.as_ref().is_some_and(|case| !case.sample.is_empty()),
@@ -535,12 +625,14 @@ impl Workflows {
                 "selected_trial_id":selected_trial.as_ref().map(|record| &record["id"]),
                 "actions":turn.activity,
             });
+            if let Value::Object(counts) = turn.limits.remaining() {
+                context["state"].as_object_mut().unwrap().extend(counts);
+            }
             let mut diagnostics = workflow::AuthorDiagnostics::default();
             let reply = tokio::select! {
                 biased;
                 _ = turn.cancel.changed() => break,
-                reply = host.author_workflow(&generate.request, generate.profile.as_deref(), &turn.notes,
-                    &context, &mut diagnostics) => reply,
+                reply = runtime.author(generate, &turn.notes, &context, &mut diagnostics) => reply,
             };
             if turn.cancelled() {
                 break;
@@ -565,7 +657,7 @@ impl Workflows {
                     }
                     validation_error = Some(json!(issue));
                     last_result = context["last_result"].take();
-                    progress(app, generate, "workflowAgentRepairing");
+                    runtime.progress(generate, "workflowAgentRepairing");
                     continue;
                 }
                 Err(error) if turn.changed || turn.trial.is_some() => {
@@ -593,11 +685,20 @@ impl Workflows {
                 }
                 break;
             }
-            if turn.limits.actions == TOOL_LIMIT {
-                notice = Some("workflowAgentActionLimit");
-                break;
+            if let Err(code) = turn.limits.take_action(kind) {
+                turn.history.record(user_turn, json!({"status":"rejected","kind":kind,
+                    "base":turn.revision,"applied":false,"issue":{"code":code},"request":diagnostics}));
+                if matches!(kind, AuthorKind::Draft | AuthorKind::Patch) {
+                    rejected_change = Some(code);
+                }
+                // Allow a different action, but never loop on an exhausted category.
+                if !exhausted.insert(code) {
+                    notice = Some(code);
+                    break;
+                }
+                last_result = json!({"error":code,"applied":false,"revision":turn.revision});
+                continue;
             }
-            turn.limits.actions += 1;
             let target = args
                 .node
                 .as_ref()
@@ -609,7 +710,7 @@ impl Workflows {
                 .map(|name| clipped(name, 128).to_owned());
             if let Some(candidate) = reply.candidate {
                 rejected_change = None;
-                progress(app, generate, "workflowAgentChecking");
+                runtime.progress(generate, "workflowAgentChecking");
                 let previous_launch = generate.launch_condition;
                 generate.select_launch(&candidate, args.suggested_launch_condition);
                 let launch_changed = previous_launch != generate.launch_condition;
@@ -637,14 +738,12 @@ impl Workflows {
                 }
                 generate.request.draft = Some(candidate);
                 turn.changed = true;
-                if !reply.message.trim().is_empty() {
-                    message = reply.message;
-                }
+                message = reply.message;
                 context["last_result"] = if let Err(error) = sample_result {
                     turn.verification_error = Some(error);
                     json!({"error":error})
                 } else if run && (generate.input_file.is_none() || turn.sample.is_some()) {
-                    self.preview(app, host, generate, turn, true).await
+                    self.preview(runtime, generate, turn).await
                 } else {
                     json!({"revision":turn.revision,"status":turn.verification})
                 };
@@ -663,7 +762,7 @@ impl Workflows {
                     json!({"error":"workflowInputBindings"})
                 };
             } else if kind == AuthorKind::ReadWorkflow {
-                progress(app, generate, "workflowAgentReading");
+                runtime.progress(generate, "workflowAgentReading");
                 let draft = generate
                     .request
                     .draft
@@ -693,7 +792,7 @@ impl Workflows {
                         .map(|_| ())
                 };
                 context["last_result"] = match sample_result {
-                    Ok(_) => self.preview(app, host, generate, turn, false).await,
+                    Ok(_) => self.preview(runtime, generate, turn).await,
                     Err(error) => json!({"error":error}),
                 };
             } else if kind == AuthorKind::SetExpectation {
@@ -724,8 +823,15 @@ impl Workflows {
             event["status"] = json!(status);
             event["new_execution"] = json!(executed);
             event["request"] = json!(diagnostics);
+            let completed = executed && rejected_change.is_none() && turn.preview_passed(generate);
+            if completed {
+                event["completed_by_preview"] = json!(true);
+            }
             turn.history.record(user_turn, event);
             turn.activity.push(activity);
+            if completed {
+                break;
+            }
         }
         if turn.cancelled() {
             return Err("workflowAgentCancelled");
@@ -899,11 +1005,9 @@ impl Workflows {
 
     async fn preview(
         &self,
-        app: &AppHandle,
-        host: &ModuleHost,
+        runtime: &impl AuthorRuntime,
         generate: &Generate,
         turn: &mut Turn,
-        automatic: bool,
     ) -> Value {
         if let Some(record) = turn.current_trial() {
             return report_summary(record);
@@ -911,9 +1015,7 @@ impl Workflows {
         if let Some(candidate) = generate.request.draft.as_ref().filter(|draft| draft.scripted_input().is_some()) {
             if turn.sample.as_ref().is_none_or(|case| !supports_sample(candidate, &case.sample, turn.sample_file.is_some())) {
                 turn.verification_error = Some("workflowSampleRequired");
-                if turn.cancelled() || !turn.limits.take_trial(automatic) {
-                    return json!({"error":"workflowAgentActionLimit","revision":turn.revision});
-                }
+                // Checking missing inputs does not execute the workflow or lock the sample.
                 if let Ok(workspace) = self.capture_workspace() {
                     let result = tokio::select! {
                         biased;
@@ -927,7 +1029,7 @@ impl Workflows {
         }
         let trial = async {
             let candidate = generate.request.draft.as_ref().ok_or("workflowMissing")?;
-            if !host.dependencies_ready(candidate) {
+            if !runtime.dependencies_ready(candidate) {
                 return Err("workflowDependenciesNotPrepared");
             }
             let sample = turn
@@ -935,15 +1037,18 @@ impl Workflows {
                 .as_ref()
                 .filter(|sample| supports_sample(candidate, &sample.sample, turn.sample_file.is_some()))
                 .ok_or("workflowSampleRequired")?;
-            if turn.cancelled() || !turn.limits.take_trial(automatic) {
-                return Err("workflowAgentActionLimit");
+            if turn.cancelled() {
+                return Err("workflowAgentCancelled");
+            }
+            if !turn.limits.take_trial() {
+                return Err("workflowAgentTrialLimit");
             }
             let key = if turn.limits.trials == 1 {
                 "workflowTesting"
             } else {
                 "workflowAgentRetesting"
             };
-            progress(app, generate, key);
+            runtime.progress(generate, key);
             let run = DebugRun {
                 choose_file: false,
                 session: generate.session.clone(),
@@ -963,11 +1068,18 @@ impl Workflows {
                 test_case: Some(Arc::clone(sample)),
                 replay_of: turn.replay_of.clone(),
             };
-            tokio::select! {
+            let record = tokio::select! {
                 biased;
                 _ = turn.cancel.changed() => Err("workflowAgentCancelled"),
-                result = self.debug(app, host, run) => result,
+                result = runtime.debug(self, run) => result,
+            }?;
+            if record["request_id"] != generate.request_id || record["revision"] != turn.revision {
+                return Err("workflowAgentRevisionChanged");
             }
+            if !turn.matches_case(&record) {
+                return Err("workflowTestCaseChanged");
+            }
+            Ok(record)
         }
         .await;
         match trial {
@@ -1114,16 +1226,6 @@ impl Workflows {
     }
 }
 
-fn progress(app: &AppHandle, request: &Generate, key: &'static str) {
-    let _ = app.emit_to(
-        crate::settings::WINDOW,
-        "workflow-agent-progress",
-        json!({
-            "session":request.session,"request_id":request.request_id,"key":key,
-        }),
-    );
-}
-
 fn file_alias(draft: Option<&Workflow>, alias: &str) -> bool {
     draft.and_then(Workflow::scripted_input)
         .and_then(|(input, _)| input.sources.get(alias)) == Some(&Input::File)
@@ -1171,7 +1273,9 @@ fn chunk(text: &str, start: usize) -> Result<Value, &'static str> {
 fn verification(record: &Value) -> &'static str {
     if !record["report"]["error"].is_null() || record["expectation_matched"] == false {
         "workflowAgentPreviewFailed"
-    } else if record["report"]["delivery"] == "preview"
+    } else if !matches!(record["report"]["delivery"].as_str(), Some("displayed" | "executed"))
+        || ((!record["test_case"]["expectation"].is_null() || !record["test_evaluation"].is_null())
+            && record["expectation_matched"] != true)
         || record["report"]["nodes"]
             .as_array()
             .into_iter()
@@ -1245,34 +1349,32 @@ mod tests {
     }
 
     #[test]
-    fn repairs_share_one_turn_budget_and_reserve_a_replacement_action() {
+    fn each_action_has_an_independent_limit_and_terminal_replies_are_free() {
         let mut limits = Limits::default();
-        assert!(limits.take_repair());
-        assert!(limits.take_trial(true));
-        assert!(limits.take_repair());
+        for _ in 0..REPAIR_LIMIT {
+            assert!(limits.take_repair());
+        }
         assert!(!limits.take_repair());
-        assert_eq!((limits.actions, limits.trials), (3, 1));
-        let mut nearly_full = Limits { actions: TOOL_LIMIT - 1, ..Limits::default() };
-        assert!(!nearly_full.take_repair());
-        assert_eq!(nearly_full.actions, TOOL_LIMIT - 1);
-    }
-
-    #[test]
-    fn preview_actions_share_the_limit_with_explicit_tool_actions() {
-        let mut limits = Limits {
-            actions: 3,
-            ..Limits::default()
-        };
-        assert!(limits.take_trial(true));
-        assert_eq!(limits.actions, 4);
-        assert!(limits.take_trial(false));
-        assert_eq!(limits.actions, 4);
-        assert!(!limits.take_trial(false));
-        limits = Limits {
-            actions: TOOL_LIMIT,
-            ..Limits::default()
-        };
-        assert!(!limits.take_trial(true));
+        for (kind, count, code) in [
+            (AuthorKind::ReadWorkflow, READ_LIMIT, "workflowAgentReadLimit"),
+            (AuthorKind::SetExpectation, EXPECTATION_LIMIT, "workflowAgentExpectationLimit"),
+            (AuthorKind::BindInput, BIND_LIMIT, "workflowAgentBindLimit"),
+            (AuthorKind::DebugWorkflow, TRIAL_LIMIT, "workflowAgentDebugLimit"),
+            (AuthorKind::Draft, EDIT_LIMIT, "workflowAgentEditLimit"),
+        ] {
+            for _ in 0..count {
+                limits.take_action(kind).unwrap();
+            }
+            assert_eq!(limits.take_action(kind), Err(code));
+        }
+        assert_eq!(limits.take_action(AuthorKind::Patch), Err("workflowAgentEditLimit"));
+        for _ in 0..TRIAL_LIMIT {
+            assert!(limits.take_trial());
+        }
+        assert!(!limits.take_trial());
+        limits.take_action(AuthorKind::Finish).unwrap();
+        limits.take_action(AuthorKind::Question).unwrap();
+        assert!(limits.remaining().as_object().unwrap().values().all(|count| count == 0));
     }
 
     #[test]
@@ -1404,6 +1506,12 @@ mod tests {
         assert_eq!(verification(&report), "workflowAgentPreviewPartial");
         report["report"]["delivery"] = json!("displayed");
         assert_eq!(verification(&report), "workflowAgentPreviewPassed");
+        report["test_case"]["expectation"] = json!({"kind":"text","text":"done"});
+        assert_eq!(verification(&report), "workflowAgentPreviewPartial");
+        report["expectation_matched"] = json!(true);
+        assert_eq!(verification(&report), "workflowAgentPreviewPassed");
+        report["report"]["nodes"] = json!([{"status":"skipped"}]);
+        assert_eq!(verification(&report), "workflowAgentPreviewPartial");
         report["expectation_matched"] = json!(false);
         assert_eq!(verification(&report), "workflowAgentPreviewFailed");
     }

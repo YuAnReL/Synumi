@@ -2659,6 +2659,23 @@ test("the workflow editor distinguishes an unreadable first reply from a failed 
   assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
 });
 
+test("a successful preview without a final model message stays in the conversation", async () => {
+  const { byId, requests, settle, window } = await openBuiltInPolish(polishFixture(), action => {
+    if (action === "workflow_generate") return { message: "", verification: "workflowAgentPreviewPassed" };
+  });
+  const summary = window.synumiMessages.en.workflowAgentPreviewPassed;
+  for (const instruction of ["Test these notes", "Use a shorter title"]) {
+    byId("workflow-request").value = instruction;
+    byId("workflow-generate").dispatchEvent(new Event("click"));
+    await settle();
+    assert.equal(byId("workflow-dialogue").children.at(-1).textContent, summary);
+  }
+  const turns = requests.filter(({ action }) => action === "workflow_generate");
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].value.request.recent[0].assistant, summary);
+  assert.ok(requests.every(({ action }) => action !== "workflow_freeze"));
+});
+
 test("the workflow conversation keeps all turns in the editor and sends only recent turns", async () => {
   const { byId, requests, settle } = await openBuiltInPolish(polishFixture(), (action) => {
     if (action === "workflow_generate") return { message: "Ready", verification: "workflowAgentPreviewPassed" };

@@ -119,7 +119,7 @@ fn add_graph(
         return true;
     }
     input.as_object_mut().unwrap().remove("current_workflow");
-    let readable = context["state"]["tool_calls_remaining"]
+    let readable = context["state"]["reads_remaining"]
         .as_u64()
         .unwrap_or(0)
         > 0;
@@ -179,7 +179,7 @@ pub(super) fn packed_input(
             .as_str()
             .filter(|_| matches!(field, "selected_trial" | "selected_run"));
         let readable = report.is_some()
-            && context["state"]["tool_calls_remaining"]
+            && context["state"]["reads_remaining"]
                 .as_u64()
                 .unwrap_or(0)
                 > 0;

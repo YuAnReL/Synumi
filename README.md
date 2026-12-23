@@ -88,7 +88,9 @@ When creating or editing your own workflow, use the same message box to describe
 
 To change just the name, choose **Rename** beside the workflow title. This edits the draft locally without calling the Agent. The list keeps the published name until you publish the update. A previous test still shows the result from before the rename.
 
-If a model reply fails validation, the Agent can send the model the failing field and a correction hint. It can ask for up to two corrections per message, subject to the remaining action budget. These requests may use additional model credits. Choose **Stop** to cancel. A rejected change leaves the last valid draft intact.
+Each message allows up to three accepted draft submissions, including the first draft, and three sample runs. Reads and corrections have separate limits. The Agent can request up to two corrections for invalid replies. A rejected change leaves the last valid draft intact. Extra requests may use model credits. Choose **Stop** to cancel.
+
+When a new sample run fully succeeds for the current draft, the Agent ends the turn without another model call. An expected result is optional. When provided, it must match. A simulated action or an untested branch counts as partial verification. You can still test the draft manually before publishing.
 
 The diagram sits between the conversation history and the message box. It runs from left to right, with branches at the same stage stacked vertically. The canvas adjusts its height to leave more room for history. Select a node to inspect it, or use **Fit** to see the whole workflow.
 
