@@ -75,6 +75,7 @@ impl AuthorRuntime for ScriptedAuthor {
             .pop_front()
             .expect("unexpected execution");
         let mut record = json!({"id":Uuid::new_v4().to_string(), "revision":meta.revision,
+            "node_efforts":run.node_efforts,
             "request_id":meta.request,"sample_id":case.id,"test_case":case.snapshot(),
             "result":"done","report":{"delivery":"displayed","error":null,"nodes":[]}});
         match outcome {
@@ -114,6 +115,7 @@ async fn replay_with_sample(actions: &[&'static str], outcomes: &[&'static str],
     }
     if actions[0] != "draft" {
         request["request"]["draft"] = graph("baseline");
+        request["node_efforts"] = json!({"process":"low"});
     }
     let result = store
         .generate_with(&runtime, serde_json::from_value(request).unwrap())
@@ -138,6 +140,15 @@ fn required_input_changes_are_reported_without_rejecting_optional_fields() {
     assert_eq!(draft.required_input_modalities(), [Modality::Text]);
     assert!(history::change(Some(&draft), &draft, "r1", "r1", false)
         .get("required_input_change").is_none());
+}
+
+#[tokio::test]
+async fn patch_and_automatic_preview_keep_local_effort_for_the_same_node() {
+    let (result, _) = replay(&["fix"], &["passed"]).await;
+    assert_eq!(result["node_efforts"], json!({"process":"low"}));
+    assert_eq!(result["trial"]["node_efforts"], result["node_efforts"]);
+    assert_eq!(result["trial"]["revision"], result["revision"]);
+    assert!(result["draft"]["nodes"][1].get("reasoning_effort").is_none());
 }
 
 #[tokio::test]

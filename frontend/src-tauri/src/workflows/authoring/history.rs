@@ -81,6 +81,7 @@ impl History {
                 Some(&before),
                 request.profile.as_deref(),
                 request.max_output_tokens,
+                &request.node_efforts,
             );
             if before.validate().is_ok()
                 && before.name != draft.name
@@ -262,7 +263,7 @@ mod tests {
             "local_rename":{"previous_name":old.name}
         })).unwrap();
         let mut history = History::default();
-        let current = draft_revision(Some(&draft), None, generate.max_output_tokens);
+        let current = draft_revision(Some(&draft), None, generate.max_output_tokens, &generate.node_efforts);
         history.local(&generate, &current);
         let first = history.snapshot();
         assert_eq!(first["changes"][0]["source"], "local");

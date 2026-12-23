@@ -1186,7 +1186,7 @@ test("OpenRouter Agent reasoning follows the text model and stays independent of
   const saved = () => requests.filter(r => r.action === "model_save").at(-1).value.settings;
   assert.equal(agent.value, "");
   assert.equal(agent.disabled, false);
-  assert.equal(byId("agent-reasoning-label").hidden, false);
+  assert.ok(!byId("agent-reasoning-label").hidden);
   assert.deepEqual(agent.children.map(o => o.value), ["", "default", "low", "high", "max"]);
   agent.value = "low";
   submit();
@@ -1207,12 +1207,78 @@ test("OpenRouter Agent reasoning follows the text model and stays independent of
   agent.value = "max";
   provider.value = "openai_api";
   provider.dispatchEvent(new Event("change"));
-  assert.equal(byId("agent-reasoning-label").hidden, true);
-  assert.equal(agent.disabled, true);
+  assert.ok(!byId("agent-reasoning-label").hidden);
+  assert.equal(agent.disabled, false);
+  assert.equal(agent.value, "");
   model.value = "gpt-6-luna";
   submit();
   await settle();
   assert.ok(!Object.hasOwn(saved(), "workflow_agent_reasoning_effort"));
+});
+
+test("Agent effort saves across provider protocols without leaking to the general setting", async () => {
+  for (const provider of ["openai_chatgpt", "openai_api", "anthropic", "openai_compatible"]) {
+    const { byId, requests, settle, submit, providerTab } = settingsFixture({
+      savedModel: { revision: "initial", settings: { provider, model: "synthetic" } },
+      accountAction: action => action === "account_models" ? ["synthetic"] : { connected: true, sharing: true },
+      testConnection: async () => {},
+    });
+    await settle();
+    providerTab.dispatchEvent(new Event("click"));
+    await settle();
+    const agent = byId("agent-reasoning");
+    assert.ok(agent.children.some(option => option.value === "low"));
+    if (provider === "anthropic") assert.ok(!agent.children.some(option => option.value === "none"));
+    agent.value = "low";
+    submit();
+    await settle();
+    const settings = requests.find(r => r.action === "model_save").value.settings;
+    assert.equal(settings.workflow_agent_reasoning_effort, "low");
+    assert.ok(!Object.hasOwn(settings, "model_reasoning_effort"));
+    assert.equal(agent.value, "low");
+  }
+});
+
+test("node reasoning saves locally by ID and uses the selected text and image model levels", async () => {
+  const graph = polishFixture();
+  const first = graph.nodes.find(n => n.type === "llm");
+  graph.nodes.push({ ...first, id: "vision", modalities: ["image"] });
+  const { byId, requests, settle, workflowsTab } = settingsFixture({
+    workflow: { id: "existing", workflow: graph, builtin: false, node_efforts: { vision: "high" } },
+    workflowAction: action => action === "workflow_test_case_get" ? { text: "notes" } : undefined,
+    workflowProfiles: () => ({ default: ["text", "image"], default_provider: "openrouter",
+      default_model: "vendor/text", default_image_model: "z-ai/glm-5.3-flash", profiles: [] }),
+  });
+  await settle();
+  workflowsTab.dispatchEvent(new Event("click"));
+  await settle();
+  const open = async () => {
+    byId("workflow-list").children[0].children[0].dispatchEvent(new Event("click"));
+    await settle();
+  };
+  await open();
+  const controls = () => byId("workflow-effort-list").children.map(row => row.children[1]);
+  const [text, image] = controls();
+  assert.ok(text.children.some(o => o.value === "medium"));
+  assert.deepEqual(image.children.map(o => o.value), ["", "default", "low", "high", "max"]);
+  assert.equal(image.value, "high");
+  text.value = "medium";
+  text.dispatchEvent(new Event("change"));
+  assert.equal(byId("workflow-freeze").textContent, "Save settings");
+  byId("workflow-debug").dispatchEvent(new Event("click"));
+  await settle();
+  const preview = requests.find(r => r.action === "workflow_debug").value;
+  assert.deepEqual({ ...preview.node_efforts }, { [first.id]: "medium", vision: "high" });
+  byId("workflow-freeze").dispatchEvent(new Event("click"));
+  await settle();
+  const saved = requests.find(r => r.action === "workflow_freeze").value;
+  assert.deepEqual({ ...saved.node_efforts }, { [first.id]: "medium", vision: "high" });
+  assert.ok(!Object.hasOwn(saved.workflow, "node_efforts"));
+  assert.ok(!requests.some(r => r.action === "workflow_generate"));
+  byId("workflow-back").dispatchEvent(new Event("click"));
+  await settle();
+  await open();
+  assert.deepEqual(controls().map(c => c.value), ["medium", "high"]);
 });
 
 test("legacy OpenRouter settings keep the text ID and prefill only the missing image ID", async () => {

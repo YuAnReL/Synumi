@@ -125,6 +125,7 @@ pub(super) async fn run(
                     &trace,
                     item.profile.as_deref(),
                     item.max_output_tokens,
+                    &item.node_efforts,
                     true,
                 )
                 .await;

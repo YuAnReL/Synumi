@@ -483,6 +483,7 @@ impl Workflows {
         mut generate: Generate,
     ) -> Result<Value, &'static str> {
         generate.request.validate()?;
+        super::validate_node_efforts(generate.request.draft.as_ref(), &generate.node_efforts)?;
         if !valid_id(&generate.session) || !valid_id(&generate.request_id) {
             return Err("workflowInvalidRequest");
         }
@@ -530,6 +531,7 @@ impl Workflows {
                     generate.request.draft.as_ref(),
                     generate.profile.as_deref(),
                     generate.max_output_tokens,
+                    &generate.node_efforts,
                 ),
                 changed: false,
                 sample_file: None,
@@ -767,8 +769,10 @@ impl Workflows {
                     args.requirements,
                     generate.request.turn,
                 );
-                let revision =
-                    draft_revision(Some(&candidate), generate.profile.as_deref(), generate.max_output_tokens);
+                generate.node_efforts.retain(|id, _| candidate.nodes.iter()
+                    .any(|node| node.id == *id && node.kind.model_modalities().is_some()));
+                let revision = draft_revision(Some(&candidate), generate.profile.as_deref(),
+                    generate.max_output_tokens, &generate.node_efforts);
                 turn.history.record(user_turn,history::change(generate.request.draft.as_ref(),&candidate,
                     &turn.revision,&revision,launch_changed));
                 if launch_changed || revision != turn.revision {
@@ -883,6 +887,7 @@ impl Workflows {
         Ok(json!({
             "message":message, "notice":notice,
             "draft":if turn.changed { generate.request.draft.as_ref() } else { None },
+            "node_efforts":generate.node_efforts,
             "launch_condition":generate.launch_condition,
             "verification": if turn.changed || turn.trial.is_some() { Some(turn.verification) } else { None },
             "verification_error":turn.verification_error,
@@ -1103,6 +1108,7 @@ impl Workflows {
                 workflow_id: generate.id.clone(),
                 profile: generate.profile.clone(),
                 max_output_tokens: generate.max_output_tokens,
+                node_efforts: generate.node_efforts.clone(),
                 source: None,
                 workflow: candidate.clone(),
                 sample: sample.sample.clone(),
@@ -1203,6 +1209,7 @@ impl Workflows {
             Some(draft),
             generate.profile.as_deref(),
             generate.max_output_tokens,
+            &generate.node_efforts,
         );
         if args.revision.as_ref().is_some_and(|rev| rev != &revision)
             || (args.offset > 0 && args.revision.is_none())
@@ -1288,9 +1295,13 @@ fn case_address(request: &Generate) -> CaseAddress {
 
 pub(super) fn draft_revision(
     workflow: Option<&Workflow>, profile: Option<&str>, max_output_tokens: OutputTokenLimit,
+    efforts: &synumi_refinement::NodeEfforts,
 ) -> String {
-    let bytes = serde_json::to_vec(&(workflow, profile, max_output_tokens))
-        .expect("serializable workflow revision");
+    let bytes = if efforts.is_empty() {
+        serde_json::to_vec(&(workflow, profile, max_output_tokens))
+    } else {
+        serde_json::to_vec(&(workflow, profile, max_output_tokens, efforts))
+    }.expect("serializable workflow revision");
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
@@ -1546,16 +1557,20 @@ mod tests {
     fn revision_tracks_the_draft_profile_and_execution_limit() {
         let draft = workflow::default_polish(&Value::Null);
         let limit = OutputTokenLimit::default();
-        let revision = draft_revision(Some(&draft), None, limit);
-        assert_eq!(draft_revision(Some(&draft.clone()), None, limit), revision);
-        assert_ne!(draft_revision(Some(&draft), None, OutputTokenLimit::try_from(4096).unwrap()), revision);
+        let empty = Default::default();
+        let revision = draft_revision(Some(&draft), None, limit, &empty);
+        let id = draft.nodes.iter().find(|node| node.kind.model_modalities().is_some()).unwrap().id.clone();
+        let efforts = serde_json::from_value(json!({id:"low"})).unwrap();
+        assert_ne!(draft_revision(Some(&draft), None, limit, &efforts), revision);
+        assert_eq!(draft_revision(Some(&draft.clone()), None, limit, &empty), revision);
+        assert_ne!(draft_revision(Some(&draft), None, OutputTokenLimit::try_from(4096).unwrap(), &empty), revision);
         assert_ne!(
-            draft_revision(Some(&draft), Some("another-profile"), limit),
+            draft_revision(Some(&draft), Some("another-profile"), limit, &empty),
             revision
         );
         let mut revised = draft;
         revised.name = "Meeting notes".into();
-        assert_ne!(draft_revision(Some(&revised), None, limit), revision);
+        assert_ne!(draft_revision(Some(&revised), None, limit, &empty), revision);
     }
 
     #[test]

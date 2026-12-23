@@ -206,6 +206,9 @@ impl Client {
         usage: &mut RequestUsage,
     ) -> Result<Response, Error> {
         let (endpoint, payload) = request_with_media(settings, prompt, media)?;
+        if payload["thinking"]["budget_tokens"].as_u64().is_some_and(|budget| budget >= settings.max_tokens) {
+            return Err(Error::OutputLimit);
+        }
         let mut request = self
             .0
             .post(endpoint)
@@ -321,6 +324,7 @@ fn request_with_media(
 ) -> Result<(String, Value), Error> {
     let model = &settings.model;
     let maximum = settings.max_tokens;
+    let effort = settings.effort.as_deref().filter(|level| *level != "default");
     let StructuredRequest {
         instructions,
         input,
@@ -340,20 +344,34 @@ fn request_with_media(
             let mut payload = json!({"model":model,"instructions":instructions,"input":[user],
                 "store":false,"stream":true,"text":{"format":format}});
             if account {
-                payload["reasoning"] =
-                    json!({"effort":settings.effort.as_deref().unwrap_or("none")});
+                // Legacy account profiles default to off. An explicit provider default omits the field.
+                if settings.effort.is_none() || effort.is_some() {
+                    payload["reasoning"] = json!({"effort":effort.unwrap_or("none")});
+                }
                 return Ok(("https://api.openai.com/v1/responses".into(), payload));
             }
             payload["max_output_tokens"] = json!(maximum);
-            if let Some(effort) = &settings.effort {
+            if let Some(effort) = effort {
                 payload["reasoning"] = json!({"effort":effort});
             }
             ("/responses", payload)
         }
-        RequestProtocol::Messages => (
-            "/messages",
-            json!({"model":model,"system":instructions,"messages":[user],"max_tokens":maximum}),
-        ),
+        RequestProtocol::Messages => {
+            let mut payload = json!({"model":model,"system":instructions,"messages":[user],"max_tokens":maximum});
+            if let Some(level @ ("low" | "medium" | "high" | "xhigh" | "max")) = effort {
+                if legacy_claude_thinking(model) {
+                    let percent = match level {
+                        "low" => 10, "medium" => 25, "high" => 50, "xhigh" => 65, _ => 80,
+                    };
+                    let budget = (maximum * percent / 100).max(1024);
+                    payload["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+                } else {
+                    payload["thinking"] = json!({"type":"adaptive"});
+                    payload["output_config"] = json!({"effort":level});
+                }
+            }
+            ("/messages", payload)
+        }
         RequestProtocol::ChatCompletions => {
             let mut payload = json!({"model":model,"messages":[{"role":"system","content":instructions},user],
                 "max_tokens":maximum});
@@ -364,7 +382,7 @@ fn request_with_media(
                 "json_object" => payload["response_format"] = json!({"type":"json_object"}),
                 _ => {}
             }
-            if let Some(effort) = &settings.effort {
+            if let Some(effort) = effort {
                 if settings.provider == "openrouter" {
                     payload["reasoning"] = if effort == "none" {
                         json!({"enabled":false})
@@ -468,6 +486,13 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
+fn legacy_claude_thinking(model: &str) -> bool {
+    let model = model.strip_prefix("anthropic/").unwrap_or(model);
+    ["claude-3-7-sonnet", "claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5",
+        "claude-opus-4-1", "claude-sonnet-4-0", "claude-opus-4-0", "claude-sonnet-4-20",
+        "claude-opus-4-20"].iter().any(|prefix| model.starts_with(prefix))
+}
+
 fn content(parts: &Value, kind: &str) -> Option<String> {
     let parts = parts.as_array()?;
     if parts.is_empty() {
@@ -475,12 +500,15 @@ fn content(parts: &Value, kind: &str) -> Option<String> {
     }
     let mut text = String::new();
     for part in parts {
+        if kind == "text" && matches!(part["type"].as_str(), Some("thinking" | "redacted_thinking")) {
+            continue;
+        }
         if part["type"] != kind {
             return None;
         }
         text.push_str(part["text"].as_str()?);
     }
-    Some(text)
+    (kind != "text" || !text.is_empty()).then_some(text)
 }
 
 // Only explicit provider signals establish truncation or a tool call. Neither a
@@ -789,6 +817,7 @@ impl ChatStream {
 struct MessagesStream {
     started: bool,
     block: Option<u64>,
+    thinking: bool,
     next_index: u64,
     stopped: bool,
     text: String,
@@ -818,6 +847,13 @@ impl MessagesStream {
             "content_block_start" if tool_item(&event["content_block"]) => {
                 return Err(Error::UnexpectedTool)
             }
+            "content_block_start" if self.started && !self.stopped && self.block.is_none()
+                && index == Some(self.next_index)
+                && matches!(event["content_block"]["type"].as_str(), Some("thinking" | "redacted_thinking")) =>
+            {
+                self.block = index;
+                self.thinking = true;
+            }
             "content_block_start"
                 if self.started
                     && !self.stopped
@@ -832,8 +868,11 @@ impl MessagesStream {
                 self.text.push_str(text);
                 on_text(text);
             }
+            "content_block_delta" if self.thinking && self.block == index
+                && matches!(event["delta"]["type"].as_str(), Some("thinking_delta" | "signature_delta")) => {}
             "content_block_delta"
                 if self.block.is_some()
+                    && !self.thinking
                     && self.block == index
                     && event["delta"]["type"] == "text_delta" =>
             {
@@ -843,6 +882,7 @@ impl MessagesStream {
             }
             "content_block_stop" if self.block.is_some() && self.block == index => {
                 self.block = None;
+                self.thinking = false;
                 self.next_index += 1;
             }
             "message_delta" if self.started && self.block.is_none() && !self.stopped => {
@@ -1284,9 +1324,65 @@ pub(crate) mod tests {
             config["workflow_agent_reasoning_effort"] = json!(invalid);
             assert!(Settings::parse(&config).is_none());
         }
-        config["workflow_agent_reasoning_effort"] = json!("low");
-        config["provider"] = json!("openai_api");
-        assert!(Settings::parse(&config).is_none());
+    }
+
+    #[test]
+    fn effort_overrides_use_each_protocol_and_can_restore_provider_defaults() {
+        for (provider, path) in [
+            ("openai_api", "/reasoning/effort"), ("openai_chatgpt", "/reasoning/effort"),
+            ("openrouter", "/reasoning/effort"), ("openai_compatible", "/reasoning_effort"),
+            ("anthropic", "/output_config/effort"),
+        ] {
+            let mut config = json!({"provider":provider,"model":"synthetic",
+                "workflow_agent_reasoning_effort":"low"});
+            if provider == "openai_compatible" {
+                config["base_url"] = json!("http://127.0.0.1:8000/v1");
+            }
+            let mut settings = Settings::parse(&config).unwrap();
+            let level = settings.workflow_agent_effort.take().unwrap();
+            settings.apply_effort(&level);
+            let payload = request(&settings, probe_request()).1;
+            assert_eq!(payload.pointer(path).unwrap(), "low");
+            if provider == "anthropic" {
+                assert_eq!(payload["thinking"]["type"], "adaptive");
+                settings.model = "claude-sonnet-4-5".into();
+                settings.max_tokens = 4096;
+                let legacy = request(&settings, probe_request()).1;
+                assert_eq!(legacy["thinking"], json!({"type":"enabled","budget_tokens":1024}));
+                assert!(legacy.get("output_config").is_none());
+            }
+            settings.apply_effort(&"default".to_owned().try_into().unwrap());
+            let payload = request(&settings, probe_request()).1;
+            for key in ["reasoning", "reasoning_effort", "thinking", "output_config"] {
+                assert!(payload.get(key).is_none());
+            }
+            config["workflow_agent_reasoning_effort"] = json!("invalid");
+            assert!(Settings::parse(&config).is_none());
+        }
+    }
+
+    #[test]
+    fn anthropic_thinking_never_enters_visible_text() {
+        let response = json!({"type":"message","role":"assistant","stop_reason":"end_turn",
+            "content":[{"type":"thinking","thinking":"private"},{"type":"redacted_thinking","data":"hidden"},
+            {"type":"text","text":"visible"}]});
+        assert_eq!(parse_completion(&response, "anthropic").as_deref(), Some("visible"));
+        let mut messages = MessagesStream::default();
+        let mut visible = String::new();
+        for event in [
+            json!({"type":"message_start","message":{"type":"message","role":"assistant","content":[]}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"private"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"hidden"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":"visible"}}),
+            json!({"type":"content_block_stop","index":1}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+        ] {
+            assert!(messages.event(event, &mut |s| visible.push_str(s)).unwrap().is_none());
+        }
+        assert_eq!(visible, "visible");
+        assert_eq!(messages.event(json!({"type":"message_stop"}), &mut |_| {}).unwrap().as_deref(), Some("visible"));
     }
 
     #[tokio::test]

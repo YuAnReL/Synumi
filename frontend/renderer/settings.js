@@ -206,29 +206,30 @@ function keyHint() {
   setMessage("api-key-status", savedAtSameEndpoint ? "storedKeyHint" : "apiKeyHint");
 }
 
+function reasoningOptions(provider, model, inheritKey) {
+  const id = (model || "").trim().split(":")[0];
+  let levels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+  if (provider === "openrouter" && id === "z-ai/glm-5.3-flash") levels = ["low", "high", "max"];
+  if (provider === "anthropic") {
+    levels = ["low", "medium", "high", "xhigh", "max"].filter(level => level !== "xhigh" || !id.includes("-4-6"));
+  }
+  const keys = { "": inheritKey, default: "providerDefault", none: "off", xhigh: "extraHigh" };
+  const choices = inheritKey === "providerDefault" ? ["", ...levels] : ["", "default", ...levels];
+  return choices.map(value => ({ value, key: keys[value] || value }));
+}
+
 function renderAgentReasoning(selected) {
   const control = byId("agent-reasoning");
-  const router = providerPicker.value === "openrouter";
-  byId("agent-reasoning-label").hidden = !router;
-  control.disabled = !router;
-  if (!router) {
-    control.replaceChildren();
-    control.value = "";
-    return;
-  }
-  const modelId = byId("model-name").value.trim().split(":")[0];
-  const levels = modelId === "z-ai/glm-5.3-flash"
-    ? ["low", "high", "max"]
-    : ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-  const keys = { "": "inheritReasoning", default: "providerDefault", none: "off", xhigh: "extraHigh" };
-  const choices = ["", "default", ...levels];
-  control.replaceChildren(...choices.map(value => {
-    const key = keys[value] || value;
+  const provider = providerPicker.value;
+  const choices = reasoningOptions(provider, byId("model-name").value,
+    provider === "anthropic" ? "providerDefault" : "inheritReasoning");
+  control.disabled = false;
+  control.replaceChildren(...choices.map(({ value, key }) => {
     const option = new Option(text(key), value);
     option.dataset.i18n = key;
     return option;
   }));
-  control.value = choices.includes(selected) ? selected : "";
+  control.value = choices.some(option => option.value === selected) ? selected : "";
 }
 
 function providerFields(agentEffort = "") {
@@ -519,7 +520,7 @@ function providerPayload() {
   const selectedModel = provider === "openai_chatgpt" ? accountModelPicker.value : byId("model-name").value.trim();
   const settings = { provider, model: selectedModel, timeout_seconds: byId("model-timeout").valueAsNumber };
   if (provider === "openrouter") settings.openrouter_image_model = byId("model-image-name").value.trim();
-  if (provider === "openrouter" && byId("agent-reasoning").value) {
+  if (byId("agent-reasoning").value) {
     settings.workflow_agent_reasoning_effort = byId("agent-reasoning").value;
   }
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;

@@ -16,15 +16,30 @@ pub struct Model<'a> {
 
 // Node declarations are fixed in the draft. Never inspect a run's attachments
 // or fall back to a different model when a required input is missing.
-fn node_settings<'a>(settings: &'a Settings, modalities: &[Modality]) -> std::borrow::Cow<'a, Settings> {
+fn node_settings<'a>(settings: &'a Settings, node: &str, modalities: &[Modality]) -> std::borrow::Cow<'a, Settings> {
+    let mut selected = std::borrow::Cow::Borrowed(settings);
     if settings.provider == "openrouter" && modalities.contains(&Modality::Image) {
         if let Some(id) = &settings.openrouter_image_model {
-            let mut selected = settings.clone();
-            selected.model.clone_from(id);
-            return std::borrow::Cow::Owned(selected);
+            selected.to_mut().model.clone_from(id);
         }
     }
-    std::borrow::Cow::Borrowed(settings)
+    if let Some(level) = settings.node_efforts.get(node) {
+        selected.to_mut().apply_effort(level);
+    }
+    selected
+}
+
+impl Workflow {
+    pub fn supports_node_efforts(&self, settings: &Settings, efforts: &crate::NodeEfforts) -> bool {
+        efforts.iter().all(|(id, level)| {
+            self.nodes.iter().find(|node| &node.id == id)
+                .and_then(|node| node.kind.model_modalities())
+                .is_some_and(|modes| {
+                    let selected = node_settings(settings, id, modes);
+                    level.supported(&selected.provider, &selected.model)
+                })
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -220,7 +235,7 @@ pub async fn execute_recorded(
                     modalities,
                 } => {
                     let model = model.as_ref().ok_or("workflowModelRequired")?;
-                    let settings = node_settings(model.settings, modalities);
+                    let settings = node_settings(model.settings, &node.id, modalities);
                     let model = Model { settings: settings.as_ref(), ..*model };
                     step.provider = Some(settings.provider.clone());
                     step.model = Some(settings.model.clone());
@@ -535,6 +550,21 @@ mod evidence_tests {
     use super::*;
     use serde_json::Value;
 
+    #[test]
+    fn reasoning_follows_the_node_id_after_image_routing_without_mutating_the_profile() {
+        let mut settings = Settings::parse(&json!({"provider":"openrouter","model":"vendor/text",
+            "openrouter_image_model":"z-ai/glm-5.3-flash","model_reasoning_effort":"high",
+            "workflow_agent_reasoning_effort":"max"})).unwrap();
+        settings.node_efforts = serde_json::from_value(json!({"a":"medium","b":"low"})).unwrap();
+        let text = node_settings(&settings, "a", &[Modality::Text]);
+        let image = node_settings(&settings, "b", &[Modality::Image]);
+        assert_eq!(text.effort.as_deref(), Some("medium"));
+        assert_eq!(image.model, "z-ai/glm-5.3-flash");
+        assert_eq!(image.effort.as_deref(), Some("low"));
+        assert_eq!(node_settings(&settings, "other", &[Modality::Text]).effort.as_deref(), Some("high"));
+        assert!(serde_json::from_value::<crate::NodeEfforts>(json!({"a":"bogus"})).is_err());
+    }
+
     fn fixture(script: &str) -> Workflow {
         serde_json::from_value(json!({
             "version":3,"name":"Fixture",
@@ -576,6 +606,7 @@ mod evidence_tests {
         use std::io::Write;
         let (base, worker) = mock_server(|_, mut stream| {
             let (_, bytes) = read_request(&mut stream);
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["reasoning"]["effort"], "low");
             assert_eq!(
                 serde_json::from_slice::<Value>(&bytes).unwrap()["max_tokens"],
                 4096
@@ -591,6 +622,7 @@ mod evidence_tests {
         let mut settings = compatible_settings(&base, 3);
         settings.provider = "openrouter".into();
         settings.max_tokens = 4096;
+        settings.node_efforts = serde_json::from_value(json!({"format":"low"})).unwrap();
         let mut graph = fixture("");
         graph.scripts.clear();
         graph.nodes[1].kind = NodeKind::Llm {

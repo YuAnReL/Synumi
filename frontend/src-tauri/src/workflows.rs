@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-use synumi_refinement::OutputTokenLimit;
+use synumi_refinement::{NodeEfforts, OutputTokenLimit};
 use synumi_refinement::modules::workflow::{
     self, AuthorRequest, Input, LaunchCondition, Output, Report, Run, Sample, Workflow,
 };
@@ -41,6 +41,7 @@ pub(crate) struct SavedWorkflow {
     pub source: Option<String>,
     pub profile: Option<String>,
     pub max_output_tokens: OutputTokenLimit,
+    pub node_efforts: NodeEfforts,
     pub workflow: Workflow,
     pub shortcut: String,
     pub input_bindings: acquisition::Bindings,
@@ -85,6 +86,7 @@ impl SavedWorkflow {
     fn value(&self) -> Value {
         let (draft, input_migration) = self.editor_workflow();
         json!({"id":self.id,"revision":self.revision,"shortcut":self.shortcut,"workflow":draft,
+            "node_efforts":self.node_efforts,
             "max_output_tokens":self.max_output_tokens,
             "source":self.source,"input_bindings":self.input_bindings,"profile":self.profile,"launch_condition":self.launch_condition,
             "registered":self.registered.is_some(),"builtin":self.is_builtin(),"input_migration":input_migration})
@@ -94,6 +96,9 @@ impl SavedWorkflow {
         let mut value = json!({"id":self.id,"shortcut":self.shortcut,"source":self.source,"profile":self.profile,
             "max_output_tokens":self.max_output_tokens,
             "launch_condition":self.launch_condition});
+        if !self.node_efforts.is_empty() {
+            value["node_efforts"] = json!(self.node_efforts);
+        }
         if self.is_builtin() && !self.shortcut.is_empty() {
             value["shortcut_user_set"] = json!(true);
         }
@@ -109,6 +114,15 @@ impl SavedWorkflow {
     }
 }
 
+fn validate_node_efforts(workflow: Option<&Workflow>, efforts: &NodeEfforts) -> Result<(), &'static str> {
+    if efforts.keys().all(|id| workflow.is_some_and(|graph| graph.nodes.iter()
+        .any(|node| node.id == *id && node.kind.model_modalities().is_some()))) {
+        Ok(())
+    } else {
+        Err("workflowInvalidRequest")
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
@@ -121,6 +135,8 @@ struct Stored {
     profile: Option<String>,
     #[serde(default)]
     max_output_tokens: OutputTokenLimit,
+    #[serde(default)]
+    node_efforts: NodeEfforts,
     source: Option<String>,
     workflow: Option<Workflow>,
     #[serde(default)]
@@ -140,6 +156,8 @@ struct Freeze {
     profile: Option<String>,
     #[serde(default)]
     max_output_tokens: OutputTokenLimit,
+    #[serde(default)]
+    node_efforts: NodeEfforts,
     workflow: Workflow,
     launch_condition: Option<LaunchCondition>,
     #[serde(default)]
@@ -154,6 +172,8 @@ struct DebugRun {
     profile: Option<String>,
     #[serde(default)]
     max_output_tokens: OutputTokenLimit,
+    #[serde(default)]
+    node_efforts: NodeEfforts,
     source: Option<String>,
     #[serde(default)]
     choose_file: bool,
@@ -191,6 +211,8 @@ struct Generate {
     profile: Option<String>,
     #[serde(default)]
     max_output_tokens: OutputTokenLimit,
+    #[serde(default)]
+    node_efforts: NodeEfforts,
     history: Option<String>,
     sample: Option<Sample>,
     #[serde(default)]
@@ -254,6 +276,7 @@ impl Workflows {
                 _ => return Err("workflowReadFailed"),
             };
             workflow.validate()?;
+            validate_node_efforts(Some(&workflow), &record.node_efforts)?;
             let launch_condition = record.launch_condition;
             if !acquisition::bindings_valid(&workflow, &record.input_bindings, false) {
                 return Err("workflowInputBindings");
@@ -265,6 +288,7 @@ impl Workflows {
                 revision,
                 profile: record.profile,
                 max_output_tokens: record.max_output_tokens,
+                node_efforts: record.node_efforts,
                 source: record.source,
                 input_bindings: record.input_bindings,
                 launch_condition,
@@ -531,6 +555,7 @@ impl Workflows {
     ) -> Result<Value, &'static str> {
         self.check_builtin_draft(run.workflow_id.as_deref(), &run.workflow)?;
         run.workflow.validate()?;
+        validate_node_efforts(Some(&run.workflow), &run.node_efforts)?;
         if run.test_case.is_none() && run.sample.is_empty() && run.source.is_none() {
             let address = test_cases::CaseAddress { session: run.session.clone(), workflow: run.workflow_id.clone() };
             if let Some(case) = self.load_test_case(&address)?.filter(|case| !case.sample.is_empty()) {
@@ -622,6 +647,7 @@ impl Workflows {
                     &trace,
                     run.profile.as_deref(),
                     run.max_output_tokens,
+                    &run.node_efforts,
                     run.real_actions,
                 )
                 .await
@@ -656,7 +682,8 @@ impl Workflows {
         }
         let output = result.data.and_then(|data|data.text);
         let mut record = json!({"id":id,"started":now(),"report":result.report,"replay_of":run.replay_of,
-            "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref(), run.max_output_tokens),
+            "revision":authoring::draft_revision(Some(&run.workflow), run.profile.as_deref(), run.max_output_tokens, &run.node_efforts),
+            "node_efforts":run.node_efforts,
             "max_output_tokens":run.max_output_tokens,
             "trace_available":trace.join("input.json").is_file(),
             "result":output,"artifacts":artifacts(&workspace)});
@@ -755,6 +782,8 @@ impl Workflows {
         let _guard = self.freeze.lock().await;
         self.check_builtin_draft(freeze.id.as_deref(), &freeze.workflow)?;
         freeze.workflow.validate()?;
+        validate_node_efforts(Some(&freeze.workflow), &freeze.node_efforts)?;
+        host.check_node_efforts(&freeze.workflow, freeze.profile.as_deref(), &freeze.node_efforts)?;
         let launch_condition = freeze.launch_condition.unwrap_or_default();
         let needs_sources = launch_condition == LaunchCondition::MatchInput;
         let input_bindings = if freeze.workflow.scripted_input().is_some() {
@@ -796,7 +825,8 @@ impl Workflows {
         }
         let old = next.get(index).and_then(|item| item.registered);
         let previous = next.get(index).filter(|item| {
-            (item.launch_condition != launch_condition || item.max_output_tokens != freeze.max_output_tokens)
+            (item.launch_condition != launch_condition || item.max_output_tokens != freeze.max_output_tokens
+                || item.node_efforts != freeze.node_efforts)
                 && item.shortcut == shortcut
                 && item.source == source && item.profile == freeze.profile && item.input_bindings == input_bindings
                 && json!(item.workflow) == json!(freeze.workflow)
@@ -834,6 +864,7 @@ impl Workflows {
             source,
             profile: freeze.profile,
             max_output_tokens: freeze.max_output_tokens,
+            node_efforts: freeze.node_efforts,
             launch_condition,
             registered: binding,
         });
@@ -930,6 +961,7 @@ fn default_workflow(shortcut: String, options: Value) -> Result<SavedWorkflow, &
         source: None,
         profile: None,
         max_output_tokens: OutputTokenLimit::default(),
+        node_efforts: NodeEfforts::new(),
         launch_condition: LaunchCondition::MatchInput,
         registered: None,
     })
@@ -1080,12 +1112,19 @@ mod shortcut_tests {
         let mut custom = builtin.clone();
         custom.id = Uuid::new_v4().to_string();
         custom.max_output_tokens = OutputTokenLimit::try_from(4096).unwrap();
+        let node = custom.workflow.nodes.iter().find(|n| n.kind.model_modalities().is_some()).unwrap();
+        custom.node_efforts = serde_json::from_value(json!({node.id.clone(): "low"})).unwrap();
+        let invalid = serde_json::from_value(json!({"missing":"high"})).unwrap();
+        assert!(validate_node_efforts(Some(&custom.workflow), &invalid).is_err());
         fs::write(root.join("workflows.json"), json!([legacy, custom.stored()]).to_string()).unwrap();
 
         let store = Workflows::load(&directory, String::new(), Value::Null).unwrap();
         let first = store.saved(&builtin.id).unwrap();
         let second = store.saved(&custom.id).unwrap();
         assert_eq!(first.value()["max_output_tokens"], 32_768);
+        assert!(first.node_efforts.is_empty());
+        assert_eq!(second.node_efforts, custom.node_efforts);
+        assert_eq!(second.value()["node_efforts"][&node.id], "low");
         assert_eq!(second.value()["max_output_tokens"], 4096);
         assert_eq!(second.stored()["max_output_tokens"], 4096);
         assert_eq!(first.value()["workflow"], second.value()["workflow"]);

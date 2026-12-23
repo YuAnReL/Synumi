@@ -73,7 +73,7 @@ export function NodeInspector({ selected, detail, text, onClose }) {
 
   if (!position) return null;
   const { side, arrow, maxHeight, ...box } = position;
-  const { name, kind, description, source, facts, warning, change, record } = detail;
+  const { name, kind, description, source, facts, warning, change, record, reasoning } = detail;
   return (
     <div className="workflow-inspector nopan nowheel" data-placement={side}
       style={{ ...box, "--workflow-inspector-arrow": arrow === undefined ? undefined : arrow + "px" }}>
@@ -88,6 +88,15 @@ export function NodeInspector({ selected, detail, text, onClose }) {
             aria-label={text("workflowNodeClose")}>×</button>
         </header>
         <p className="workflow-inspector-description">{description}</p>
+        {reasoning && <label className="workflow-field nodrag">
+          <span>{text("reasoning")}</span>
+          <select value={reasoning.value} disabled={reasoning.disabled}
+            onChange={event => reasoning.change(event.target.value)}>
+            {!reasoning.options.some(o => o.value === reasoning.value) &&
+              <option disabled value={reasoning.value}>{text("workflowReasoningUnsupported")}</option>}
+            {reasoning.options.map(o => <option key={o.value} value={o.value}>{text(o.key)}</option>)}
+          </select>
+        </label>}
         {source && <SourcePreview key={source.path ?? source.label} source={source} text={text} />}
         {facts.length > 0 && <dl className="workflow-inspector-facts">
           {facts.map(([label, value], index) => <Fragment key={index}><dt>{label}</dt><dd>{value}</dd></Fragment>)}

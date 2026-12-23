@@ -195,6 +195,20 @@ impl ModuleHost {
             .map_err(AuthorError::Invalid)
     }
 
+    pub fn check_node_efforts(
+        &self, graph: &Workflow, profile: Option<&str>, efforts: &synumi_refinement::NodeEfforts,
+    ) -> Result<(), &'static str> {
+        if efforts.is_empty() {
+            return Ok(());
+        }
+        let (settings, _) = self.workflow_profile(profile)?;
+        if graph.supports_node_efforts(&settings, efforts) {
+            Ok(())
+        } else {
+            Err("workflowReasoningUnsupported")
+        }
+    }
+
     pub async fn run_workflow(
         &self,
         workflow: &Workflow,
@@ -203,6 +217,7 @@ impl ModuleHost {
         trace_directory: &Path,
         profile: Option<&str>,
         max_output_tokens: synumi_refinement::OutputTokenLimit,
+        node_efforts: &synumi_refinement::NodeEfforts,
         real_actions: bool,
     ) -> Run {
         let trace = workflow::RunTrace::start(workspace, trace_directory, workflow, &input).ok();
@@ -220,8 +235,11 @@ impl ModuleHost {
         {
             match self.workflow_profile(profile) {
                 Ok((settings, capabilities)) => {
+                    if !workflow.supports_node_efforts(&settings, node_efforts) {
+                        return Run::input_error(workflow, "workflowReasoningUnsupported");
+                    }
                     let secret = self.secret(&settings).await.ok().flatten();
-                    Some((settings.with_output_limit(max_output_tokens), capabilities, secret))
+                    Some((settings.with_output_limit(max_output_tokens).with_node_efforts(node_efforts), capabilities, secret))
                 }
                 Err(_) => None,
             }
@@ -324,6 +342,7 @@ impl ModuleHost {
                 };
                 let capabilities = workflow::capabilities(&settings, &profile.verified);
                 profiles.push(json!({"id":id,"name":profile.name,"model":settings.model,
+                    "provider":settings.provider,
                     "image_model":settings.openrouter_image_model,"pinned":profile.pinned,
                     "capabilities":capabilities}));
             }
@@ -332,6 +351,7 @@ impl ModuleHost {
         let current = self.workflow_profile(None).ok();
         Ok(json!({"default":current.as_ref().map(|(_, caps)| caps.clone()).unwrap_or_default(),
             "default_model":current.as_ref().map(|(s, _)| &s.model),
+            "default_provider":current.as_ref().map(|(s, _)| &s.provider),
             "default_image_model":current.as_ref().and_then(|(s, _)| s.openrouter_image_model.as_ref()),
             "pinned":pinned,"profiles":profiles}))
     }

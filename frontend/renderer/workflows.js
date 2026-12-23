@@ -21,6 +21,8 @@
   let rules = [], ruleInputs = [];
   let agentChanges = new Map();
   let profiles = { default: [], profiles: [] };
+  let nodeEfforts = new Map();
+  const effortControls = new Map();
   let selectedProfileId = "";
   let providerChanged = false;
   let graphModule, graphView, selectedNode, recordedNode;
@@ -80,6 +82,7 @@
   function executionSettings() {
     return {
       profile: ui("profile").value || null,
+      node_efforts: Object.fromEntries([...nodeEfforts].sort(([a], [b]) => a.localeCompare(b))),
       max_output_tokens: Number(ui("max-tokens").value),
     };
   }
@@ -126,6 +129,15 @@
     let invalidParameters = !outputLimitValid();
     ui("max-tokens").setAttribute("aria-invalid", String(invalidParameters));
     ui("max-tokens-error").hidden = !invalidParameters;
+    let invalidEffort = false;
+    for (const [id, control] of effortControls) {
+      control.input.disabled = busy;
+      const invalid = !control.options.some(option => option.value === (nodeEfforts.get(id) || ""));
+      control.input.setAttribute("aria-invalid", String(invalid));
+      invalidEffort ||= invalid;
+    }
+    ui("effort-error").hidden = !invalidEffort;
+    invalidParameters ||= invalidEffort;
     for (const { input, row, multiline, error } of parameterInputs) {
       const active = parameterEnabled(multiline);
       row.hidden = !active;
@@ -206,8 +218,13 @@
     if (busy) return;
     busy = true;
     update();
+    if (graphView && selectedNode) updateGraph();
     try { return await task(); } catch (error) { status(String(error), true); }
-    finally { busy = false; update(); }
+    finally {
+      busy = false;
+      update();
+      if (graphView && selectedNode) updateGraph();
+    }
   }
   function beforeLeave(navigate) {
     if (busy || pendingNavigation) return;
@@ -302,7 +319,8 @@
     const id = ui("profile").value;
     if (id) return profiles.profiles.find((item) => item.id === id) ?? { capabilities: [] };
     return {
-      model: profiles.default_model, image_model: profiles.default_image_model, capabilities: profiles.default,
+      provider: profiles.default_provider, model: profiles.default_model,
+      image_model: profiles.default_image_model, capabilities: profiles.default,
     };
   }
   function showProfileModels() {
@@ -374,6 +392,7 @@
     for (const name of ["composer", "attach-trial", "include-history-row"]) ui(name).hidden = builtin;
     ui("read-only").hidden = !builtin;
     draft = saved?.workflow ?? imported;
+    nodeEfforts = new Map(Object.entries(saved?.node_efforts ?? {}));
     launchEdited = Boolean(saved);
     ui("launch-condition").value = saved?.launch_condition ?? defaultLaunch();
     ui("max-tokens").value = String(saved?.max_output_tokens ?? 32768);
@@ -461,11 +480,51 @@
       ...field.methods.map(method => say(keys[method]))].join(" · ");
   }
 
+  function nodeModel(profile, node) {
+    return node.modalities.includes("image") ? profile.image_model ?? profile.model : profile.model;
+  }
+  function setNodeEffort(node, value) {
+    const control = effortControls.get(node.id);
+    if (busy || reportView || !draft?.nodes.includes(node) || !control?.options.some(o => o.value === value)) return;
+    if (value) nodeEfforts.set(node.id, value);
+    else nodeEfforts.delete(node.id);
+    control.input.value = value;
+    draftRevision = null;
+    trialName = null;
+    if (trial) renderReport(ui("debug-result"), trial, true);
+    update();
+    if (graphView) updateGraph();
+  }
+  function drawNodeEfforts() {
+    const profile = selectedProfile();
+    const nodes = draft?.nodes.filter(node => node.type === "llm") ?? [];
+    effortControls.clear();
+    ui("node-reasoning").hidden = !nodes.length || Boolean(reportView);
+    ui("effort-list").replaceChildren(...nodes.map(node => {
+      const model = nodeModel(profile, node);
+      const options = reasoningOptions(profile.provider, model, "inheritProfileReasoning");
+      const value = nodeEfforts.get(node.id) || "";
+      const row = elem("label");
+      row.className = "workflow-field";
+      const input = elem("select");
+      const choices = options.map(o => new Option(say(o.key), o.value));
+      if (!options.some(o => o.value === value)) {
+        choices.push(Object.assign(new Option(value, value), { disabled: true }));
+      }
+      input.replaceChildren(...choices);
+      input.value = value;
+      input.addEventListener("change", () => setNodeEffort(node, input.value));
+      effortControls.set(node.id, { input, options });
+      row.append(elem("span", node.name), input);
+      return row;
+    }));
+  }
+
   function nodeInspector(workflow, node) {
     const modeNames = (list) => list.map(modeName).join(", ");
     const description = node.description ? localized(node.description) : say("workflowNode_" + node.type);
     const facts = [];
-    let source, warning;
+    let source, warning, reasoning;
     if (node.type === "input" && node.mode === "interactive") {
       facts.push([say("workflowInputSource"), say("workflowLauncherInteractive")]);
       for (const field of node.fields) {
@@ -496,7 +555,12 @@
       if (!reportView) {
         const profile = selectedProfile();
         const caps = profile.capabilities;
-        const model = node.modalities.includes("image") ? profile.image_model ?? profile.model : profile.model;
+        const model = nodeModel(profile, node);
+        const control = effortControls.get(node.id);
+        if (control) reasoning = {
+          options: control.options, value: nodeEfforts.get(node.id) || "", disabled: busy,
+          change: value => setNodeEffort(node, value),
+        };
         if (model) facts.push([say("model"), model]);
         if (caps.length) facts.push([say("workflowModelCapabilities"), modeNames(caps)]);
         if (node.modalities.some(kind => !caps.includes(kind === "document" ? "text" : kind))) warning = say("workflowModelModality");
@@ -514,7 +578,7 @@
       facts.push([say("workflowOutput"), say({ show: "workflowShow", copy: "workflowCopy",
         write_back: "workflowWriteBack", review: "workflowReview" }[node.action])]);
     }
-    return { name: node.name, kind: labels[node.type], description, source, facts, warning,
+    return { name: node.name, kind: labels[node.type], description, source, facts, warning, reasoning,
       change: reportView ? "" : changeLabel(node), record: recordedNode?.record };
   }
   function selectNode(node) {
@@ -791,6 +855,7 @@
     ui("report-view").hidden = !reportView;
     for (const name of ["history-options", "export"]) ui(name).hidden = !id;
     drawParameters();
+    drawNodeEfforts();
     drawInputBindings();
     const input = draft?.nodes.find((node) => node.type === "input");
     const fields = interactiveInput()?.fields ?? (input?.modalities ?? []).map((modality) => ({
@@ -1170,6 +1235,7 @@
       draw();
     } else if (session) {
       renderProfiles(ui("profile").value);
+      drawNodeEfforts();
     }
     if (session && scriptedInput()) drawInputBindings();
     if (!ui("entries-panel").hidden) drawEntryList(ui("entry-id").value);
@@ -1532,6 +1598,10 @@
       if (result.draft) {
         const previous = draft;
         draft = result.draft;
+        if (result.node_efforts) nodeEfforts = new Map(Object.entries(result.node_efforts));
+        for (const id of nodeEfforts.keys()) {
+          if (!draft.nodes.some(node => node.id === id && node.type === "llm")) nodeEfforts.delete(id);
+        }
         if (!id && !launchEdited) ui("launch-condition").value = result.launch_condition ?? defaultLaunch();
         if (result.entry_bindings) bindings = new Map(Object.entries(result.entry_bindings));
         dependencyError = ""; dependencyReport = null;

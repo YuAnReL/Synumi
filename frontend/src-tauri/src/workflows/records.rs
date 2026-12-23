@@ -20,6 +20,8 @@ struct Replay {
     profile: Option<String>,
     #[serde(default)]
     max_output_tokens: synumi_refinement::OutputTokenLimit,
+    #[serde(default)]
+    node_efforts: synumi_refinement::NodeEfforts,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +117,7 @@ impl Workflows {
             workflow,
             profile,
             max_output_tokens,
+            node_efforts,
         } = serde_json::from_value(value).map_err(|_| "workflowInvalidRequest")?;
         let case = self.case_from_record(&record)?;
         let run = DebugRun {
@@ -124,6 +127,7 @@ impl Workflows {
             source: None,
             profile,
             max_output_tokens,
+            node_efforts,
             workflow,
             sample: case.sample.clone(),
             real_actions: false,

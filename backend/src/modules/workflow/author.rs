@@ -774,7 +774,7 @@ pub async fn author_for(
     let mut settings = settings.clone();
     if matches!(purpose, AuthorPurpose::Draft) {
         if let Some(level) = settings.workflow_agent_effort.take() {
-            settings.effort = (level != "default").then_some(level);
+            settings.apply_effort(&level);
         }
     }
     // Keep the existing input allowance on small windows. A 64K window can fit

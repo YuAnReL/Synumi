@@ -124,6 +124,36 @@ impl TryFrom<u64> for OutputTokenLimit {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReasoningEffort(String);
+
+impl TryFrom<String> for ReasoningEffort {
+    type Error = &'static str;
+
+    fn try_from(level: String) -> Result<Self, Self::Error> {
+        match level.as_str() {
+            "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Ok(Self(level)),
+            _ => Err("Invalid reasoning effort"),
+        }
+    }
+}
+
+impl ReasoningEffort {
+    pub fn supported(&self, provider: &str, model: &str) -> bool {
+        let level = self.0.as_str();
+        match provider {
+            "openrouter" if model.split(':').next() == Some("z-ai/glm-5.3-flash") =>
+                matches!(level, "default" | "low" | "high" | "max"),
+            "anthropic" => matches!(level, "default" | "low" | "medium" | "high" | "xhigh" | "max")
+                && !(level == "xhigh" && model.contains("-4-6")),
+            _ => true,
+        }
+    }
+}
+
+pub type NodeEfforts = std::collections::BTreeMap<String, ReasoningEffort>;
+
 #[derive(Clone)]
 pub struct Settings {
     pub provider: String,
@@ -132,7 +162,8 @@ pub struct Settings {
     pub base_url: String,
     pub credential_id: String,
     pub(crate) effort: Option<String>,
-    pub(crate) workflow_agent_effort: Option<String>,
+    pub(crate) workflow_agent_effort: Option<ReasoningEffort>,
+    pub(crate) node_efforts: NodeEfforts,
     pub(crate) timeout: u64,
     pub(crate) max_tokens: u64,
     pub(crate) context_window: Option<usize>,
@@ -150,6 +181,15 @@ fn integer(settings: &Value, field: &str, default: u64, min: u64, max: u64) -> O
 }
 
 impl Settings {
+    pub fn with_node_efforts(mut self, efforts: &NodeEfforts) -> Self {
+        self.node_efforts.clone_from(efforts);
+        self
+    }
+
+    pub(crate) fn apply_effort(&mut self, level: &ReasoningEffort) {
+        self.effort = Some(level.0.clone());
+    }
+
     pub fn with_output_limit(mut self, limit: OutputTokenLimit) -> Self {
         self.max_tokens = limit.0;
         self
@@ -189,19 +229,13 @@ impl Settings {
         };
         let workflow_agent_effort = match settings.get("workflow_agent_reasoning_effort") {
             None => None,
-            Some(value) if provider == "openrouter" => {
-                let level = value.as_str()?;
-                let allowed = if model.split(':').next() == Some("z-ai/glm-5.3-flash") {
-                    matches!(level, "default" | "low" | "high" | "max")
-                } else {
-                    matches!(level, "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
-                };
-                if !allowed {
+            Some(value) => {
+                let level = ReasoningEffort::try_from(value.as_str()?.to_owned()).ok()?;
+                if !level.supported(provider, model) {
                     return None;
                 }
-                Some(level.to_owned())
+                Some(level)
             }
-            Some(_) => return None,
         };
         let timeout = integer(settings, "timeout_seconds", 60, 1, 120)?;
         let context_window = settings.get("context_window_tokens")
@@ -216,6 +250,7 @@ impl Settings {
             credential_id: String::new(),
             effort,
             workflow_agent_effort,
+            node_efforts: NodeEfforts::new(),
             timeout,
             max_tokens: OutputTokenLimit::default().0,
             context_window,
