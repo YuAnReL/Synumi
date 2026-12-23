@@ -3,6 +3,8 @@ use reqwest::{header::CONTENT_TYPE, Response};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, env, time::Duration};
 
+mod reasoning;
+
 const STANDARD_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -46,12 +48,14 @@ pub enum Error {
 
 pub struct Client(reqwest::Client);
 
-/// Numeric evidence from a single request. A missing value is not a zero count.
+/// Usage for the final attempt. A missing value is not a zero count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RequestUsage {
     pub max_output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_fallback: bool,
 }
 
 impl RequestUsage {
@@ -76,6 +80,8 @@ impl RequestUsage {
 #[derive(Default)]
 struct ResponseMetadata {
     usage: RequestUsage,
+    unsupported: Option<&'static str>,
+    stream_started: bool,
     // Chat providers can put usage on a separate frame after a failed finish.
     // Once rejected, ignore further content even if the stream changes reason.
     rejected: Option<Error>,
@@ -173,39 +179,46 @@ impl Client {
             .filter(|key| valid_key(key))
             .ok_or(Error::Authorization)?;
         let deadline = tokio::time::Instant::now() + limits.timeout;
-        let response = tokio::time::timeout_at(deadline, self.send(settings, key, prompt, media, usage))
-            .await
-            .map_err(|_| Error::Timeout)??;
-        let mut metadata = ResponseMetadata { usage: *usage, rejected: None };
-        let result = tokio::time::timeout_at(
-            deadline,
-            read_provider_response(
-                response, &settings.provider, &mut on_text, &mut metadata, limits.response_bytes,
-            ),
-        )
-        .await;
-        *usage = metadata.usage;
-        if let Some(error) = metadata.rejected {
-            return Err(error);
-        }
-        result.map_err(|_| Error::ResponseTimeout)?.map_err(|error| {
-            if error == Error::Timeout {
-                Error::ResponseTimeout
-            } else {
-                error
+        let (endpoint, mut payload) = request_with_media(settings, prompt, media)?;
+        loop {
+            let mut metadata = ResponseMetadata { usage: *usage, ..Default::default() };
+            let sent = tokio::time::timeout_at(deadline, self.send(settings, key, &endpoint, &payload, &mut metadata))
+                .await.map_err(|_| Error::Timeout)?;
+            let result = match sent {
+                Err(error) => Err(error),
+                Ok(response) => tokio::time::timeout_at(
+                    deadline,
+                    read_provider_response(
+                        response, &settings.provider, &mut on_text, &mut metadata, limits.response_bytes,
+                    ),
+                ).await.unwrap_or(Err(Error::ResponseTimeout)).map_err(|error| {
+                    if error == Error::Timeout { Error::ResponseTimeout } else { error }
+                }),
+            };
+            *usage = metadata.usage;
+            if let Some(error) = metadata.rejected {
+                return Err(error);
             }
-        })
+            // Retry only a rejected request, before any stream content. Both attempts
+            // share the original deadline, endpoint, credentials and model input.
+            if matches!(result, Err(Error::BadRequest)) && !usage.reasoning_fallback
+                && metadata.unsupported.is_some_and(|field| reasoning::remove(&mut payload, field))
+            {
+                *usage = RequestUsage { reasoning_fallback: true, ..Default::default() };
+                continue;
+            }
+            return result;
+        }
     }
 
     async fn send(
         &self,
         settings: &Settings,
         key: &str,
-        prompt: StructuredRequest<'_>,
-        media: &[MediaPart],
-        usage: &mut RequestUsage,
+        endpoint: &str,
+        payload: &Value,
+        metadata: &mut ResponseMetadata,
     ) -> Result<Response, Error> {
-        let (endpoint, payload) = request_with_media(settings, prompt, media)?;
         if payload["thinking"]["budget_tokens"].as_u64().is_some_and(|budget| budget >= settings.max_tokens) {
             return Err(Error::OutputLimit);
         }
@@ -229,23 +242,23 @@ impl Client {
         } else {
             request = request.bearer_auth(key);
         }
-        usage.max_output_tokens = payload["max_tokens"]
+        metadata.usage.max_output_tokens = payload["max_tokens"]
             .as_u64()
             .or_else(|| payload["max_output_tokens"].as_u64());
         let response = request.send().await.map_err(request_error)?;
         match response.status().as_u16() {
             200..=299 => {}
             status @ (400 | 413 | 422) => {
-                let context_limit = tokio::time::timeout(
-                    Duration::from_secs(2), read_json(response, STANDARD_RESPONSE_BYTES),
-                )
-                    .await.ok().and_then(Result::ok)
-                    .is_some_and(|body| {
-                        usage.record(&body["usage"]);
-                        context_limit_error(&body["error"])
-                    });
-                return Err(if context_limit { Error::ContextLimit }
-                    else if status == 413 { Error::Request } else { Error::BadRequest });
+                if let Ok(Ok(body)) = tokio::time::timeout(
+                    Duration::from_secs(2), read_error_body(response),
+                ).await {
+                    metadata.usage.record(&body["usage"]);
+                    if context_limit_error(&body["error"]) {
+                        return Err(Error::ContextLimit);
+                    }
+                    metadata.unsupported = reasoning::rejection(&body);
+                }
+                return Err(if status == 413 { Error::Request } else { Error::BadRequest });
             }
             401 => return Err(Error::Authorization),
             403 => return Err(Error::AccessDenied),
@@ -283,6 +296,14 @@ async fn read_provider_response(
     metadata.usage.record(&result["usage"]);
     if context_limit_error(&result["error"]) {
         return Err(Error::ContextLimit);
+    }
+    if result.get("error").is_some() && result.get("choices").is_none() && result.get("output").is_none()
+        && result.get("content").is_none()
+    {
+        metadata.unsupported = reasoning::rejection(&result);
+        if metadata.unsupported.is_some() {
+            return Err(Error::BadRequest);
+        }
     }
     completion_status(&result, provider)?;
     parse_completion(&result, provider).ok_or(Error::Output)
@@ -324,7 +345,7 @@ fn request_with_media(
 ) -> Result<(String, Value), Error> {
     let model = &settings.model;
     let maximum = settings.max_tokens;
-    let effort = settings.effort.as_deref().filter(|level| *level != "default");
+    let effort = settings.effort.as_deref();
     let StructuredRequest {
         instructions,
         input,
@@ -343,17 +364,13 @@ fn request_with_media(
             format["type"] = json!("json_schema");
             let mut payload = json!({"model":model,"instructions":instructions,"input":[user],
                 "store":false,"stream":true,"text":{"format":format}});
-            if account {
-                // Legacy account profiles default to off. An explicit provider default omits the field.
-                if settings.effort.is_none() || effort.is_some() {
-                    payload["reasoning"] = json!({"effort":effort.unwrap_or("none")});
-                }
-                return Ok(("https://api.openai.com/v1/responses".into(), payload));
-            }
-            payload["max_output_tokens"] = json!(maximum);
             if let Some(effort) = effort {
                 payload["reasoning"] = json!({"effort":effort});
             }
+            if account {
+                return Ok(("https://api.openai.com/v1/responses".into(), payload));
+            }
+            payload["max_output_tokens"] = json!(maximum);
             ("/responses", payload)
         }
         RequestProtocol::Messages => {
@@ -466,13 +483,29 @@ fn check_size(current: usize, added: usize, max_bytes: usize) -> Result<(), Erro
     Ok(())
 }
 
-async fn read_json(mut response: Response, max_bytes: usize) -> Result<Value, Error> {
+async fn read_body(mut response: Response, max_bytes: usize) -> Result<Vec<u8>, Error> {
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(response_error)? {
         check_size(data.len(), chunk.len(), max_bytes)?;
         data.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&data).map_err(json_error)
+    Ok(data)
+}
+
+async fn read_json(response: Response, max_bytes: usize) -> Result<Value, Error> {
+    serde_json::from_slice(&read_body(response, max_bytes).await?).map_err(json_error)
+}
+
+async fn read_error_body(response: Response) -> Result<Value, Error> {
+    let data = read_body(response, STANDARD_RESPONSE_BYTES).await?;
+    if let Ok(body) = serde_json::from_slice(&data) {
+        return Ok(body);
+    }
+    let text = std::str::from_utf8(&data).map_err(|_| Error::Output)?.trim();
+    if text.len() > 4096 || text.starts_with(['{', '[', '<']) || text.lines().count() != 1 {
+        return Err(Error::Output);
+    }
+    Ok(json!({"error":{"message":text}}))
 }
 
 fn truthy(value: &Value) -> bool {
@@ -939,6 +972,17 @@ impl ProviderStream {
             }
         }
         let event: Value = serde_json::from_str(data).map_err(json_error)?;
+        if !metadata.stream_started && event["type"] != "ping" {
+            metadata.stream_started = true;
+            if event.get("choices").is_none() && event.get("delta").is_none()
+                && (event.get("error").is_some() || matches!(event["type"].as_str(), Some("error" | "response.failed")))
+            {
+                metadata.unsupported = reasoning::rejection(&event);
+                if metadata.unsupported.is_some() {
+                    return Err(Error::BadRequest);
+                }
+            }
+        }
         match self {
             Self::Responses(stream) => {
                 metadata.usage.record(&event["response"]["usage"]);
@@ -1276,6 +1320,88 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn draft_retries_a_rejected_effort_without_rewriting_the_prompt_or_settings() {
+        use crate::modules::workflow::{
+            author_with_diagnostics, AuthorDiagnostics, AuthorKind, AuthorRequest, Requirements,
+        };
+        let (base, worker) = mock_server(|listener, mut conn| {
+            let (_, body) = read_request(&mut conn);
+            let mut first: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(first.as_object_mut().unwrap().remove("reasoning_effort"), Some(json!("high")));
+            let error = json!({"error":{"code":"unsupported_parameter","param":"reasoning_effort","message":"PRIVATE"}}).to_string();
+            write!(conn, "HTTP/1.1 400 Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error}", error.len()).unwrap();
+            drop(conn);
+            let mut conn = accept_mock_peer(&listener);
+            let (_, body) = read_request(&mut conn);
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), first);
+            let reply = json!({"kind":"finish","message":"Done","definition":"","scripts":[],"arguments":""});
+            let ok = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant",
+                "content":reply.to_string()}}],"usage":{"completion_tokens":12}}).to_string();
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ok}", ok.len()).unwrap();
+        });
+        let mut settings = compatible_settings(&base, 3);
+        settings.workflow_agent_effort = Some("high".to_owned().try_into().unwrap());
+        let request = AuthorRequest {
+            instruction: "Create a workflow".into(), turn: 1, draft: None, recent: vec![],
+            input_modalities: vec![], input_source: None,
+        };
+        let mut diagnostics = AuthorDiagnostics::default();
+        let result = author_with_diagnostics(&loopback_client(), &settings, Some("synthetic"), &request,
+            &[], &Requirements::new(), &json!({}), &mut diagnostics).await;
+        worker.join().unwrap();
+        assert_eq!(result.unwrap().kind, AuthorKind::Finish);
+        assert!(diagnostics.reasoning_fallback());
+        assert_eq!(json!(diagnostics)["output_tokens"], 12);
+        assert!(!json!(diagnostics).to_string().contains("PRIVATE"));
+        assert_eq!(json!(settings.workflow_agent_effort), "high");
+    }
+
+    #[tokio::test]
+    async fn reasoning_retry_requires_an_explicit_rejection_before_content_and_stops_after_one_retry() {
+        let error = json!({"error":{"code":"unsupported_parameter","param":"reasoning_effort"}});
+        let delta = json!({"choices":[{"index":0,"delta":{"content":"partial"}}]});
+        for (status, streaming, partial, with_effort, retry) in [
+            (400, false, false, false, false), (401, false, false, true, false),
+            (429, false, false, true, false), (503, false, false, true, false),
+            (422, false, false, true, true), (200, false, false, true, true),
+            (200, true, false, true, true), (200, true, true, true, false),
+        ] {
+            let body = if partial { sse(&[delta.clone(), error.clone()]) }
+                else if streaming { sse(std::slice::from_ref(&error)) }
+                else if status == 422 { "reasoning_effort is not supported by this model".to_owned() }
+                else { error.to_string() };
+            let (base, worker) = mock_server(move |listener, mut conn| {
+                let (_, bytes) = read_request(&mut conn);
+                assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap().get("reasoning_effort").is_some(), with_effort);
+                let ct = if streaming { "text/event-stream" } else { "application/json" };
+                write!(conn,"HTTP/1.1 {status} Reply\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                drop(conn);
+                if retry {
+                    let mut conn = accept_mock_peer(&listener);
+                    let (_, bytes) = read_request(&mut conn);
+                    assert!(serde_json::from_slice::<Value>(&bytes).unwrap().get("reasoning_effort").is_none());
+                    let body = json!({"error":{"code":"unsupported_parameter","param":"reasoning_effort"}}).to_string();
+                    write!(conn,"HTTP/1.1 400 Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                }
+                thread::sleep(Duration::from_millis(80));
+                assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+            });
+            let mut settings = compatible_settings(&base, 3);
+            settings.effort = with_effort.then(|| "low".to_owned());
+            let mut usage = RequestUsage::default();
+            let mut preview = String::new();
+            let result = loopback_client().generate_with_media_with_usage(
+                &settings, Some("synthetic"), probe_request(), &[], |s| preview.push_str(s), &mut usage,
+            ).await;
+            worker.join().unwrap();
+            assert!(result.is_err());
+            if retry { assert_eq!(result, Err(Error::BadRequest)); }
+            assert_eq!(usage.reasoning_fallback, retry);
+            assert_eq!(preview, if partial { "partial" } else { "" });
+        }
+    }
+
+    #[tokio::test]
     async fn openrouter_agent_reasoning_only_changes_draft_requests() {
         use crate::modules::workflow::{
             author_for, AuthorDiagnostics, AuthorPurpose, AuthorRequest, Requirements,
@@ -1288,7 +1414,8 @@ pub(crate) mod tests {
         let mut config = json!({"provider":"openrouter","model":"z-ai/glm-5.3-flash",
             "model_reasoning_effort":"high"});
         for (purpose, level, expected) in [
-            (AuthorPurpose::Draft, None, Some("high")),
+            (AuthorPurpose::Draft, None, None),
+            (AuthorPurpose::Draft, Some("inherit"), Some("high")),
             (AuthorPurpose::Draft, Some("low"), Some("low")),
             (AuthorPurpose::SuggestTestExpectation, Some("low"), Some("high")),
             (AuthorPurpose::Draft, Some("max"), Some("max")),
@@ -1340,7 +1467,7 @@ pub(crate) mod tests {
             }
             let mut settings = Settings::parse(&config).unwrap();
             let level = settings.workflow_agent_effort.take().unwrap();
-            settings.apply_effort(&level);
+            settings.apply_effort(Some(&level));
             let payload = request(&settings, probe_request()).1;
             assert_eq!(payload.pointer(path).unwrap(), "low");
             if provider == "anthropic" {
@@ -1351,7 +1478,7 @@ pub(crate) mod tests {
                 assert_eq!(legacy["thinking"], json!({"type":"enabled","budget_tokens":1024}));
                 assert!(legacy.get("output_config").is_none());
             }
-            settings.apply_effort(&"default".to_owned().try_into().unwrap());
+            settings.apply_effort(Some(&"default".to_owned().try_into().unwrap()));
             let payload = request(&settings, probe_request()).1;
             for key in ["reasoning", "reasoning_effort", "thinking", "output_config"] {
                 assert!(payload.get(key).is_none());
@@ -1643,7 +1770,8 @@ pub(crate) mod tests {
                 RequestUsage {
                     max_output_tokens: Some(settings.max_tokens),
                     input_tokens: Some(42),
-                    output_tokens: Some(30)
+                    output_tokens: Some(30),
+                    reasoning_fallback: false,
                 }
             );
         }

@@ -92,7 +92,7 @@ pub fn initialize(app: &AppHandle) -> io::Result<(Settings, PathBuf, PathBuf)> {
             {
                 seed(&provider, &bytes)?;
             } else {
-                seed(&provider, br#"{"provider":"openai_chatgpt","model":"gpt-6-luna","model_reasoning_effort":"none","timeout_seconds":60}"#)?;
+                seed(&provider, br#"{"provider":"openai_chatgpt","model":"gpt-6-luna","timeout_seconds":60}"#)?;
             }
         }
     }

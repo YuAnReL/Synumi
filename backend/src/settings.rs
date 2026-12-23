@@ -133,7 +133,7 @@ impl TryFrom<String> for ReasoningEffort {
 
     fn try_from(level: String) -> Result<Self, Self::Error> {
         match level.as_str() {
-            "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Ok(Self(level)),
+            "default" | "inherit" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Ok(Self(level)),
             _ => Err("Invalid reasoning effort"),
         }
     }
@@ -143,6 +143,7 @@ impl ReasoningEffort {
     pub fn supported(&self, provider: &str, model: &str) -> bool {
         let level = self.0.as_str();
         match provider {
+            _ if level == "inherit" => true,
             "openrouter" if model.split(':').next() == Some("z-ai/glm-5.3-flash") =>
                 matches!(level, "default" | "low" | "high" | "max"),
             "anthropic" => matches!(level, "default" | "low" | "medium" | "high" | "xhigh" | "max")
@@ -186,8 +187,12 @@ impl Settings {
         self
     }
 
-    pub(crate) fn apply_effort(&mut self, level: &ReasoningEffort) {
-        self.effort = Some(level.0.clone());
+    pub(crate) fn apply_effort(&mut self, level: Option<&ReasoningEffort>) {
+        match level.map(|level| level.0.as_str()) {
+            Some("inherit") => {}
+            None | Some("default") => self.effort = None,
+            Some(level) => self.effort = Some(level.to_owned()),
+        }
     }
 
     pub fn with_output_limit(mut self, limit: OutputTokenLimit) -> Self {
@@ -369,7 +374,7 @@ impl SettingsFile {
     pub fn view(&self) -> Value {
         if self.retired {
             return json!({"revision": self.revision, "provider_removed": true,
-                "settings": {"provider": "openai_chatgpt", "model": DEFAULT_CHATGPT_MODEL, "model_reasoning_effort": "none"}});
+                "settings": {"provider": "openai_chatgpt", "model": DEFAULT_CHATGPT_MODEL}});
         }
         let settings: Map<_, _> = self
             .fields

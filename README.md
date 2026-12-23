@@ -56,9 +56,9 @@ Each Dashboard Agent request to create, edit, or repair a draft has a separate 1
 
 **OpenRouter** has separate text and image model IDs. Both default to `openai/gpt-6-luna`. The workflow Agent and text-only steps use the text model. A step that takes an image uses the image model even without a text question. The connection test checks only the text model. Choose an image-capable endpoint before creating a workflow.
 
-**Advanced options → Workflow Agent · Reasoning** controls draft creation, editing and repair across all providers. Choose a level supported by the model. Leave the setting unchanged to keep the current behavior. A provider can ignore or reject an unsupported level.
+**Advanced options → Workflow Agent · Reasoning** controls draft creation, editing and repair. Select an **LLM** node on the canvas to adjust its **Reasoning**, or use **Workflow model configuration → LLM node reasoning** to edit multiple nodes. Previews pick up your changes immediately. Save the workflow for normal runs. These choices stay local and are excluded from exported packages.
 
-Select an **LLM** node on the canvas to adjust its **Reasoning**, or use **Workflow model configuration → LLM node reasoning** to edit multiple nodes. Each node follows its workflow model settings until you override it. The Agent setting is independent. Previews pick up your changes immediately. Save the workflow for normal runs. These choices stay local and are excluded from exported packages.
+The Agent and each node start with **Provider default**, which omits reasoning parameters. You can select a level or explicitly inherit the general or workflow model setting where available. If the provider explicitly rejects a reasoning parameter, Synumi removes the reasoning override and retries that request once within the original timeout. The Agent conversation or the node’s run report shows the retry. Your saved settings stay unchanged.
 
 New workflows keep a local copy of the model settings when you open the draft. Changing the provider later leaves that copy intact. Inspect the models in **Workflow model configuration**. OpenAI and Anthropic use one model ID. For an OpenAI-compatible endpoint whose image support is unknown, confirm it supports images before selecting **Image** and saving a configuration copy.
 

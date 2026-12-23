@@ -679,6 +679,10 @@ struct CompletedReply {
 }
 
 impl AuthorDiagnostics {
+    pub fn reasoning_fallback(&self) -> bool {
+        self.usage.reasoning_fallback
+    }
+
     /// Carry only the completed text and its scope into a correction request.
     /// The new attempt starts with fresh metrics even if provider setup fails.
     pub fn into_repair(self) -> Self {
@@ -773,9 +777,8 @@ pub async fn author_for(
         .unwrap_or(65_536);
     let mut settings = settings.clone();
     if matches!(purpose, AuthorPurpose::Draft) {
-        if let Some(level) = settings.workflow_agent_effort.take() {
-            settings.apply_effort(&level);
-        }
+        let level = settings.workflow_agent_effort.take();
+        settings.apply_effort(level.as_ref());
     }
     // Keep the existing input allowance on small windows. A 64K window can fit
     // the default 32K reply and still reserve 32K for the request and framing.
@@ -832,7 +835,7 @@ pub async fn author_for(
             )
             .await;
         match response {
-            Err(Error::ContextLimit) if !compact => continue,
+            Err(Error::ContextLimit) if !compact && !diagnostics.reasoning_fallback() => continue,
             Err(error) => return Err(AuthorError::Provider(error)),
             Ok(text) => {
                 let completed = diagnostics.reply.insert(CompletedReply {

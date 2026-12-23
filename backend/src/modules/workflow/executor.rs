@@ -23,7 +23,8 @@ fn node_settings<'a>(settings: &'a Settings, node: &str, modalities: &[Modality]
             selected.to_mut().model.clone_from(id);
         }
     }
-    if let Some(level) = settings.node_efforts.get(node) {
+    let level = settings.node_efforts.get(node);
+    if level.is_some() || settings.effort.is_some() {
         selected.to_mut().apply_effort(level);
     }
     selected
@@ -555,13 +556,14 @@ mod evidence_tests {
         let mut settings = Settings::parse(&json!({"provider":"openrouter","model":"vendor/text",
             "openrouter_image_model":"z-ai/glm-5.3-flash","model_reasoning_effort":"high",
             "workflow_agent_reasoning_effort":"max"})).unwrap();
-        settings.node_efforts = serde_json::from_value(json!({"a":"medium","b":"low"})).unwrap();
+        settings.node_efforts = serde_json::from_value(json!({"a":"medium","b":"low","c":"inherit"})).unwrap();
         let text = node_settings(&settings, "a", &[Modality::Text]);
         let image = node_settings(&settings, "b", &[Modality::Image]);
         assert_eq!(text.effort.as_deref(), Some("medium"));
         assert_eq!(image.model, "z-ai/glm-5.3-flash");
         assert_eq!(image.effort.as_deref(), Some("low"));
-        assert_eq!(node_settings(&settings, "other", &[Modality::Text]).effort.as_deref(), Some("high"));
+        assert_eq!(node_settings(&settings, "other", &[Modality::Text]).effort, None);
+        assert_eq!(node_settings(&settings, "c", &[Modality::Text]).effort.as_deref(), Some("high"));
         assert!(serde_json::from_value::<crate::NodeEfforts>(json!({"a":"bogus"})).is_err());
     }
 

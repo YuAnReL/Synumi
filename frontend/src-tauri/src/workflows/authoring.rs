@@ -617,6 +617,7 @@ impl Workflows {
             .and_then(|path| read_report(&path).ok());
         let mut message = String::new();
         let mut notice = None;
+        let mut reasoning_fallback = false;
         let mut rejected_change = None;
         let mut exhausted = HashSet::new();
         let mut last_result = Value::Null;
@@ -680,6 +681,10 @@ impl Workflows {
                 break;
             }
             let user_turn = generate.request.turn;
+            if diagnostics.reasoning_fallback() && !reasoning_fallback {
+                reasoning_fallback = true;
+                runtime.progress(generate, "workflowAgentReasoningFallback");
+            }
             if let Err(error) = &reply {
                 let event = match error {
                     AuthorError::Invalid(issue) => json!({"status":"rejected","base":turn.revision,
@@ -886,6 +891,7 @@ impl Workflows {
         }
         Ok(json!({
             "message":message, "notice":notice,
+            "reasoning_fallback":reasoning_fallback,
             "draft":if turn.changed { generate.request.draft.as_ref() } else { None },
             "node_efforts":generate.node_efforts,
             "launch_condition":generate.launch_condition,

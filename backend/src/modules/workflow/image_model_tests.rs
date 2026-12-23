@@ -111,6 +111,45 @@ fn gateway_image_support_requires_confirmation_and_matching_bytes() {
 }
 
 #[tokio::test]
+async fn node_retries_only_the_rejected_image_request_and_reports_the_fallback() {
+    let workspace = Workspace::new();
+    let workflow = image_workflow();
+    let InputRead::Found(input) = acquire_bytes(&workspace.0, STANDARD.decode(PNG).unwrap(), Modality::Image).unwrap()
+        else { panic!("image missing") };
+    let InputOutcome::Ready { data, .. } = submit_form_input(&workflow, &workspace.0, input).await
+        else { panic!("image rejected") };
+    let (base, worker) = mock_server(|listener, mut stream| {
+        let (_, bytes) = read_request(&mut stream);
+        let mut first: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(first["model"], "vendor/vision");
+        assert!(first["messages"][1]["content"][1]["image_url"]["url"].as_str().unwrap().ends_with(PNG));
+        assert_eq!(first.as_object_mut().unwrap().remove("reasoning"), Some(json!({"effort":"low","exclude":true})));
+        let error = json!({"error":{"message":"This model does not support reasoning."}}).to_string();
+        write!(stream, "HTTP/1.1 400 Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error}", error.len()).unwrap();
+        drop(stream);
+        let mut next = crate::providers::tests::accept_mock_peer(&listener);
+        let (_, bytes) = read_request(&mut next);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), first);
+        let reply = json!({"choices":[{"finish_reason":"stop",
+            "message":{"role":"assistant","content":json!({"text":"seen"}).to_string()}}]}).to_string();
+        write!(next, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+    });
+    let mut settings = compatible_settings(&base, 3);
+    settings.provider = "openrouter".into();
+    settings.openrouter_image_model = Some("vendor/vision".into());
+    settings.node_efforts = serde_json::from_value(json!({"see":"low"})).unwrap();
+    let run = execute(&workflow, data, &workspace.0, Some(Model {
+        client: &loopback_client(), settings: &settings, secret: Some("synthetic"),
+        capabilities: &capabilities(&settings, &[Modality::Image]),
+    }), false).await;
+    worker.join().unwrap();
+    assert_eq!(run.report.error, None);
+    assert_eq!(json!(run.report)["nodes"][2]["model_request"]["reasoning_fallback"], true);
+    assert_eq!(run.data.unwrap().text.as_deref(), Some("seen"));
+    assert_eq!(json!(settings.node_efforts), json!({"see":"low"}));
+}
+
+#[tokio::test]
 async fn openrouter_binds_the_image_reader_and_text_summary_to_different_models() {
     use crate::providers::tests::accept_mock_peer;
     let workspace = Workspace::new();

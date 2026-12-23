@@ -1184,10 +1184,11 @@ test("OpenRouter Agent reasoning follows the text model and stays independent of
   const model = byId("model-name");
   const provider = byId("model-provider");
   const saved = () => requests.filter(r => r.action === "model_save").at(-1).value.settings;
-  assert.equal(agent.value, "");
+  assert.equal(agent.value, "default");
   assert.equal(agent.disabled, false);
   assert.ok(!byId("agent-reasoning-label").hidden);
-  assert.deepEqual(agent.children.map(o => o.value), ["", "default", "low", "high", "max"]);
+  assert.deepEqual(agent.children.map(o => o.value), ["default", "inherit", "low", "high", "max"]);
+  assert.equal(agent.children[0].textContent, "Provider default");
   agent.value = "low";
   submit();
   await settle();
@@ -1200,7 +1201,7 @@ test("OpenRouter Agent reasoning follows the text model and stays independent of
   agent.value = "medium";
   model.value = "z-ai/glm-5.3-flash:nitro";
   model.dispatchEvent(new Event("input"));
-  assert.equal(agent.value, "");
+  assert.equal(agent.value, "default");
   submit();
   await settle();
   assert.ok(!Object.hasOwn(saved(), "workflow_agent_reasoning_effort"));
@@ -1209,7 +1210,7 @@ test("OpenRouter Agent reasoning follows the text model and stays independent of
   provider.dispatchEvent(new Event("change"));
   assert.ok(!byId("agent-reasoning-label").hidden);
   assert.equal(agent.disabled, false);
-  assert.equal(agent.value, "");
+  assert.equal(agent.value, "default");
   model.value = "gpt-6-luna";
   submit();
   await settle();
@@ -1260,7 +1261,8 @@ test("node reasoning saves locally by ID and uses the selected text and image mo
   const controls = () => byId("workflow-effort-list").children.map(row => row.children[1]);
   const [text, image] = controls();
   assert.ok(text.children.some(o => o.value === "medium"));
-  assert.deepEqual(image.children.map(o => o.value), ["", "default", "low", "high", "max"]);
+  assert.deepEqual(image.children.map(o => o.value), ["default", "inherit", "low", "high", "max"]);
+  assert.equal(text.value, "default");
   assert.equal(image.value, "high");
   text.value = "medium";
   text.dispatchEvent(new Event("change"));
@@ -2728,6 +2730,28 @@ test("the workflow recorder accepts registered shortcuts and can replace or clea
   await settle();
   assert.equal(requests.filter(({ action }) => action === "workflow_freeze").at(-1).value.shortcut, "");
   assert.equal(byId("workflow-list").children[0].children.length, 1);
+});
+
+test("Agent fallback and node fallback are visible separately from the workflow result", async () => {
+  const { byId, settle, window } = await openBuiltInPolish(polishFixture(), action => {
+    if (action === "workflow_generate") return {
+      message: "Ready", reasoning_fallback: true,
+      trial: { result: "Only the result", report: { nodes: [
+        { name: "Summarize", status: "ok", elapsed_ms: 100, model_request: { reasoning_fallback: true } },
+        { name: "Show", status: "ok", elapsed_ms: 1 },
+      ] } },
+    };
+  });
+  byId("workflow-request").value = "Try this draft";
+  byId("workflow-generate").dispatchEvent(new Event("click"));
+  await settle();
+  const labels = window.synumiMessages.en;
+  assert.equal(byId("workflow-dialogue").children.at(-1).textContent, "Ready\n" + labels.workflowAgentReasoningFallback);
+  const result = byId("workflow-debug-result").children;
+  assert.equal(result[0].textContent, "Only the result");
+  const summaries = result.find(el => el.className === "workflow-steps").children.map(row => row.children[0].children[0].textContent);
+  assert.ok(summaries[0].includes(labels.workflowNodeReasoningFallback));
+  assert.ok(!summaries[1].includes(labels.workflowNodeReasoningFallback));
 });
 
 test("the workflow conversation explains expired login and restores the unsent request", async () => {

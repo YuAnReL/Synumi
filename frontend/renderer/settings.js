@@ -213,8 +213,8 @@ function reasoningOptions(provider, model, inheritKey) {
   if (provider === "anthropic") {
     levels = ["low", "medium", "high", "xhigh", "max"].filter(level => level !== "xhigh" || !id.includes("-4-6"));
   }
-  const keys = { "": inheritKey, default: "providerDefault", none: "off", xhigh: "extraHigh" };
-  const choices = inheritKey === "providerDefault" ? ["", ...levels] : ["", "default", ...levels];
+  const keys = { inherit: inheritKey, default: "providerDefault", none: "off", xhigh: "extraHigh" };
+  const choices = inheritKey === "providerDefault" ? ["default", ...levels] : ["default", "inherit", ...levels];
   return choices.map(value => ({ value, key: keys[value] || value }));
 }
 
@@ -229,7 +229,7 @@ function renderAgentReasoning(selected) {
     option.dataset.i18n = key;
     return option;
   }));
-  control.value = choices.some(option => option.value === selected) ? selected : "";
+  control.value = choices.some(option => option.value === selected) ? selected : "default";
 }
 
 function providerFields(agentEffort = "") {
@@ -520,7 +520,7 @@ function providerPayload() {
   const selectedModel = provider === "openai_chatgpt" ? accountModelPicker.value : byId("model-name").value.trim();
   const settings = { provider, model: selectedModel, timeout_seconds: byId("model-timeout").valueAsNumber };
   if (provider === "openrouter") settings.openrouter_image_model = byId("model-image-name").value.trim();
-  if (byId("agent-reasoning").value) {
+  if (byId("agent-reasoning").value && byId("agent-reasoning").value !== "default") {
     settings.workflow_agent_reasoning_effort = byId("agent-reasoning").value;
   }
   if (provider !== "anthropic" && byId("model-reasoning").value) settings.model_reasoning_effort = byId("model-reasoning").value;

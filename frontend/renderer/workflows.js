@@ -132,7 +132,7 @@
     let invalidEffort = false;
     for (const [id, control] of effortControls) {
       control.input.disabled = busy;
-      const invalid = !control.options.some(option => option.value === (nodeEfforts.get(id) || ""));
+      const invalid = !control.options.some(option => option.value === (nodeEfforts.get(id) || "default"));
       control.input.setAttribute("aria-invalid", String(invalid));
       invalidEffort ||= invalid;
     }
@@ -486,7 +486,7 @@
   function setNodeEffort(node, value) {
     const control = effortControls.get(node.id);
     if (busy || reportView || !draft?.nodes.includes(node) || !control?.options.some(o => o.value === value)) return;
-    if (value) nodeEfforts.set(node.id, value);
+    if (value !== "default") nodeEfforts.set(node.id, value);
     else nodeEfforts.delete(node.id);
     control.input.value = value;
     draftRevision = null;
@@ -503,7 +503,7 @@
     ui("effort-list").replaceChildren(...nodes.map(node => {
       const model = nodeModel(profile, node);
       const options = reasoningOptions(profile.provider, model, "inheritProfileReasoning");
-      const value = nodeEfforts.get(node.id) || "";
+      const value = nodeEfforts.get(node.id) || "default";
       const row = elem("label");
       row.className = "workflow-field";
       const input = elem("select");
@@ -558,7 +558,7 @@
         const model = nodeModel(profile, node);
         const control = effortControls.get(node.id);
         if (control) reasoning = {
-          options: control.options, value: nodeEfforts.get(node.id) || "", disabled: busy,
+          options: control.options, value: nodeEfforts.get(node.id) || "default", disabled: busy,
           change: value => setNodeEffort(node, value),
         };
         if (model) facts.push([say("model"), model]);
@@ -1175,6 +1175,7 @@
       const row = elem("li"), detail = elem("details");
       detail.open = step.status === "failed";
       const summary = [step.name, say("workflowState_" + step.status, step.status), step.exit, step.elapsed_ms + " ms"];
+      if (step.model_request?.reasoning_fallback) summary.push(say("workflowNodeReasoningFallback"));
       detail.append(elem("summary", summary.filter(Boolean).join(" · ")));
       const values = recordValues(step);
       if (step.error) detail.append(elem("p", say(step.error) + (step.detail ? " · " + say(step.detail) : "")));
@@ -1517,6 +1518,7 @@
   ui("attach-trial").addEventListener("click", () => { attachTrial = !attachTrial; update(); });
   window.__TAURI__.event?.listen("workflow-agent-progress", ({ payload }) => {
     if (session !== payload.session || activeAgent?.id !== payload.request_id || activeAgent.cancelled) return;
+    if (payload.key === "workflowAgentReasoningFallback") activeAgent.reasoningFallback = true;
     activeAgent.progress.textContent = say(payload.key);
     status(payload.key);
   }).catch(() => {});
@@ -1591,6 +1593,7 @@
       const notice = result.draft && result.notice === "workflowAgentInvalid"
         ? "workflowAgentFollowupInvalid" : result.notice;
       const resultDetails = [result.message, verified,
+        result.reasoning_fallback && say("workflowAgentReasoningFallback"),
         result.verification_error && say(result.verification_error), notice && say(notice)].filter(Boolean);
       operation.progress.textContent = resultDetails.join("\n") || say("workflowAgentDone");
       ui("include-history").checked = false;
@@ -1625,7 +1628,9 @@
         Boolean(notice || result.verification === "workflowAgentPreviewFailed"));
     } catch (error) {
       if (session === currentSession) {
-        operation.progress.textContent = say(String(error));
+        operation.progress.textContent = [say(String(error)),
+          operation.reasoningFallback && error !== "workflowAgentCancelled" && say("workflowAgentReasoningFallback")
+        ].filter(Boolean).join("\n");
         if (error !== "workflowAgentCancelled" && !ui("request").value) ui("request").value = request;
         status(String(error), error !== "workflowAgentCancelled");
       }
