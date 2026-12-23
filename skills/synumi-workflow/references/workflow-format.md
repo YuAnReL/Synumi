@@ -12,7 +12,7 @@ Use the [input catalog](input-capabilities.json) for the exact combinations. Eac
 
 Local acquisition is independent of model support. Keep the requested controls when the model is unknown or text-only. Explain which downstream steps need another model. Matching and preview cannot start screen capture or recording. Launch conditions, model selection, local bindings and shortcuts stay outside the graph. Respect the user's existing choices.
 
-Uploads, pasted images and screenshots all use `vision`. A Program receives `input.vision.path` and can forward the image with `return {vision: input.vision}`. An image-only LLM declares `"modalities":["image"]` and receives a `vision` wire. Add `text` and its wire only for actual text input. Synumi encodes the image for the selected API. Keep provider request fields and base64 payloads out of the graph.
+Every image form field offers file selection, drag and drop, paste and screen capture (`"methods":["file","paste","screenshot"]`). All four use `vision`. A Program receives `input.vision.path` and can forward the image with `return {vision: input.vision}`. An image-only LLM declares `"modalities":["image"]` and receives a `vision` wire. Add `text` and its wire only for actual text input. Synumi encodes the image for the selected API. Keep provider request fields and base64 payloads out of the graph.
 
 Use a root such as `{"version":5,"name":"Title","nodes":[...],"routes":[...],"wires":[...],"parameters":{...}}`. Omit `parameters` when the workflow has no adjustable values. Node IDs, branch exit names, parameter keys, and script basenames use 1–64 ASCII letters, digits, underscores, or hyphens. Node IDs are unique. Names are non-empty, single-line labels.
 

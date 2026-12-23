@@ -1976,10 +1976,10 @@ test("the input form blocks submission until all required text and attachments a
 
 test("the input form accepts unnamed pasted media and requires data even when every field is optional", async () => {
   const { actions, byId, settle } = await inputFormFixture([
-    { modality: "image", label: "Reference", required: false, methods: ["paste"] },
+    { modality: "image", label: "Reference", required: false, methods: ["file", "paste", "screenshot"] },
   ], { image: "" });
   const [field] = byId("form-fields").children;
-  const [, remove] = field.children.find(({ className }) => className === "form-actions").children;
+  const remove = field.children.find(({ className }) => className === "form-actions").children.at(-1);
   assert.equal(byId("form-submit").disabled, false);
   remove.dispatchEvent(new Event("click"));
   await settle();
@@ -2028,7 +2028,41 @@ test("a native drop preserves separate documents and their warnings alongside an
   assert.deepEqual(actions.at(-1), { kind: "submit", text: null });
 });
 
-test("a required image can only be uploaded or captured through the methods declared alongside text", async () => {
+test("all image controls share the required image field without replacing the question", async () => {
+  for (const entry of ["file", "drop", "paste_image", "shortcut", "screenshot"]) {
+    const { byId, actions, settle, window, document } = await inputFormFixture([
+      { modality: "image", label: "Chart", methods: ["file", "paste", "screenshot"], required: true },
+      { modality: "text", label: "Question", methods: ["paste"], required: true },
+    ], {}, () => ({ name: "chart.png", modality: "image" }));
+    const typed = byId("form-editor").children[0];
+    typed.dispatchEvent(Object.assign(new Event("paste"), { clipboardData: { getData: () => "Which bar?" } }));
+    const pick = byId("choose");
+    const paste = byId("form-tools").children.find(node => node.id === "form-paste-image");
+    const capture = byId("form-tools").children.find(node => node.id === "form-capture");
+    assert.equal(pick.hidden, false);
+    assert.ok(paste && capture);
+    assert.equal(byId("form-submit").disabled, true);
+    assert.deepEqual(actions, []);
+    if (entry === "drop") {
+      window.dispatchEvent(Object.assign(new Event("form-drop"), { detail: "native-token" }));
+    } else if (entry === "shortcut") {
+      const event = Object.assign(new Event("paste", { cancelable: true }), {
+        clipboardData: { items: [{ type: "image/png" }], getData: () => "" },
+      });
+      typed.dispatchEvent(event);
+      document.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true);
+    } else {
+      ({ file: pick, paste_image: paste, screenshot: capture })[entry].dispatchEvent(new Event("click"));
+    }
+    await settle();
+    assert.equal(typed.value, "Which bar?");
+    assert.deepEqual(actions.map(action => action.kind), [entry === "shortcut" ? "paste_image" : entry]);
+    assert.equal(byId("form-submit").disabled, false);
+  }
+});
+
+test("the form respects controls authorized by the host and gates required text and image", async () => {
   for (const methods of [["file"], ["screenshot"], ["file", "screenshot"]]) {
     for (const method of methods) {
       const { byId, actions, settle } = await inputFormFixture([
@@ -2298,7 +2332,7 @@ test("version 7 previews request a one-off native file without saving a binding"
 test("the editor shows screenshot controls and keeps a manual launch choice across Agent turns", async () => {
   const draft = { version: 6, name: "Capture", nodes: [{ id: "input", type: "input", mode: "interactive",
     modalities: ["image", "text"], fields: [
-      { modality: "image", label: "Region", required: true, methods: ["screenshot"] },
+      { modality: "image", label: "Region", required: true, methods: ["file", "paste", "screenshot"] },
       { modality: "text", label: "Question", required: false, methods: ["typing", "paste"] },
     ] }], routes: [], wires: [] };
   const { byId, requests, settle } = await openBuiltInPolish(null, (action) => {
@@ -2312,7 +2346,7 @@ test("the editor shows screenshot controls and keeps a manual launch choice acro
   const launch = byId("workflow-launch-condition");
   assert.equal(launch.value, "open_form");
   assert.deepEqual(byId("workflow-interactive-fields").children.map(item => item.textContent),
-    ["Region · Image · Required · Take screenshot", "Question · Text · Optional · Type · Paste"]);
+    ["Region · Image · Required · Choose file · Paste · Take screenshot", "Question · Text · Optional · Type · Paste"]);
   launch.value = "match_input";
   launch.dispatchEvent(new Event("change"));
   byId("workflow-request").value = "Update the description";

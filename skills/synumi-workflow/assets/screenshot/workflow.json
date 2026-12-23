@@ -7,7 +7,7 @@
       "modalities": ["image", "text"], "script": "scripts/input.js",
       "fields": [
         {
-          "modality": "image", "required": true, "methods": ["screenshot"],
+          "modality": "image", "required": true, "methods": ["file", "paste", "screenshot"],
           "label": { "en": "Screenshot", "zh-CN": "截图", "zh-TW": "螢幕截圖" }
         },
         {

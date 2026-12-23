@@ -206,7 +206,28 @@ pub struct FormField {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<Label>,
     pub required: bool,
+    #[serde(default)]
     pub methods: Vec<FormMethod>,
+}
+
+impl FormField {
+    fn methods_supported(&self) -> bool {
+        let allowed = &self.modality.form().methods;
+        self.methods.iter().collect::<HashSet<_>>().len() == self.methods.len()
+            && self.methods.iter().all(|method| allowed.contains(method))
+    }
+}
+
+fn deserialize_form_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<FormField>, D::Error> {
+    let mut fields = Vec::<FormField>::deserialize(d)?;
+    for field in &mut fields {
+        // Expand older drafts and imports before validation, preview and storage.
+        // Leave malformed lists intact so validation can report the offending field.
+        if field.modality == Modality::Image && field.methods_supported() {
+            field.methods.clone_from(&Modality::Image.form().methods);
+        }
+    }
+    Ok(fields)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -219,6 +240,7 @@ pub enum FormMode {
 #[serde(deny_unknown_fields)]
 pub struct InteractiveInput {
     pub mode: FormMode,
+    #[serde(deserialize_with = "deserialize_form_fields")]
     pub fields: Vec<FormField>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
@@ -836,8 +858,7 @@ impl Workflow {
                         || input.fields.iter().any(|field| {
                             !field.label.valid() || field.hint.as_ref().is_some_and(|hint| !hint.valid())
                                 || field.methods.is_empty()
-                                || field.methods.iter().collect::<HashSet<_>>().len() != field.methods.len()
-                                || !field.methods.iter().all(|method| field.modality.form().methods.contains(method))
+                                || !field.methods_supported()
                         })
                     {
                         return Err(ValidationIssue::new("workflowInputFormInvalid", format!("definition.nodes[{index}].fields"),

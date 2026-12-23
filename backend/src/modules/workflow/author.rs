@@ -44,7 +44,7 @@ const FORM_EXAMPLE: &str = r#"
 Editor response format: return exactly one JSON object, without Markdown or surrounding prose.
 For a new workflow use kind "draft" with the entire graph in definition. Template for a text form with one model step. Fill in the placeholders according to instruction:
 {"kind":"draft","message":"<explain the workflow>","definition":{"version":6,"name":"<workflow name>","nodes":[{"id":"start","name":"Enter text","type":"input","mode":"interactive","modalities":["text"],"fields":[{"modality":"text","label":"Text","required":true,"methods":["typing","paste"]}]},{"id":"process","name":"<task>","type":"llm","modalities":["text"],"instructions":"<specific instructions matching the user's request>"},{"id":"end","name":"Show result","type":"output","action":"show"}],"routes":[{"from":"start","to":"process"},{"from":"process","to":"end"}],"wires":[{"from":"start","to":"process","field":"text"},{"from":"process","to":"end","field":"text"}],"parameters":{}},"scripts":[],"arguments":{}}
-Adapt the graph, scripts, instructions and language to the actual request. For uploads of existing images, including saved screenshots, include "file" in the image field methods. "screenshot" captures a new image. Use "vision" for image wires and "text" for text wires. An image-only form needs only "image" on the LLM and only a "vision" wire from Input.
+Adapt the graph, scripts, instructions and language to the actual request. For user-provided images use an image field with ["file","paste","screenshot"]. Every image field offers file selection, drag and drop, paste and new screenshots even when the user names only one method. Use "vision" for image wires and "text" for text wires. An image-only form needs only "image" on the LLM and only a "vision" wire from Input.
 For simple extraction or formatting, have the LLM produce the requested final text directly. Preserve the requested detail and formatting in its instructions. Always include all five keys. Use JSON objects for definition and arguments. Unless the user requests adjustable settings, keep parameters empty.
 "#;
 
@@ -1032,7 +1032,8 @@ mod tests {
         req.draft = Some(reply.complete_draft(&req).unwrap());
         let compact = pack(&req, true);
         assert_eq!(compact["input_form_capabilities"], input["input_form_capabilities"]);
-        assert_eq!(compact["image_input"]["can_upload_existing_image"], false);
+        assert_eq!(compact["image_input"]["can_upload_existing_image"], true);
+        assert_eq!(compact["image_input"]["can_paste_image"], true);
         assert_eq!(compact["image_input"]["can_capture_screenshot"], true);
         assert_eq!(compact["image_input"]["preview_exercises_capture"], false);
         assert_eq!(
@@ -1040,9 +1041,9 @@ mod tests {
             false
         );
         req.input_source = Some(Input::File);
-        assert_eq!(pack(&req, false)["image_input"]["file_method_missing_for_selected_file"], true);
+        assert_eq!(pack(&req, false)["image_input"]["file_method_missing_for_selected_file"], false);
         assert_eq!(compact["current_form_fields"], json!([
-            {"modality":"image","methods":["screenshot"],"required":true},
+            {"modality":"image","methods":["file","paste","screenshot"],"required":true},
             {"modality":"text","methods":["typing","paste"],"required":false}
         ]));
     }

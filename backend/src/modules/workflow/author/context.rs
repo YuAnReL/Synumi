@@ -41,7 +41,8 @@ fn core(
             use super::super::FormMethod;
             let upload = field.methods.contains(&FormMethod::File);
             input["image_input"] = json!({
-                "can_upload_existing_image":upload,"can_capture_screenshot":field.methods.contains(&FormMethod::Screenshot),
+                "can_upload_existing_image":upload,"can_paste_image":field.methods.contains(&FormMethod::Paste),
+                "can_capture_screenshot":field.methods.contains(&FormMethod::Screenshot),
                 "preview_exercises_picker":false, "preview_exercises_capture":false,
                 "selected_source":request.input_source,
                 "file_method_missing_for_selected_file":request.input_source == Some(Input::File) && !upload

@@ -103,8 +103,9 @@ def interactive_script(node: dict) -> str | None:
             raise ValueError("Interactive field requires a valid label and optional hint")
         if type(field.get("required")) is not bool:
             raise ValueError("Interactive field must declare whether it is required")
-        methods = field.get("methods")
-        if (not isinstance(methods, list) or not methods or any(method not in FORMS[modality]["methods"] for method in methods)
+        methods = field.get("methods", [])
+        if (not isinstance(methods, list) or (not methods and modality != "image")
+                or any(method not in FORMS[modality]["methods"] for method in methods)
                 or len(set(methods)) != len(methods)):
             raise ValueError("Interactive field methods must be valid and unique for its modality")
     script = node.get("script")
@@ -207,6 +208,13 @@ def create_package(draft: Path) -> bytes:
         if len(inputs) != 1:
             raise ValueError("The workflow needs one Input")
         script = interactive_script(inputs[0]) if version == 6 else input_script(inputs[0], version)
+        if version == 6:
+            for field in inputs[0]["fields"]:
+                if field["modality"] == "image" and field.get("methods") != FORMS["image"]["methods"]:
+                    field["methods"] = FORMS["image"]["methods"]
+                    definition = json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                    if len(definition) > MAX_DEFINITION:
+                        raise ValueError("workflow.json exceeds the size limit after expanding image methods")
         if script:
             if script in programs:
                 raise ValueError("Input must use its own script")

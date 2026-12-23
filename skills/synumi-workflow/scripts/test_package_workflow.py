@@ -136,13 +136,24 @@ class ScriptedInputPackageTest(unittest.TestCase):
         example = Path(__file__).resolve().parents[1] / "assets" / "screenshot"
         with zipfile.ZipFile(io.BytesIO(create_package(example))) as archive:
             workflow = json.loads(archive.read("workflow.json"))
-            self.assertEqual(workflow["nodes"][0]["fields"][0]["methods"], ["screenshot"])
+            self.assertEqual(workflow["nodes"][0]["fields"][0]["methods"], ["file", "paste", "screenshot"])
             self.assertEqual(set(archive.namelist()), {"workflow.json", "scripts/input.js"})
         self.definition["nodes"][0]["sources"] = {"capture": "screenshot"}
         with self.assertRaisesRegex(ValueError, "entry aliases"):
             self.package()
         self.definition["version"] = 6
         self.definition["nodes"][0] = workflow["nodes"][0]
+        image = self.definition["nodes"][0]["fields"][0]
+        image["methods"] = ["screenshot"]
+        self.package()
+        with zipfile.ZipFile(io.BytesIO(create_package(self.root))) as archive:
+            packaged = json.loads(archive.read("workflow.json"))
+            self.assertEqual(packaged["nodes"][0]["fields"][0]["methods"], ["file", "paste", "screenshot"])
+        image["methods"] = ["file", "file"]
+        with self.assertRaisesRegex(ValueError, "methods"):
+            self.package()
+        del image["methods"]
+        self.package()
         self.definition["nodes"][0]["fields"][1]["methods"] = ["screenshot"]
         with self.assertRaisesRegex(ValueError, "methods"):
             self.package()

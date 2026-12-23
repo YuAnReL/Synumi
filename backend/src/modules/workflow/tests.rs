@@ -186,7 +186,7 @@ fn interactive_workflow() -> serde_json::Value {
         "modalities":["text","image"],
         "fields":[
             {"modality":"text","label":"Task","required":true,"methods":["typing","paste"]},
-            {"modality":"image","label":{"en":"Reference"},"required":false,"methods":["file","paste"]}
+            {"modality":"image","label":{"en":"Reference"},"required":false,"methods":["file","paste","screenshot"]}
         ],
         "script":"scripts/check.js",
     });
@@ -205,6 +205,28 @@ fn interactive_workflow() -> serde_json::Value {
 }
 
 #[test]
+fn image_fields_offer_all_methods_in_drafts_and_packages() {
+    for methods in [json!(["screenshot"]), json!(["file"]), json!(["paste"]),
+        json!(["paste","file"]), json!([]), json!(null)] {
+        let mut definition = interactive_workflow();
+        let fields = &mut definition["nodes"][0]["fields"];
+        fields[0]["methods"] = json!(["typing"]);
+        fields[1]["required"] = json!(methods == json!(["screenshot"]));
+        if methods.is_null() {
+            fields[1].as_object_mut().unwrap().remove("methods");
+        } else {
+            fields[1]["methods"] = methods;
+        }
+        let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
+        definition["nodes"][0]["fields"][1]["methods"] = json!(["file","paste","screenshot"]);
+        assert_eq!(json!(workflow), definition);
+        let imported = bundle::import(&bundle::export(&workflow).unwrap()).unwrap();
+        assert_eq!(json!(imported), definition);
+        assert_eq!(imported.form_fields()[1].methods, [FormMethod::File, FormMethod::Paste, FormMethod::Screenshot]);
+    }
+}
+
+#[test]
 fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
     let definition = interactive_workflow();
     let workflow: Workflow = serde_json::from_value(definition.clone()).unwrap();
@@ -220,6 +242,8 @@ fn interactive_input_round_trips_and_rejects_nonportable_or_writeback_fields() {
 
     for (field, invalid, error) in [
         ("/nodes/0/fields/0/methods", json!(["file"]), "workflowInputFormInvalid"),
+        ("/nodes/0/fields/1/methods", json!(["file","file"]), "workflowInputFormInvalid"),
+        ("/nodes/0/fields/1/methods", json!(["typing"]), "workflowInputFormInvalid"),
         ("/nodes/0/fields/1/modality", json!("text"), "workflowInputFormInvalid"),
         ("/nodes/3/action", json!("write_back"), "workflowInvalidWriteBack"),
         ("/version", json!(5), "workflowInvalidVersion"),

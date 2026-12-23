@@ -165,6 +165,7 @@
     }
     typed.addEventListener("input", changed);
     typed.addEventListener("paste", event => {
+      if (isImagePaste(event)) return;
       if (!field.methods.includes("paste")) {
         event.preventDefault();
       } else if (typed.readOnly) {
@@ -297,8 +298,10 @@
     }
     if (modality === "image" && methods.includes("paste")) {
       pasteImage = () => void perform(async () => attach(await action("paste_image")));
-      actions.append(button("workflowFormPasteImage", pasteImage));
-      if (!canPick && !methods.includes("screenshot")) tools.append(button("workflowFormPasteImage", pasteImage));
+      const paste = button("workflowFormPasteImage", pasteImage);
+      paste.id = "form-paste-image";
+      paste.append(symbolIcon("paste-image"));
+      tools.append(paste);
     }
     if (modality === "image" && methods.includes("screenshot")) {
       const capture = button("workflowScreenshotTake", () => void perform(async () => attach(await action("screenshot"))));
@@ -427,9 +430,12 @@
     }
     if (event.key === "Delete" && event.target.className === "remove") event.target.click();
   });
+  function isImagePaste(event) {
+    return pasteImage && [...(event.clipboardData?.items ?? [])].some(item => item.type.startsWith("image/"));
+  }
   document.addEventListener("paste", event => {
     if (cards && !cards.acceptsInput) return;
-    if (pasteImage && [...(event.clipboardData?.items ?? [])].some(item => item.type.startsWith("image/"))) {
+    if (isImagePaste(event)) {
       event.preventDefault();
       pasteImage();
     }

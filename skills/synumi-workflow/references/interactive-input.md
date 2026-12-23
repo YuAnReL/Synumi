@@ -2,9 +2,9 @@
 
 Use graph version 6 to collect text and media from the user each run. Declare one Input with `mode: "interactive"` and one field per modality. Omit `sources`, `source` and `requires`. Each field lists its modality, label, whether it is required, and allowed methods. Labels and optional hints can be strings or localized maps with an English fallback.
 
-Choose methods from the [input catalog](input-capabilities.json). Only rows without an `attachment_version` are available in a custom form. Include only the methods the user wants.
+Choose methods from the [input catalog](input-capabilities.json). Only rows without an `attachment_version` are available in a custom form. Every image field offers file selection, drag and drop, paste and screen capture. Use `["file", "paste", "screenshot"]` even when the user mentions only one method. For other modalities, include the requested methods.
 
-The `screenshot` method opens Synumi's region selector when the user clicks the button. The user can annotate and double-click to return a PNG, then explicitly submit the form. Wire `vision` to a consumer of `image`. Use only `["screenshot"]` for capture-only workflows. Include `paste` or `file` if those alternatives are wanted. The `microphone` method offers explicit recording and local playback. The resulting WAV is submitted through the `audio` field.
+The `screenshot` method opens Synumi's region selector when the user clicks the button. The user can annotate and double-click to return a PNG, then explicitly submit the form. Wire `vision` to a consumer of `image`. The same field accepts an existing image. The `microphone` method offers explicit recording and local playback. The resulting WAV is submitted through the `audio` field.
 
 Use a unique field for each declared modality. A form can use one of image or video, which share the `vision` field. Select **Always open, then enter input** in the editor to use a version 6 form. The form checks that required fields are present before enabling Run, and the host validates submitted data. Use Show, Copy, or Review for version 6 output.
 
@@ -16,7 +16,7 @@ Use a unique field for each declared modality. A form can use one of image or vi
   "mode": "interactive",
   "modalities": ["image", "text"],
   "fields": [
-    { "modality": "image", "label": "Screenshot", "required": true, "methods": ["screenshot"] },
+    { "modality": "image", "label": "Screenshot", "required": true, "methods": ["file", "paste", "screenshot"] },
     { "modality": "text", "label": "Question", "required": false, "methods": ["typing", "paste"] }
   ]
 }
