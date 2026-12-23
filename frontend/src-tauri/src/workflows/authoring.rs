@@ -589,10 +589,12 @@ impl Workflows {
         let mut rejected_change = None;
         let mut exhausted = HashSet::new();
         let mut last_result = Value::Null;
-        let mut validation_error = None;
+        // Keep the rejection and its one-use reply together, outside turn history.
+        let mut repair = None;
         while !turn.cancelled() {
+            let (validation_error, prior_request) = repair.take().unzip();
             let mut context = turn.snapshot(generate,selected_trial.as_ref(),selected_run.as_ref(),
-                last_result.take(),validation_error.take());
+                last_result.take(),validation_error);
             context["input_bindings"] = self.entries.as_ref().ok().zip(generate.request.draft.as_ref())
                 .map(|(entries, draft)| entries.binding_status(draft, &generate.entry_bindings, turn.file_alias.as_deref()))
                 .unwrap_or_default();
@@ -628,7 +630,7 @@ impl Workflows {
             if let Value::Object(counts) = turn.limits.remaining() {
                 context["state"].as_object_mut().unwrap().extend(counts);
             }
-            let mut diagnostics = workflow::AuthorDiagnostics::default();
+            let mut diagnostics = prior_request.unwrap_or_default();
             let reply = tokio::select! {
                 biased;
                 _ = turn.cancel.changed() => break,
@@ -655,7 +657,7 @@ impl Workflows {
                     if matches!(issue.action, Some(AuthorKind::Draft | AuthorKind::Patch)) {
                         rejected_change = Some(issue.code);
                     }
-                    validation_error = Some(json!(issue));
+                    repair = Some((json!(issue), diagnostics.into_repair()));
                     last_result = context["last_result"].take();
                     runtime.progress(generate, "workflowAgentRepairing");
                     continue;

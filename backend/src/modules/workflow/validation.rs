@@ -2,8 +2,8 @@ use super::{AuthorKind, Field, Modality, Node, NodeKind, PatchOperation, Route, 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
-/// Only static rules, schema paths, numeric positions and typed enums may cross
-/// the model boundary. Never send raw parser messages or rejected source text.
+/// Only static rules, schema paths, numeric positions and typed enums belong
+/// in persisted issues. The one-use reply for correction is carried separately.
 #[derive(Debug, Serialize)]
 struct RejectedGraph {
     nodes: Vec<(usize, &'static str, Vec<Modality>)>,

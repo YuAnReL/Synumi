@@ -153,11 +153,79 @@ fn add_graph(
     true
 }
 
+// Resolve a host-supplied path such as arguments.operations[1] in both
+// string-encoded and nested replies. A rejected patch is never applied here.
+fn rejected_field(previous: &CompletedReply, path: &str) -> Option<Value> {
+    let body = output_json_body(&previous.settings, &previous.text).ok()?;
+    let mut reply: Value = serde_json::from_str(body).ok()?;
+    let mut parts = path.split('.');
+    let root = parts.next()?;
+    let mut field = reply.get_mut(root)?.take();
+    for part in parts {
+        if let Some(raw) = field.as_str() {
+            field = serde_json::from_str(raw).ok()?;
+        }
+        field = if let Some((key, index)) = part.split_once('[') {
+            field.get_mut(key)?.get_mut(index.strip_suffix(']')?.parse::<usize>().ok()?)?.take()
+        } else {
+            field.get_mut(part)?.take()
+        };
+    }
+    Some(field)
+}
+
+// Keep the full, unmodified response whenever possible. A compact retry may
+// need a slice of the decoded field whose coordinates the parser reported.
+fn add_previous_reply(input: &mut Value, previous: &CompletedReply, fits: &impl Fn(&Value) -> bool) {
+    let raw = &previous.text;
+    input["previous_reply"] = json!({"content":raw,"complete":true,"path":"reply","start_pos":0});
+    if fits(input) {
+        return;
+    }
+
+    let issue = &input["validation_error"];
+    let pos = issue["json_error"]["pos"].as_u64().unwrap_or(0) as usize;
+    let path = issue["path"].as_str().unwrap_or("reply").to_owned();
+    let field = (path != "reply").then(|| rejected_field(previous, &path)).flatten();
+    if let Some(value) = &field {
+        if !issue["json_error"].is_object() {
+            input["previous_reply"] = json!({"path":path,"complete":false,"value":value});
+            if fits(input) {
+                return;
+            }
+        }
+    }
+    let (source, scope) = match field.as_ref().and_then(Value::as_str) {
+        Some(text) => (text, path.as_str()),
+        None => (raw.as_str(), "reply"),
+    };
+    let center = source.char_indices().nth(pos).map_or(source.len(), |(i, _)| i);
+    for bytes in [8192, 2048, 512, 128, 32] {
+        let start = source.ceil_char_boundary(center.saturating_sub(bytes / 2)
+            .min(source.len().saturating_sub(bytes)));
+        let end = source.floor_char_boundary((start + bytes).min(source.len()));
+        input["previous_reply"] = json!({
+            "content":&source[start..end], "complete":false, "path":scope,
+            "start_pos":source[..start].chars().count()
+        });
+        if fits(input) {
+            return;
+        }
+    }
+    input.as_object_mut().unwrap().remove("previous_reply");
+    input["context_coverage"]["omitted"].as_array_mut().unwrap()
+        .push(json!({"field":"previous_reply","reason":"budget","readable":false}));
+    if !fits(input) {
+        input["context_coverage"]["omitted"].as_array_mut().unwrap().pop();
+    }
+}
+
 pub(super) fn packed_input(
     request: &AuthorRequest,
     capabilities: &[Modality],
     notes: &Requirements,
     context: &Value,
+    previous: Option<&CompletedReply>,
     fits: impl Fn(&Value) -> bool,
     compact: bool,
 ) -> Option<Value> {
@@ -195,6 +263,9 @@ pub(super) fn packed_input(
         input["last_result"] = last.clone();
     }
     let mut packed = pack_current(input, request.draft.as_ref(), context, &fits)?;
+    if let Some(previous) = previous {
+        add_previous_reply(&mut packed, previous, &fits);
+    }
     for field in optional.into_iter().filter(|k| !context[*k].is_null()) {
         let mut candidate = packed.clone();
         candidate[field] = context[field].clone();

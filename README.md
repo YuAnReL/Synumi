@@ -88,7 +88,7 @@ When creating or editing your own workflow, use the same message box to describe
 
 To change just the name, choose **Rename** beside the workflow title. This edits the draft locally without calling the Agent. The list keeps the published name until you publish the update. A previous test still shows the result from before the rename.
 
-Each message allows up to three accepted draft submissions, including the first draft, and three sample runs. Reads and corrections have separate limits. The Agent can request up to two corrections for invalid replies. A rejected change leaves the last valid draft intact. Extra requests may use model credits. Choose **Stop** to cancel.
+Each message allows up to three accepted draft submissions, including the first draft, and three sample runs. Reads and corrections have separate limits. The Agent can request up to two corrections for invalid replies. A rejected change leaves the last valid draft intact. For a correction, Synumi sends the same model the error and the previous rejected reply, or a relevant excerpt when space is limited. The raw reply stays out of workflow history. Extra requests may use model credits. Choose **Stop** to cancel.
 
 When a new sample run fully succeeds for the current draft, the Agent ends the turn without another model call. An expected result is optional. When provided, it must match. A simulated action or an untested branch counts as partial verification. You can still test the draft manually before publishing.
 
